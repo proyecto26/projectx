@@ -19,6 +19,8 @@ Before each call to `embedAssets`, the workflow calls `beginEmbedding` on the se
 
 After the activity completes, `embeddingOutcomes` reads the original page in input order, including items finished by a previous attempt. A recorded item failure goes to repair. The workflow returns database outcomes without vectors or object contents.
 
+To exercise both embedding queues, generate the Prisma client, build the dependencies with `pnpm turbo run build --filter=@projectx/embeddings-app^...` and run `pnpm --filter @projectx/embeddings-app test:integration -t 'batch workflow'`. The suite recreates a disposable database named after `DATABASE_URL` with the suffix `_embed_test`. It starts Temporal test workers with the production activities, in-memory objects and a fake embedder. The tests check interactive priority during a 500-item batch, activity payload sizes and dispatch accounting after a worker restart.
+
 ## Dispatch and storage
 
 The search service owns the `search` queue, including reconcile, repair, batch orchestration and cleanup. Only `embedAssets` runs on the embedding queues. Use `embeddings-interactive` for a single interactive request and `embeddings-bulk` for batches. Pass up to 500 fences, the profile ID and the dispatch ID. Keep vectors and image bytes out of history.
