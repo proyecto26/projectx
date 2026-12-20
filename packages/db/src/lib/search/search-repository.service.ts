@@ -81,6 +81,7 @@ export type DispatchExclusion =
   | FenceRejection
   | "embedded"
   | "terminal"
+  | "not_due"
   | "attempts_exhausted";
 
 export type DispatchResult = {
@@ -259,6 +260,21 @@ type LockedAsset = {
 /** Failed with no deadline: no retry left */
 const isTerminal = (row: Pick<LockedAsset, "status" | "next_attempt_at">) =>
   row.status === "failed" && row.next_attempt_at === null;
+
+// v1 maintains one registered profile. Use the same predicate for discovery
+// and for the fresh read after locking, including assets without product links.
+function repairCandidate(profileId: number) {
+  return Prisma.sql`
+    EXISTS (SELECT 1 FROM embedding_profile WHERE id = ${profileId})
+    AND a.deleted_at IS NULL AND (
+      (a.status <> 'embedded' AND a.next_attempt_at <= now())
+      OR (a.status = 'embedded' AND NOT EXISTS (
+        SELECT 1 FROM asset_embedding e
+        WHERE e.asset_id = a.id AND e.profile_id = ${profileId}
+          AND e.ingest_generation = a.ingest_generation
+      ))
+    )`;
+}
 
 const RETRYABLE = new Set(["40P01", "40001"]);
 
@@ -784,6 +800,20 @@ export class SearchRepositoryService {
     });
   }
 
+  /** A read-only page. Every scheduled scan starts again at the lowest ID. */
+  async repairPage(profileId: number, afterId = 0, size = 500) {
+    const limit = clampInt(size, 1, 500, 500);
+    const rows = await this.prisma.$queryRaw<Fence[]>`
+      SELECT a.id AS "assetId", a.ingest_generation AS generation
+      FROM asset a WHERE a.id > ${afterId} AND ${repairCandidate(profileId)}
+      ORDER BY a.id LIMIT ${limit + 1}`;
+    const items = rows.slice(0, limit);
+    return {
+      items,
+      next: rows.length > limit ? items[limit - 1].assetId : null,
+    };
+  }
+
   /**
    * Counts one attempt per dispatch and defers repair while the work is
    * queued or running (EMBEDDINGS_SERVICE.md, Failures). Call before
@@ -791,12 +821,15 @@ export class SearchRepositoryService {
    * the work: an existing dispatch is never counted twice and stays included,
    * even when it was the one that reached the cap. A new dispatch for an
    * asset already at MAX_ATTEMPTS terminalizes it (`attempts_exhausted`).
-   * Embedded, terminal, deleted and stale items are excluded untouched.
+   * For scheduled repair only, pass the maintained profile. A fresh dispatch
+   * must still be due or missing its vector after the asset locks are held.
+   * Ordinary dispatches continue to skip every embedded row.
    */
   async beginAttempt(
     fences: readonly Fence[],
     dispatchId: string,
     deferSeconds: number,
+    repair?: { profileId: number },
   ): Promise<DispatchResult> {
     if (!dispatchId || dispatchId.length > 128) {
       throw new Error("dispatchId must be 1 to 128 characters");
@@ -807,14 +840,24 @@ export class SearchRepositoryService {
     if (fences.length === 0) return { included: [], excluded: [] };
     return this.transaction("beginAttempt", async (tx) => {
       const rows = await this.lockAssets(tx, fences);
+      // A writer may have committed a vector while we waited on FOR UPDATE.
+      // Read it in a new statement so we see that commit under READ COMMITTED.
+      let due: Set<number> | undefined;
+      if (repair) {
+        const candidates = await tx.$queryRaw<{ id: number }[]>`
+          SELECT a.id FROM asset a WHERE a.id = ANY(${[...rows.keys()]}::int[])
+            AND ${repairCandidate(repair.profileId)}`;
+        due = new Set(candidates.map((row) => row.id));
+      }
       const result: DispatchResult = { included: [], excluded: [] };
-      const open: Fence[] = [];
+      let open: Fence[] = [];
       for (const fence of fences) {
         const reason = SearchRepositoryService.dispatchBlocker(
           rows.get(fence.assetId),
           fence,
         );
-        if (reason) result.excluded.push({ fence, reason });
+        if (reason && !(reason === "embedded" && due?.has(fence.assetId)))
+          result.excluded.push({ fence, reason });
         else open.push(fence);
       }
       if (open.length === 0) return result;
@@ -825,6 +868,23 @@ export class SearchRepositoryService {
           ON a.id = d.asset_id AND a.ingest_generation = d.ingest_generation
         WHERE d.dispatch_id = ${dispatchId} AND d.asset_id = ANY(${openIds}::int[])`;
       const counted = new Set(seen.map((r) => r.asset_id));
+
+      if (due) {
+        // A replay sees the deadline set by its own first dispatch.
+        open = open.filter((fence) => {
+          if (due.has(fence.assetId) || counted.has(fence.assetId)) return true;
+          result.excluded.push({ fence, reason: "not_due" });
+          return false;
+        });
+        // Reopen missing vectors under the same fence and attempt budget.
+        const missing = open.filter(
+          (f) => rows.get(f.assetId)?.status === "embedded",
+        );
+        if (missing.length) {
+          await tx.$executeRaw`UPDATE asset SET status = 'stored'
+            WHERE id = ANY(${missing.map((f) => f.assetId)}::int[])`;
+        }
+      }
 
       const fresh: Fence[] = [];
       const exhausted: Fence[] = [];

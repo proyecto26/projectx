@@ -892,6 +892,155 @@ describe("fencing", () => {
         )
       )[0].external_id;
 
+    describe("repair scan", () => {
+      const dueNow = (items: Fence[]) =>
+        sql(
+          "UPDATE asset SET next_attempt_at = now() - interval '1 second' WHERE id = ANY($1)",
+          [items.map((item) => item.assetId)],
+        );
+      const repair = (items: Fence[], id = dispatch()) =>
+        repo.beginAttempt(items, id, 600, { profileId });
+
+      it("pages due admissions, stored items and retryable failures without spending attempts", async () => {
+        const first = await admit();
+        const future = await admit();
+        const { fence: stored } = await storedAsset("repair-page");
+        const failed = await admit();
+        const deleted = await admit();
+        const stopped = await admit();
+        await repo.markFailed(failed, null, retryable);
+        await repo.markFailed(stopped, null, terminal);
+        await repo.deleteAsset(deleted);
+        await dueNow([first, stored, failed, deleted]);
+        const after = first.assetId - 1;
+        expect(await repo.repairPage(profileId, after, 2)).toEqual({
+          items: [first, stored],
+          next: stored.assetId,
+        });
+        expect(await repo.repairPage(profileId, stored.assetId, 1)).toEqual({
+          items: [failed],
+          next: null,
+        });
+        expect(await state(first.assetId)).toMatchObject({
+          attempts: 0,
+          dispatches: 0,
+        });
+        expect(await repair([future, deleted, stopped])).toMatchObject({
+          included: [],
+          excluded: expect.arrayContaining([
+            { fence: future, reason: "not_due" },
+            { fence: deleted, reason: "deleted" },
+            { fence: stopped, reason: "terminal" },
+          ]),
+        });
+      });
+
+      it("caps pages at 500 fences and ignores an unknown profile", async () => {
+        const [{ start }] = await sql<{ start: number }>(`
+          WITH batch AS (
+            INSERT INTO asset (source, external_id, next_attempt_at)
+            SELECT 'repair-page', i::text, now() - interval '1 second'
+            FROM generate_series(1, 501) i RETURNING id
+          ) SELECT min(id) AS start FROM batch`);
+        const page = await repo.repairPage(profileId, start - 1, 1000);
+        expect(page.items).toHaveLength(500);
+        expect(page.next).toBe(page.items[499].assetId);
+        const last = await repo.repairPage(profileId, page.items[499].assetId);
+        expect(last.items).toHaveLength(1);
+        expect(last.next).toBeNull();
+        expect(await repo.repairPage(-1, start - 1)).toEqual({
+          items: [],
+          next: null,
+        });
+        expect(
+          (
+            await repo.beginAttempt(last.items, dispatch(), 600, {
+              profileId: -1,
+            })
+          ).included,
+        ).toEqual([]);
+      });
+
+      it("recovers missing and previous-generation vectors and keeps the attempt budget", async () => {
+        const { fence, storageKey } = await storedAsset("repair-missing");
+        await repo.beginAttempt([fence], dispatch(), 600);
+        await repo.writeEmbedding(fence, storageKey, profileId, vector(1));
+        const { fence: old } = await embeddedAsset(vector(2));
+        const { fence: healthy } = await embeddedAsset(vector(3));
+        await sql("DELETE FROM asset_embedding WHERE asset_id = $1", [
+          fence.assetId,
+        ]);
+        await sql(
+          "UPDATE asset_embedding SET ingest_generation = ingest_generation - 1 WHERE asset_id = $1",
+          [old.assetId],
+        );
+        const after = fence.assetId - 1;
+        const { items } = await repo.repairPage(profileId, after);
+        expect(items).toEqual([fence, old]);
+        expect((await repair([healthy])).excluded).toEqual([
+          { fence: healthy, reason: "embedded" },
+        ]);
+        const id = dispatch();
+        expect((await repair(items, id)).included).toEqual(items);
+        expect((await repair(items, id)).included).toEqual(items);
+        expect(await state(fence.assetId)).toMatchObject({
+          status: "stored",
+          attempts: 2,
+          dispatches: 2,
+          due: true,
+        });
+        expect(await repo.repairPage(profileId, after)).toEqual({
+          items: [],
+          next: null,
+        });
+        expect(
+          (await repo.writeEmbedding(fence, storageKey, profileId, vector(1)))
+            .ok,
+        ).toBe(true);
+        expect(await state(fence.assetId)).toMatchObject({
+          status: "embedded",
+          due: false,
+        });
+      });
+
+      it("rechecks deferrals and generations, and lets only one repair spend the last attempt", async () => {
+        const fence = await admit();
+        const replaced = await admit();
+        const deferred = await admit();
+        for (let i = 0; i < 4; i++)
+          await repo.beginAttempt([fence], dispatch(), 600);
+        await dueNow([fence, replaced, deferred]);
+        const { items } = await repo.repairPage(profileId, fence.assetId - 1);
+        await repo.deferRepair([deferred], 3600);
+        await admit({
+          externalId: await externalIdOf(replaced.assetId),
+          admissionKey: "new",
+        });
+        const results = await Promise.all([repair(items), repair(items)]);
+        expect(results.flatMap((r) => r.included)).toEqual([fence]);
+        for (const result of results)
+          expect(result.excluded).toEqual(
+            expect.arrayContaining([
+              { fence: deferred, reason: "not_due" },
+              { fence: replaced, reason: "stale" },
+            ]),
+          );
+        expect(await state(fence.assetId)).toMatchObject({
+          attempts: 5,
+          due: true,
+        });
+        await dueNow([fence]);
+        expect((await repair([fence])).excluded).toEqual([
+          { fence, reason: "attempts_exhausted" },
+        ]);
+        expect(await state(fence.assetId)).toMatchObject({
+          attempts: 5,
+          due: false,
+          status: "failed",
+        });
+      });
+    });
+
     it("two failures of one dispatch count one attempt and keep the last error", async () => {
       const { fence, storageKey } = await storedAsset("fail-fail");
       expect(
@@ -1393,6 +1542,39 @@ describe("interleavings", () => {
       },
     };
   }
+
+  it("repair scan rechecks the vector after a concurrent writer releases the asset lock", async () => {
+    const { fence } = await embeddedAsset(vector(42));
+    await sql(
+      "UPDATE asset_embedding SET ingest_generation = ingest_generation - 1 WHERE asset_id = $1",
+      [fence.assetId],
+    );
+    const { items } = await repo.repairPage(profileId, fence.assetId - 1);
+    expect(items).toEqual([fence]);
+    const writer = await holding(fence, async (other) => {
+      await other.query(
+        "UPDATE asset_embedding SET ingest_generation = $2 WHERE asset_id = $1",
+        [fence.assetId, fence.generation],
+      );
+    });
+    const result = repo.beginAttempt(items, "waiting-repair", 600, {
+      profileId,
+    });
+    try {
+      await waitForLockWait();
+    } finally {
+      await writer.commit();
+    }
+    expect(await result).toEqual({
+      included: [],
+      excluded: [{ fence, reason: "embedded" }],
+    });
+    expect(
+      await sql("SELECT status,attempts FROM asset WHERE id=$1", [
+        fence.assetId,
+      ]),
+    ).toEqual([{ status: "embedded", attempts: 0 }]);
+  });
 
   it("admission wins over an embedding write that was waiting", async () => {
     const { fence, storageKey } = await storedAsset("adm-vs-emb");
