@@ -163,6 +163,15 @@ afterAll(async () => {
 });
 
 describe("catalog seed on an existing database", () => {
+  it("backfills the weighted document for existing products", async () => {
+    const rows = await query<{ sku: string }>(
+      testUrl.toString(),
+      `SELECT sku FROM product
+       WHERE search_document @@ to_tsquery('product_search', 'legacy:A')`,
+    );
+    expect(rows.map(({ sku }) => sku).sort()).toEqual([...LEGACY_SKUS].sort());
+  });
+
   it("creates the catalog and discontinues the legacy products", async () => {
     const result = await seedCatalog(client, fixture.ownerId, catalog);
     expect(result).toEqual({
@@ -346,9 +355,13 @@ describe("search extensions", () => {
   it("are created by the migrations, not only by the docker init script", async () => {
     const rows = await query<{ extname: string }>(
       testUrl.toString(),
-      `SELECT extname FROM pg_extension WHERE extname IN ('pg_trgm', 'vector') ORDER BY extname`,
+      `SELECT extname FROM pg_extension WHERE extname IN ('pg_trgm', 'unaccent', 'vector') ORDER BY extname`,
     );
-    expect(rows.map((row) => row.extname)).toEqual(["pg_trgm", "vector"]);
+    expect(rows.map((row) => row.extname)).toEqual([
+      "pg_trgm",
+      "unaccent",
+      "vector",
+    ]);
   });
 
   it("supports what vector search needs: halfvec, HNSW and iterative scans", async () => {

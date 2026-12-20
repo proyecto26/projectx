@@ -2,6 +2,11 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 
 import { Prisma } from "../../../generated/prisma/client";
 import { PrismaService } from "../prisma.service";
+import {
+  fusedProducts,
+  trigramProducts,
+  vectorProducts,
+} from "./product-search";
 
 /**
  * Storage and queries for visual search (docs/ai/search/VISUAL_SEARCH.md).
@@ -207,6 +212,26 @@ export type ProductVectorHit = {
 };
 
 export type ProductLexicalHit = { productId: number; trigram: number };
+
+export type ProductSearchOptions = SearchFilters & {
+  text?: string;
+  vector?: { embedding: readonly number[]; profileId: number };
+  /** Final result count. Neither branch is truncated to the page size. */
+  limit?: number;
+};
+
+export type ProductSearchHit = {
+  productId: number;
+  score: number;
+  vectorRank: number | null;
+  lexicalRank: number | null;
+  similarity: number | null;
+  lexicalScore: number | null;
+  lexicalSource: "fts" | "trigram" | null;
+  assetId: number | null;
+  generation: number | null;
+  storageKey: string | null;
+};
 
 export type AssetSearchOptions = SearchFilters & {
   profileId: number;
@@ -1254,97 +1279,69 @@ export class SearchRepositoryService {
     });
   }
 
-  /**
-   * Products ranked by their best linked image, exact (no index). Linked
-   * assets are a small share of the corpus, too sparse for HNSW to traverse
-   * well. Only links whose product still shows the ingested image count.
-   */
+  private productQuery<T>(query: Prisma.Sql): Promise<T[]> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(
+          `SET LOCAL statement_timeout = '${SEARCH_STATEMENT_TIMEOUT}'`,
+        );
+        return tx.$queryRaw<T[]>(query);
+      },
+      { timeout: 6_000 },
+    );
+  }
+
+  /** Both branches read the same snapshot, including the FTS fallback decision. */
+  async searchProducts(
+    options: ProductSearchOptions,
+  ): Promise<ProductSearchHit[]> {
+    const text = options.text?.trim();
+    if (!text && !options.vector) return [];
+    const vector = options.vector
+      ? vectorProducts(
+          toVector(options.vector.embedding),
+          options.vector.profileId,
+          options,
+          200,
+        )
+      : undefined;
+    return this.productQuery<ProductSearchHit>(
+      fusedProducts(
+        text,
+        vector,
+        options,
+        clampInt(options.limit, 1, 200, 200),
+      ),
+    );
+  }
+
+  /** Exact search over current linked thumbnails, independent of the corpus HNSW index. */
   async searchProductsByVector(
     embedding: readonly number[],
     options: SearchFilters & { profileId: number; limit?: number },
   ): Promise<ProductVectorHit[]> {
-    const vector = toVector(embedding);
-    const limit = clampInt(options.limit, 1, 200, 200);
-    const colors = options.colors?.length ? options.colors : null;
-    const licenses = options.licenses?.length ? options.licenses : null;
-    const categories = options.categories?.length ? options.categories : null;
-    const minSimilarity = options.minSimilarity ?? -1;
-
-    const rows = await this.prisma.$queryRaw<
-      {
-        product_id: number;
-        asset_id: number;
-        generation: number;
-        similarity: number;
-        storage_key: string;
-      }[]
-    >`
-      SELECT product_id, asset_id, generation, similarity, storage_key FROM (
-        SELECT DISTINCT ON (p.id) p.id AS product_id, a.id AS asset_id,
-          e.ingest_generation AS generation,
-          1 - (e.embedding <=> ${vector}::halfvec(768)) AS similarity,
-          a.storage_key
-        FROM product p
-        JOIN product_asset pa ON pa.product_id = p.id
-        JOIN asset a ON a.id = pa.asset_id
-        JOIN asset_embedding e ON e.asset_id = a.id AND e.profile_id = ${options.profileId}
-        WHERE p.status = 'Available'
-          AND pa.role = 'thumbnail' AND pa.source_image_url = p.image_url
-          AND e.ingest_generation = a.ingest_generation
-          AND a.status = 'embedded' AND a.deleted_at IS NULL
-          AND (${categories}::text[] IS NULL OR p.category = ANY(${categories}::text[]))
-          AND (${licenses}::text[] IS NULL OR p.license = ANY(${licenses}::text[]))
-          AND (${colors}::text[] IS NULL OR a.colors && ${colors}::text[])
-        ORDER BY p.id, e.embedding <=> ${vector}::halfvec(768)
-      ) best
-      WHERE similarity >= ${minSimilarity}
-      ORDER BY similarity DESC, product_id
-      LIMIT ${limit}`;
-
-    return rows.map((row) => ({
-      productId: row.product_id,
-      assetId: row.asset_id,
-      generation: row.generation,
-      similarity: row.similarity,
-      storageKey: row.storage_key,
-    }));
+    return this.productQuery<ProductVectorHit>(
+      vectorProducts(
+        toVector(embedding),
+        options.profileId,
+        options,
+        clampInt(options.limit, 1, 200, 200),
+      ),
+    );
   }
 
-  /** Products whose name or description is closest to the text (trigram KNN) */
+  /** Trigram-only lookup for callers that need raw distances without fusion. */
   async searchProductsByText(
     text: string,
     options: Omit<SearchFilters, "minSimilarity"> & { limit?: number } = {},
   ): Promise<ProductLexicalHit[]> {
-    const limit = clampInt(options.limit, 1, 200, 200);
-    const colors = options.colors?.length ? options.colors : null;
-    const licenses = options.licenses?.length ? options.licenses : null;
-    const categories = options.categories?.length ? options.categories : null;
-
-    const rows = await this.prisma.$queryRaw<
-      { product_id: number; trigram: number }[]
-    >`
-      SELECT p.id AS product_id, 1 - (p.search_text <-> ${text}) AS trigram
-      FROM product p
-      WHERE p.status = 'Available'
-        AND (${categories}::text[] IS NULL OR p.category = ANY(${categories}::text[]))
-        AND (${licenses}::text[] IS NULL OR p.license = ANY(${licenses}::text[]))
-        AND (${colors}::text[] IS NULL OR EXISTS (
-          SELECT 1 FROM product_asset pa
-          JOIN asset a ON a.id = pa.asset_id
-          WHERE pa.product_id = p.id AND pa.role = 'thumbnail'
-            AND pa.source_image_url = p.image_url
-            AND a.deleted_at IS NULL AND a.colors && ${colors}::text[]))
-      ORDER BY p.search_text <-> ${text}, p.id
-      LIMIT ${limit}`;
-
-    return rows.map((row) => ({
-      productId: row.product_id,
-      trigram: row.trigram,
-    }));
+    return this.productQuery<ProductLexicalHit>(
+      trigramProducts(text, options, clampInt(options.limit, 1, 200, 200)),
+    );
   }
 }
 
-/** statement_timeout of a vector search transaction */
+/** statement_timeout of a search transaction */
 export const SEARCH_STATEMENT_TIMEOUT = "5s";
 
 /** Upper bound for hnsw.max_scan_tuples: the scan cost cap a caller can't raise */

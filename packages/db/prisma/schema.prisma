@@ -9,7 +9,7 @@ generator client {
 
 datasource db {
   provider   = "postgresql"
-  extensions = [postgis, pg_trgm, vector]
+  extensions = [postgis, pg_trgm, vector, unaccent]
 }
 
 model User {
@@ -141,6 +141,8 @@ model Product {
 
   /// name + description for trigram search, set by a database trigger (writes are overwritten)
   searchText String? @map("search_text") @db.Text
+  /// Weighted name and description maintained by tr_product_search_text.
+  searchDocument Unsupported("tsvector")? @map("search_document")
 
   user               User                @relation("UserProducts", fields: [createdBy], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_product_user_id")
   orderItems         OrderItem[]         @relation("ProductOrderItems")
@@ -151,6 +153,7 @@ model Product {
   @@index([category], map: "ix_product_category")
   @@index([license], map: "ix_product_license")
   @@index([formats], map: "ix_product_formats", type: Gin)
+  @@index([searchDocument(ops: raw("tsvector_ops"))], map: "ix_product_search_document", type: Gin)
   @@index([searchText(ops: raw("gist_trgm_ops"))], map: "ix_product_search_text_trgm", type: Gist)
   @@map("product")
 }
@@ -454,7 +457,7 @@ model SearchSession {
   profileId Int?       @map("profile_id")
   mode      SearchMode
   queryHash String     @map("query_hash") @db.Char(64)
-  /// [[productId, assetId, ingestGeneration, score], ...], at most 200
+  /// Up to 200 ranked products with thumbnail identity and per-branch scores and ranks.
   results   Json
   partial   Boolean    @default(false)
   createdAt DateTime   @default(now()) @map("created_at")

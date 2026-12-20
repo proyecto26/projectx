@@ -27,10 +27,10 @@ Exists: `tools/data_ingest/ingest.py` (Wolt CLIP dataset -> MinIO + COPY into `i
 | `asset_dispatch` | asset_id (FK asset, cascade), ingest_generation, dispatch_id varchar(128), created_at | PK (asset_id, ingest_generation, dispatch_id); one row per counted dispatch, deleted when the generation changes (see EMBEDDINGS_SERVICE.md, Failures) |
 | `asset_embedding` | asset_id (FK asset, cascade), profile_id (FK), input_revision, ingest_generation, embedding `halfvec(768)`, created_at | PK (asset_id, profile_id); HNSW `halfvec_cosine_ops` |
 | `product_asset` | product_id (FK product), asset_id (FK asset, cascade), role `thumbnail / gallery`, position, source_image_url (the product URL this link was ingested from) | PK (product_id, asset_id, role); partial unique (product_id) where role = `thumbnail` |
-| `search_session` | id (uuid), profile_id, mode `vector / hybrid / lexical`, query_hash, results jsonb (ranked `[product_id, asset_id, ingest_generation, score]`, at most 200), partial, created_at, expires_at | index on expires_at (cleanup) |
+| `search_session` | id (uuid), profile_id, mode `vector / hybrid / lexical`, query_hash, results jsonb (ranked products with nullable thumbnail identity and the score breakdown below, at most 200), partial, created_at, expires_at | index on expires_at (cleanup) |
 | `query_upload` | key, created_at, expires_at | index on expires_at |
 | `search_state` | key, value jsonb, updated_at | PK key (reconcile watermark) |
-| `product` (existing) | + `search_text` text kept by a `BEFORE INSERT OR UPDATE` trigger (`name || ' ' || coalesce(description, '')`; Prisma 7 can't model a generated column without drift) | GiST `gist_trgm_ops` on search_text (supports `<->` KNN ordering; GIN only supports filtering) |
+| `product` (existing) | + `search_text` text and weighted `search_document` tsvector kept by a shared `BEFORE INSERT OR UPDATE` trigger (`name || ' ' || coalesce(description, '')`; Prisma 7 can't model a generated column without drift) | GIN on search_document, GiST `gist_trgm_ops` on search_text (supports `<->` KNN ordering; GIN only supports filtering) |
 | `asset` (repair) | + attempts, next_attempt_at | index on (status, next_attempt_at) |
 
 Status meanings: asset `admitted` (row created before anything is downloaded or hashed; `storage_key` null until publication; `origin_url` and/or `staging_key` say where the bytes come from), `stored` (key published, object written and validated), `embedded` (current embedding for every maintained profile), `failed` (error set, `storage_key` may be null; retried by `repairAssets`). Every entry point (upload, URL, dataset batch, reconcile) starts by upserting the `admitted` row: an upload first writes its bytes to `staging/<uuid>` and records `staging_key`; URL and dataset rows record `origin_url`. Repair resumes from whichever reference is present. Staging objects are deleted only after publication commits (the copy to `assets/` exists) or after a terminal validation failure (not an image, too large, undecodable); transient failures keep them. The staging retention backstop (7 days) is longer than the repair window (5 attempts with exponential backoff, under 24 h), and repair marks an upload `failed` with `staging_expired` if its staging object is gone.
@@ -94,12 +94,15 @@ Degraded modes, explicit in the response (`mode`, `degraded`):
 ## Database image and rollout
 
 - `docker/postgres/Dockerfile`: `FROM postgis/postgis:17-3.6`, `apt-get install postgresql-17-pgvector=0.8.7-1.pgdg13+2` (iterative scans need >= 0.8.0; the base image is amd64 only, compose pins `platform`). Same Postgres major (17), so the existing `postgres_data` volume is reused. Upgrading an existing checkout: (1) copy the `OBJECT STORAGE SETTINGS` block from `.env.example` into `.env` (compose refuses to resolve any service without the S3 credentials); (2) `docker compose build db && docker compose up -d db storage storage-setup`; (3) apply the migration through the migration owner, `docker compose up builder` (or `pnpm prisma:migrate` from the host with `POSTGRES_HOST=localhost`). Restarting `db` alone installs the extension binaries but does not create the extensions.
-- Extensions move into migrations: `CREATE EXTENSION IF NOT EXISTS vector` and `pg_trgm` in a migration, `extensions = [postgis, pg_trgm, vector]` in the schema (removes the current pg_trgm drift). The init SQL stays only for fresh volumes.
+- Migrations install `postgis`, `pg_trgm`, `vector` and `unaccent`. The Prisma schema declares all four. The init SQL stays only for fresh volumes.
 - CI: the `database` job builds the image with a plain `docker build` (no layer cache: it is one apt install on top of a pulled base, about half a minute, and an uncached build also catches a pinned package that left the repository) and starts it with `docker run` + a TCP health wait instead of `services:` (services can't build). `prisma migrate deploy` then creates the extensions.
 
 ## Search queries
 
-Candidates are retrieved independently, then merged:
+`SearchRepositoryService.searchProducts({ text, vector: { embedding, profileId }, ...filters })` reads both candidate lists in one SQL statement. Omit `vector` for lexical-only results or `text` for image-only results. The caller handles inference failures. A smaller `limit` applies after fusion. The existing `searchProductsByText` method is still the raw trigram lookup.
+
+Each search transaction sets a local five-second statement timeout. The shared Prisma service uses a pool of up to ten connections with a two-second acquisition timeout per instance. A blocked statement and a saturated pool have separate integration tests. These settings do not bound HTTP response time.
+
 Product search scope: the ANN index covers the whole corpus (~100k), while products link to a few hundred or thousand assets, too sparse for HNSW to traverse well. Product search therefore uses an exact scan over linked assets (`asset_embedding` joined through `product_asset` to eligible products, `profile_id = $active`) while that set is under 20k rows (milliseconds at this size). Above that (a later change), linked embeddings get their own projection table with its own HNSW index, maintained in the same transactions as `product_asset` (including cascades); v1 doesn't need it. Step 2 benchmarks the exact path with realistic ratios (100k corpus, 120 to 5k linked). Asset search over the whole corpus uses the full HNSW index.
 
 Eligibility (product `status = 'Available'`, category, license, colors, `min_similarity` where it applies to one branch) is part of each candidate query, never applied after a limit, so limits and expansion only count eligible products.
@@ -203,10 +206,29 @@ CI: everything is in the pnpm workspace, so the existing `verify` job lints, bui
 
 ### 3b. Lexical relevance
 
-- [ ] 3b.1 Forward migration: `unaccent`, `simple` + `unaccent` configuration, `product.search_document` (trigger, backfill, GIN), Prisma field; fresh install and upgrade tests
-- [ ] 3b.2 Lexical branch (full text, trigram fallback), RRF merge, score breakdown, exact oracle
-- [ ] 3b.3 Timeouts and pool limits on the search paths; benchmark at ~117 / 5k / 20k products with ingestion writes
+- [x] 3b.1 Forward migration: `unaccent`, `simple` + `unaccent` configuration, `product.search_document` (trigger, backfill, GIN), Prisma field; fresh install and upgrade tests
+- [x] 3b.2 Lexical branch (full text, trigram fallback), RRF merge, score breakdown, exact oracle
+- [x] 3b.3 Timeouts and pool limits on the search paths; benchmark at ~117 / 5k / 20k products with ingestion writes
 - [ ] 3b.4 Review of step 3b
+
+#### Local repository benchmark
+
+Run `SEARCH_BENCH=1 POSTGRES_HOST=localhost pnpm --filter @projectx/db test:integration -t benchmark` with the local database configured. The suite recreates the dedicated `_search_test` database. Set `SEARCH_BENCH_REPORT` to an absolute file path to retain the output.
+
+The local run started with 100,000 synthetic asset vectors. HNSW took 176 s to build. Top-10 asset retrieval over 30 queries measured 21.3 ms p50 and 27.1 ms p95. For product search we repeated the 117 catalog entries with distinct image links. Each row below covers 40 hybrid requests, one at a time, paced at up to four per second. The writer admitted, published, stored and embedded synthetic assets through the repository. All 240 requests completed without errors or timeouts.
+
+Cells show p50 / p95 in milliseconds. Each case has ten samples, so the nearest-rank p95 is the slowest observation. The last column filters to Games & Toys.
+
+| Products | Assets written | Seconds | Queries/s | Common `scan` | Typo `spnoge` | No lexical hit `zzqxvjk` | Filtered `ball` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 117 | 0 | 10.1 | 3.97 | 11.1 / 31.0 | 14.6 / 24.3 | 16.1 / 23.8 | 11.3 / 19.2 |
+| 117 | 34 | 10.3 | 3.87 | 13.4 / 105.0 | 13.6 / 22.8 | 14.1 / 20.5 | 11.5 / 20.2 |
+| 5,000 | 0 | 10.0 | 3.98 | 48.0 / 51.4 | 53.8 / 56.2 | 85.9 / 91.8 | 18.0 / 24.8 |
+| 5,000 | 36 | 10.2 | 3.90 | 46.4 / 150.6 | 44.7 / 54.5 | 80.2 / 88.1 | 13.0 / 23.7 |
+| 20,000 | 0 | 10.0 | 3.99 | 112.6 / 121.6 | 99.7 / 110.8 | 214.0 / 242.8 | 14.9 / 17.8 |
+| 20,000 | 36 | 10.1 | 3.95 | 104.5 / 186.0 | 94.1 / 105.9 | 210.5 / 231.0 | 14.7 / 17.3 |
+
+The no-match query leaves the least room for inference and HTTP within the 300 ms target. Repeat the end-to-end measurement after step 5 on the deployment target. These timings exclude model inference and do not measure retrieval quality.
 
 ### 4. Workflows
 
