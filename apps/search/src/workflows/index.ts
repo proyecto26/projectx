@@ -1,2 +1,2 @@
-export * from "./embedAssetBatch.workflow";
 export * from "./reconcileProductAssets.workflow";
+export * from "./runEmbeddingBatch.workflow";

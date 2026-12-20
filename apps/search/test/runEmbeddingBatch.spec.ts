@@ -15,7 +15,7 @@ import {
 } from "@temporalio/worker";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ActivitiesService } from "../src/app/activities/activities.service";
-import { embedAssetBatch } from "../src/workflows";
+import { runEmbeddingBatch } from "../src/workflows";
 
 const items = [
   { assetId: 1, generation: 1 },
@@ -55,7 +55,7 @@ function fixture() {
   return { repo, activities };
 }
 
-describe("embedAssetBatch", () => {
+describe("runEmbeddingBatch", () => {
   let env: TestWorkflowEnvironment;
   let workflowBundle: { code: string };
   beforeAll(async () => {
@@ -105,7 +105,7 @@ describe("embedAssetBatch", () => {
     });
     await bulk.runUntil(() =>
       run(activities, async () => {
-        const handle = await env.client.workflow.start(embedAssetBatch, {
+        const handle = await env.client.workflow.start(runEmbeddingBatch, {
           workflowId: "shutdown",
           taskQueue,
           args: [input],
@@ -149,7 +149,7 @@ describe("embedAssetBatch", () => {
     await bulk.runUntil(() =>
       run(activities, async () => {
         await expect(
-          env.client.workflow.execute(embedAssetBatch, {
+          env.client.workflow.execute(runEmbeddingBatch, {
             taskQueue,
             workflowId: "mismatch",
             args: [input],
@@ -175,7 +175,7 @@ describe("embedAssetBatch", () => {
       return { included: items, excluded: [] };
     });
     await run(activities, async () => {
-      const handle = await env.client.workflow.start(embedAssetBatch, {
+      const handle = await env.client.workflow.start(runEmbeddingBatch, {
         taskQueue,
         workflowId: "cancel",
         args: [input],
@@ -197,7 +197,7 @@ describe("embedAssetBatch", () => {
     const { repo, activities } = fixture();
     await run(activities, async () => {
       await expect(
-        env.client.workflow.execute(embedAssetBatch, {
+        env.client.workflow.execute(runEmbeddingBatch, {
           taskQueue,
           workflowId: "no-worker",
           args: [interactive],
@@ -233,7 +233,7 @@ describe("embedAssetBatch", () => {
       ];
       for (const [i, batch] of invalid.entries()) {
         await expect(
-          env.client.workflow.execute(embedAssetBatch, {
+          env.client.workflow.execute(runEmbeddingBatch, {
             taskQueue,
             workflowId: `invalid-${i}`,
             args: [batch],
@@ -243,7 +243,7 @@ describe("embedAssetBatch", () => {
       expect(repo.beginAttempt).not.toHaveBeenCalled();
       repo.beginAttempt.mockResolvedValue({ included: [], excluded: [] });
       expect(
-        await env.client.workflow.execute(embedAssetBatch, {
+        await env.client.workflow.execute(runEmbeddingBatch, {
           taskQueue,
           workflowId: "empty",
           args: [input],

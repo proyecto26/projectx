@@ -13,7 +13,7 @@ An activity calls `admitAsset` with a nonempty, stable admission key. Use a sour
 
 ## Embed stored images
 
-Start `embedAssetBatch` on the search queue with `{ items, profileId, lane }` for a new dispatch of stored assets. Pass 1 to 500 distinct asset IDs with their generations. The default lane is `bulk`. The `interactive` lane accepts a single asset. This workflow starts its own dispatch. Ingestion or repair that already counted a dispatch must keep its ID across stages.
+Start `runEmbeddingBatch` on the search queue with `{ items, profileId, lane }` for a new dispatch of stored assets. Pass 1 to 500 distinct asset IDs with their generations. The default lane is `bulk`. The `interactive` lane accepts a single asset. This workflow starts its own dispatch. Ingestion or repair that already counted a dispatch must keep its ID across stages.
 
 Before each call to `embedAssets`, the workflow calls `beginEmbedding` on the search queue to refresh the repair deadline. It schedules only the included items. Infrastructure failures allow up to five schedules with the same dispatch ID and delays of 1, 2, 4 and 8 seconds. This covers a full day of six-hour bulk queue timeouts. A profile mismatch stops immediately. On exhaustion, `exhaustEmbedding` only affects work still owned by the dispatch. Cancellation leaves the deadline for repair.
 

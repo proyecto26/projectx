@@ -38,7 +38,7 @@ function positiveInt(n: number) {
 }
 
 /** Embed one page of stored images. A new dispatch for an item failure belongs to repair. */
-export async function embedAssetBatch(input: Batch): Promise<ItemOutcome[]> {
+export async function runEmbeddingBatch(input: Batch): Promise<ItemOutcome[]> {
   const lane = input?.lane ?? "bulk";
   if (
     !Array.isArray(input?.items) ||
