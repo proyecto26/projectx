@@ -11,6 +11,12 @@ An activity calls `admitAsset` with a nonempty, stable admission key. Use a sour
 - After a new admission commits, call `signalWithStart` on `ingest-<assetId>` with the generation. The database sets `next_attempt_at` to 15 minutes after admission in the same transaction. A crash before signalling is recoverable by the five-minute repair scan.
 - The signal handler keeps the greatest requested generation. At each activity boundary, carry any newer generation into continue-as-new after handlers finish. Carry forward the generation returned by publication if replacement advanced it. Recheck the database fence before doing work, including after a late signal starts a new run. A deletion or superseded generation ends obsolete work.
 
+## Ingest one generation
+
+The `ingestAsset` workflow receives a fence and the `requestGeneration` signal from reconciliation. It checks dispatch eligibility before publication and again before interactive embedding. Signals coalesce to the greatest generation. A newer request starts a fresh run at the next activity boundary. A generation advanced by publication uses the same dispatch ID for embedding.
+
+The search worker must supply `stageAndHash(fence, dispatchId)`. This activity has a 15-minute schedule-to-close limit across three attempts. Return `{ kind: "stored", generation, profileId }` after storage commits, `{ kind: "skipped" }` for obsolete work or `{ kind: "failed" }` after recording an item failure. Keep URLs, keys and image bytes out of workflow history. Worker startup stays disabled until the activity and repair are wired.
+
 ## Embed stored images
 
 Start `runEmbeddingBatch` on the search queue with `{ items, profileId, lane }` for a new dispatch of stored assets. Pass 1 to 500 distinct asset IDs with their generations. The default lane is `bulk`. The `interactive` lane accepts a single asset. This workflow starts its own dispatch. Ingestion or repair that already counted a dispatch must keep its ID across stages.
