@@ -77,3 +77,9 @@ A committed deletion returns `deleted`. A retry after a lost response can return
 - Exercise a 500-item bulk batch with an interactive arrival, worker shutdown and queue timeout. Check dispatch counts, task queues and the 256 KiB result limit.
 - Repeat a scan in UTC and a non-UTC session. Verify identical bounds for the same instant, inclusion of the lower boundary and deferral of a row at the upper boundary to the next scan.
 - Page through identical timestamps and fail an attachment for longer than five minutes. Verify recovery without another product edit. Fail the retry write and verify the cursor stays put.
+
+## Resume ingestion from the current generation
+
+Read `ingestionSource(fence)` inside the activity. Keep the origin URL and bytes out of workflow history. For `download`, write the bytes to a fresh private `staging/<uuid>` key before calling `recordStaging(fence, key)`. Use the key returned by the transaction. If another download won, discard only the losing copy. After a lost response, read the source again before discarding any copy.
+
+A `staged` result takes precedence over the origin. Keep that copy until `markStored` commits. A reserved object key alone cannot prove the copy completed. A `stored` result can proceed to embedding and an `embedded` result ends the run. Stop obsolete work on a deleted or superseded generation. Deletion and restore both clear the staging reference. Restore fetches the origin again.

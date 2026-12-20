@@ -162,6 +162,13 @@ export type Admission =
   /** The (source, externalId) was deleted: only an explicit restore admits it again */
   | { kind: "suppressed"; assetId: number };
 
+/** Only the activity handling the bytes should see an origin URL. */
+export type IngestionSource =
+  | { kind: "download"; originUrl: string }
+  | { kind: "staged"; stagingKey: string }
+  | { kind: "stored" }
+  | { kind: "embedded" };
+
 export type ObjectInput = {
   sha256: string;
   /** File extension without the dot, e.g. webp */
@@ -571,6 +578,71 @@ export class SearchRepositoryService {
       generation: row.ingest_generation,
       changed: true,
     };
+  }
+
+  /** A reserved storage key alone does not mean the copy completed. */
+  async ingestionSource(fence: Fence): Promise<Fenced<IngestionSource>> {
+    const [row] = await this.prisma.$queryRaw<
+      {
+        ingest_generation: number;
+        deleted_at: Date | null;
+        stored_at: Date | null;
+        status: string;
+        next_attempt_at: Date | null;
+        staging_key: string | null;
+        origin_url: string | null;
+      }[]
+    >`
+      SELECT ingest_generation, deleted_at, stored_at, status::text AS status,
+        next_attempt_at, staging_key, origin_url
+      FROM asset WHERE id = ${fence.assetId}`;
+    if (!row) return { ok: false, reason: "missing" };
+    if (row.deleted_at) return { ok: false, reason: "deleted" };
+    if (row.ingest_generation !== fence.generation)
+      return { ok: false, reason: "stale" };
+    if (isTerminal(row)) return { ok: false, reason: "terminal" };
+    if (row.status === "embedded")
+      return { ok: true, value: { kind: "embedded" } };
+    if (row.stored_at) return { ok: true, value: { kind: "stored" } };
+    if (row.staging_key)
+      return {
+        ok: true,
+        value: { kind: "staged", stagingKey: row.staging_key },
+      };
+    if (row.origin_url)
+      return {
+        ok: true,
+        value: { kind: "download", originUrl: row.origin_url },
+      };
+    return { ok: false, reason: "no_source" };
+  }
+
+  /** First completed download wins. Always use the returned key, including
+   * after a lost response or when another download committed first. */
+  async recordStaging(
+    fence: Fence,
+    stagingKey: string,
+  ): Promise<Fenced<string>> {
+    if (
+      !/^staging\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(stagingKey)
+    )
+      throw new Error("Invalid staging key");
+    return this.transaction("recordStaging", async (tx) => {
+      const fenced = await this.checkFence(tx, fence);
+      if ("reason" in fenced) return { ok: false, reason: fenced.reason };
+      if (isTerminal(fenced.row)) return { ok: false, reason: "terminal" };
+      if (fenced.row.stored_at !== null) return { ok: false, reason: "stale" };
+      const [source] = await tx.$queryRaw<
+        { staging_key: string | null; has_origin: boolean }[]
+      >`
+        SELECT staging_key, COALESCE(origin_url, '') <> '' AS has_origin FROM asset WHERE id=${fence.assetId}`;
+      if (source.staging_key) return { ok: true, value: source.staging_key };
+      if (!source.has_origin) return { ok: false, reason: "no_source" };
+      await tx.$executeRaw`
+        UPDATE asset SET staging_key=${stagingKey}, updated_at=now()
+        WHERE id=${fence.assetId}`;
+      return { ok: true, value: stagingKey };
+    });
   }
 
   /**
@@ -1117,7 +1189,7 @@ export class SearchRepositoryService {
       await tx.$executeRaw`DELETE FROM asset_embedding WHERE asset_id = ${fence.assetId}`;
       await this.resetDispatches(tx, fence.assetId);
       const [row] = await tx.$queryRaw<{ ingest_generation: number }[]>`
-        UPDATE asset SET deleted_at = now(), stored_at = NULL, ingest_generation = ingest_generation + 1,
+        UPDATE asset SET deleted_at = now(), stored_at = NULL, staging_key = NULL, ingest_generation = ingest_generation + 1,
           sha256 = NULL, storage_key = NULL, content_type = NULL, bytes = NULL,
           width = NULL, height = NULL, colors = '{}',
           next_attempt_at = NULL, updated_at = now()
@@ -1145,7 +1217,7 @@ export class SearchRepositoryService {
       if (origin_url === null) return { ok: false, reason: "no_source" };
       await this.resetDispatches(tx, assetId);
       const [updated] = await tx.$queryRaw<{ ingest_generation: number }[]>`
-        UPDATE asset SET deleted_at = NULL, ingest_generation = ingest_generation + 1,
+        UPDATE asset SET deleted_at = NULL, staging_key = NULL, ingest_generation = ingest_generation + 1,
           status = 'admitted', stored_at = NULL, error = NULL, error_code = NULL, attempts = 0,
           admission_key = NULL,
           next_attempt_at = now() + ${REPAIR_AFTER}::interval, updated_at = now()

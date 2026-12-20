@@ -402,6 +402,173 @@ describe("admission", () => {
   });
 });
 
+describe("ingestion source", () => {
+  const stagingKey = "staging/95bd7c47-fb2f-4eb0-941e-5232b21d32d7";
+  const originUrl = "https://example.com/recover.webp";
+  it("clears the staging reference on deletion and restores from the origin", async () => {
+    const admission = await repo.admitAsset({
+      source: "test",
+      externalId: "staged-restore",
+      originUrl,
+      stagingKey,
+    });
+    if (admission.kind !== "admitted") throw new Error(admission.kind);
+    const { assetId, generation } = admission;
+    expect((await repo.deleteAsset({ assetId, generation })).ok).toBe(true);
+    expect(await repo.ingestionSource({ assetId, generation })).toEqual({
+      ok: false,
+      reason: "deleted",
+    });
+    expect(
+      await repo.recordStaging({ assetId, generation }, stagingKey),
+    ).toEqual({ ok: false, reason: "deleted" });
+    expect(
+      await sql("SELECT staging_key FROM asset WHERE id=$1", [assetId]),
+    ).toEqual([{ staging_key: null }]);
+    // Tombstones created before this change could still point at staged bytes.
+    await sql("UPDATE asset SET staging_key=$1 WHERE id=$2", [
+      stagingKey,
+      assetId,
+    ]);
+    const restored = await repo.restoreAsset(assetId);
+    if (!restored.ok) throw new Error(restored.reason);
+    expect(await repo.ingestionSource(restored.value)).toEqual({
+      ok: true,
+      value: { kind: "download", originUrl },
+    });
+    expect(
+      await repo.recordStaging({ assetId, generation }, stagingKey),
+    ).toEqual({ ok: false, reason: "stale" });
+  });
+
+  const otherKey = "staging/3669cc4f-9f2b-414d-88e3-df241d8d17c2";
+  it("keeps one key across concurrent downloads, lost replies and publication retries", async () => {
+    const fence = await admit({ originUrl });
+    await repo.beginAttempt([fence], "source/run/1", 600);
+    const before = await sql(
+      "SELECT attempts,next_attempt_at FROM asset WHERE id=$1",
+      [fence.assetId],
+    );
+    const results = await Promise.all(
+      [stagingKey, otherKey].map((key) => repo.recordStaging(fence, key)),
+    );
+    const winner = results[0];
+    if (!winner.ok) throw new Error(winner.reason);
+    expect([stagingKey, otherKey]).toContain(winner.value);
+    expect(results[1]).toEqual(winner);
+    expect(await repo.recordStaging(fence, otherKey)).toEqual(winner);
+    expect(
+      await sql("SELECT attempts,next_attempt_at FROM asset WHERE id=$1", [
+        fence.assetId,
+      ]),
+    ).toEqual(before);
+    const staged = {
+      ok: true,
+      value: { kind: "staged", stagingKey: winner.value },
+    };
+    expect(await repo.ingestionSource(fence)).toEqual(staged);
+    const publication = await repo.publishObject(fence, {
+      sha256: sha("source"),
+      ext: "png",
+      contentType: "image/png",
+      bytes: 125,
+    });
+    if (!publication.ok) throw new Error(publication.reason);
+    expect(await repo.ingestionSource(fence)).toEqual(staged);
+    const { storageKey } = publication.value;
+    await repo.markStored(fence, storageKey);
+    expect(await repo.recordStaging(fence, otherKey)).toEqual({
+      ok: false,
+      reason: "stale",
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "stored" },
+    });
+    await repo.writeEmbedding(fence, storageKey, profileId, vector(7));
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "embedded" },
+    });
+  });
+
+  it("preserves uploaded bytes across retryable failures and rejects terminal work", async () => {
+    const upload = await repo.admitAsset({
+      source: "upload",
+      externalId: "staged-source",
+      stagingKey,
+    });
+    if (upload.kind !== "admitted") throw new Error(upload.kind);
+    const fence = { assetId: upload.assetId, generation: upload.generation };
+    const failure = {
+      code: "storage_unavailable",
+      message: "retry",
+      retryable: true,
+    } as const;
+    await repo.markFailed(fence, null, failure);
+    expect(await repo.recordStaging(fence, otherKey)).toEqual({
+      ok: true,
+      value: stagingKey,
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "staged", stagingKey },
+    });
+    await repo.markFailed(fence, null, {
+      code: "decode_failed",
+      message: "bad image",
+      retryable: false,
+    });
+    expect(await repo.recordStaging(fence, otherKey)).toEqual({
+      ok: false,
+      reason: "terminal",
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: false,
+      reason: "terminal",
+    });
+  });
+
+  it("does not reuse a previous generation's published object as the new source", async () => {
+    const { fence } = await storedAsset("previous");
+    const [{ external_id }] = await sql<{ external_id: string }>(
+      "SELECT external_id FROM asset WHERE id=$1",
+      [fence.assetId],
+    );
+    const next = await repo.admitAsset({
+      source: "test",
+      externalId: external_id,
+      admissionKey: "another",
+      originUrl,
+    });
+    if (next.kind !== "admitted") throw new Error(next.kind);
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: false,
+      reason: "stale",
+    });
+    expect(await repo.ingestionSource(next)).toEqual({
+      ok: true,
+      value: { kind: "download", originUrl },
+    });
+    await expect(repo.recordStaging(next, "assets/public.png")).rejects.toThrow(
+      "Invalid staging key",
+    );
+    const none = await repo.admitAsset({
+      source: "test",
+      externalId: "no-source",
+    });
+    if (none.kind !== "admitted") throw new Error(none.kind);
+    expect(await repo.ingestionSource(none)).toEqual({
+      ok: false,
+      reason: "no_source",
+    });
+    expect(await repo.recordStaging(none, stagingKey)).toEqual({
+      ok: false,
+      reason: "no_source",
+    });
+  });
+});
+
 describe("objects", () => {
   const input = (content: string) => ({
     sha256: sha(content),
