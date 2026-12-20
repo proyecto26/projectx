@@ -1,0 +1,4 @@
+interface:
+  display_name: "Player 2 · Verify"
+  short_description: "Review a peer's exact revision with the checks it can reach"
+  default_prompt: "Use $player-two to independently validate this handoff and send evidence to the designated contact."

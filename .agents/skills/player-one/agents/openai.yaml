@@ -1,0 +1,4 @@
+interface:
+  display_name: "Player 1 · Implement"
+  short_description: "Build a scoped change and coordinate peer review"
+  default_prompt: "Use $player-one to implement the assigned issue with a second player and relay any necessary decisions."
