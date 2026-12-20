@@ -27,6 +27,10 @@ The search service owns the `search` queue, including reconcile, repair, batch o
 
 Use the [embedding activity contract](EMBEDDINGS_SERVICE.md#activity-contract) for timeouts, heartbeats and attempt accounting. Call `beginAttempt` before each stage with the same dispatch ID until a processed failure needs another attempt. Preserve that ID across queue timeouts and worker shutdown. Count only included fences. A workflow giving up calls `exhaustAttempts` for its own dispatch. Terminal rows stay out of scheduled repair.
 
+Before publication, call `inspectStagedImage(bytes)` from `@projectx/embeddings/ingestion` inside the activity. This entry point leaves inference in the embedding process. It checks JPEG, PNG and WebP signatures, rejects multiple pages reported by the decoder and enforces the 20 MiB and 40 million pixel limits. It decodes a preview and hashes the original bytes. Publish those same bytes with the detected media type.
+
+The result includes the displayed dimensions and up to three color names. A 64 × 64 preview preserves the aspect ratio. Each pixel votes for its closest palette color in RGB space, weighted by opacity. A color needs at least 10% of the visible weight. The palette order resolves ties.
+
 Set a 15-minute schedule-to-close cap on each publication activity, including retries. Reserve the immutable object key in PostgreSQL before copying, then call `markStored` with the returned generation and key. Keep storage I/O outside transactions. A timeout cannot guarantee that a remote copy stopped.
 
 The sweep pages through `assets/`. For objects older than one day by storage modification time, call `unreferencedObjects` after listing each page. Delete only returned keys. Skip deletion on database failure and accept already absent objects. A late copy after deletion has a new modification time and becomes eligible on a later sweep. Keys that lose their reference cannot be reused.
