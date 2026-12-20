@@ -10,13 +10,14 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import {
   type Fence,
   PrismaService,
   SearchRepositoryService,
+  ThumbnailReconciliationService,
 } from "@projectx/db";
 import {
   BlobReadError,
@@ -27,11 +28,17 @@ import {
   S3BlobReader,
 } from "@projectx/embeddings";
 import { ApplicationFailure } from "@temporalio/common";
-import { MockActivityEnvironment } from "@temporalio/testing";
+import {
+  MockActivityEnvironment,
+  TestWorkflowEnvironment,
+} from "@temporalio/testing";
+import { bundleWorkflowCode, DefaultLogger, Worker } from "@temporalio/worker";
 import { load } from "dotenv-mono";
 import { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { ActivitiesService } from "../../search/src/app/activities/activities.service";
+import { runEmbeddingBatch } from "../../search/src/workflows";
 import { Limiter } from "../src/common/limiter";
 import {
   createEmbedAssets,
@@ -136,7 +143,11 @@ function activity(
   });
   return {
     run: (items: Fence[], dispatchId = dispatch(), profile = profileId) =>
-      new MockActivityEnvironment({ taskQueue: "embeddings-bulk" }).run(run, {
+      new MockActivityEnvironment({ taskQueue: "embeddings-bulk" }).run<
+        Parameters<typeof run>,
+        Awaited<ReturnType<typeof run>>,
+        typeof run
+      >(run, {
         items,
         profileId: profile,
         dispatchId,
@@ -381,3 +392,204 @@ describe.skipIf(!process.env.S3_TEST_ENDPOINT)(
     });
   },
 );
+
+describe("batch workflow across the search and embedding workers", () => {
+  let env: TestWorkflowEnvironment;
+  let workflowBundle: { code: string };
+  beforeAll(async () => {
+    env = await TestWorkflowEnvironment.createTimeSkipping();
+    workflowBundle = await bundleWorkflowCode({
+      workflowsPath: resolve(__dirname, "../../search/src/workflows/index.ts"),
+      logger: new DefaultLogger("ERROR"),
+    });
+  });
+  afterAll(async () => {
+    await env?.teardown();
+  });
+
+  function searchWorker() {
+    const service = new ActivitiesService(
+      new ThumbnailReconciliationService(prisma),
+      repo,
+    );
+    return Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: "search",
+      workflowBundle,
+      activities: {
+        beginEmbedding: service.beginEmbedding.bind(service),
+        exhaustEmbedding: service.exhaustEmbedding.bind(service),
+        embeddingOutcomes: service.embeddingOutcomes.bind(service),
+      },
+    });
+  }
+
+  function imageWorker(lane: "bulk" | "interactive", deps: EmbedAssetsDeps) {
+    return Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: `embeddings-${lane}`,
+      shutdownGraceTime: "0s",
+      activities: { embedAssets: createEmbedAssets(deps) },
+    });
+  }
+
+  it("gives an interactive arrival the next inference during a batch of 500", async () => {
+    const blobs = new MemoryBlobReader();
+    // Limit fixture writes to the size of the Prisma connection pool.
+    const bulk: Fence[] = [];
+    for (let i = 0; i < 50; i++) {
+      const chunk = await Promise.all(
+        Array.from({ length: 10 }, () => stored(blobs, new Uint8Array([1]))),
+      );
+      bulk.push(...chunk.map((item) => item.fence));
+    }
+    const single = await stored(blobs, new Uint8Array([2]));
+    const permit = new PriorityPermit();
+    const order: number[] = [];
+    const deps = {
+      blobs,
+      permit,
+      profileId,
+      repository: repo,
+      fetches: new Limiter(2),
+      embedder: new FakeEmbedder({
+        onImage: async ({ bytes }) => {
+          order.push(bytes[0] ?? 0);
+          if (order.length === 1) {
+            await vi.waitFor(
+              () => expect(permit.waiting("interactive")).toBe(1),
+              { timeout: 15000 },
+            );
+          }
+        },
+      }),
+    };
+    const search = await searchWorker();
+    const background = await imageWorker("bulk", deps);
+    const foreground = await imageWorker("interactive", deps);
+    await search.runUntil(() =>
+      background.runUntil(() =>
+        foreground.runUntil(async () => {
+          const batch = await env.client.workflow.start(runEmbeddingBatch, {
+            workflowId: "bulk-500",
+            taskQueue: "search",
+            args: [{ profileId, items: bulk }],
+          });
+          await vi.waitFor(() => expect(order).toHaveLength(1), {
+            timeout: 15000,
+          });
+          const one = await env.client.workflow.execute(runEmbeddingBatch, {
+            workflowId: "interactive",
+            taskQueue: "search",
+            args: [{ profileId, items: [single.fence], lane: "interactive" }],
+          });
+          expect(one).toEqual([{ fence: single.fence, outcome: "embedded" }]);
+          expect(await batch.result()).toEqual(
+            bulk.map((fence) => ({ fence, outcome: "embedded" })),
+          );
+          expect(order).toEqual([1, 2, ...Array(499).fill(1)]);
+          const rows = await sql<{ n: number }>(
+            "SELECT count(*)::int AS n FROM asset WHERE id=ANY($1) AND attempts=1 AND next_attempt_at IS NULL",
+            [[...bulk, single.fence].map((f) => f.assetId)],
+          );
+          expect(rows).toEqual([{ n: 501 }]);
+
+          const { events } = await batch.fetchHistory();
+          const results = (events ?? []).flatMap(
+            (event) =>
+              event.activityTaskCompletedEventAttributes?.result?.payloads ??
+              [],
+          );
+          expect(results).toHaveLength(3);
+          for (const payload of results)
+            expect(payload.data?.byteLength).toBeLessThan(256 * 1024);
+        }),
+      ),
+    );
+  });
+
+  it("resumes only the unfinished read after worker shutdown without charging another attempt", async () => {
+    const blobs = new MemoryBlobReader();
+    const done = await stored(blobs);
+    const pending = await stored(blobs);
+    const items = [done.fence, pending.fence];
+    const slow = new MemoryBlobReader({ delayMs: 60000 });
+    const deps: EmbedAssetsDeps = {
+      blobs: {
+        get: (key, signal) =>
+          key === pending.storageKey
+            ? slow.get(key, signal)
+            : blobs.get(key, signal),
+      },
+      permit: new PriorityPermit(),
+      profileId,
+      repository: repo,
+      fetches: new Limiter(2),
+      embedder,
+    };
+    const search = await searchWorker();
+    await search.runUntil(async () => {
+      const first = await imageWorker("bulk", deps);
+      const handle = await env.client.workflow.start(runEmbeddingBatch, {
+        workflowId: "restart",
+        taskQueue: "search",
+        args: [{ profileId, items }],
+      });
+      const running = first.run();
+      try {
+        await vi.waitFor(
+          async () => {
+            expect(slow.reads).toBe(1);
+            expect(await state(done.fence.assetId)).toMatchObject({
+              status: "embedded",
+            });
+          },
+          { timeout: 15000 },
+        );
+      } finally {
+        first.shutdown();
+        await running;
+      }
+      expect(await state(pending.fence.assetId)).toMatchObject({
+        status: "stored",
+        error_code: null,
+        embeddings: 0,
+      });
+      expect(blobs.reads).toBe(1);
+      const second = await imageWorker("bulk", { ...deps, blobs });
+      await second.runUntil(async () => {
+        expect(await handle.result()).toEqual(
+          items.map((fence) => ({ fence, outcome: "embedded" })),
+        );
+        expect(blobs.reads).toBe(2);
+        expect(
+          await sql("SELECT attempts, error_code FROM asset WHERE id=ANY($1)", [
+            items.map((item) => item.assetId),
+          ]),
+        ).toEqual([
+          { attempts: 1, error_code: null },
+          { attempts: 1, error_code: null },
+        ]);
+        const { events } = await handle.fetchHistory();
+        const scheduled = (events ?? []).flatMap((event) => {
+          const activity = event.activityTaskScheduledEventAttributes;
+          if (activity?.activityType?.name !== "embedAssets") return [];
+          const data = activity.input?.payloads?.[0]?.data;
+          if (!data) throw new Error("Missing embedding input");
+          return [
+            JSON.parse(Buffer.from(data).toString()) as {
+              items: Fence[];
+              dispatchId: string;
+            },
+          ];
+        });
+        expect(scheduled.map((call) => call.items)).toEqual([
+          items,
+          [pending.fence],
+        ]);
+        const id = `restart/${handle.firstExecutionRunId}/1`;
+        expect(scheduled.map((call) => call.dispatchId)).toEqual([id, id]);
+      });
+    });
+  });
+});
