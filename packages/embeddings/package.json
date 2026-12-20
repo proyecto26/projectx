@@ -5,7 +5,19 @@
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "ingestion": [
+        "dist/ingestion.d.ts"
+      ]
+    }
+  },
   "exports": {
+    "./ingestion": {
+      "types": "./dist/ingestion.d.ts",
+      "import": "./dist/ingestion.mjs",
+      "require": "./dist/ingestion.js"
+    },
     "./package.json": "./package.json",
     ".": {
       "types": "./dist/index.d.ts",
