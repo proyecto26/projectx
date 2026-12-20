@@ -16,6 +16,17 @@ export class EmailAuthorizationError extends Error {
   }
 }
 
+export class EmailValidationError extends Error {
+  readonly statusCode = 422;
+  constructor(providerName: unknown) {
+    super("Email provider rejected the request");
+    this.name =
+      providerName === "validation_error"
+        ? providerName
+        : "EmailValidationError";
+  }
+}
+
 type EmailMessage = { to: string | string[]; subject: string; html: string };
 
 @Injectable()
@@ -30,6 +41,8 @@ export class EmailService {
     const fromName = config.get<string>("email.fromName");
     if (!apiKey || !fromEmail || !fromName)
       throw new InternalServerErrorException("Email configuration is missing");
+    if (!fromName.trim() || /[,<>";:\\\r\n]/.test(fromName))
+      throw new InternalServerErrorException("Invalid email sender name");
     this.fromEmail = fromEmail;
     this.fromName = fromName;
     this.client = new Resend(apiKey);
@@ -49,13 +62,14 @@ export class EmailService {
       if (data?.id) return { id: data.id };
     } catch (error) {
       // Do not propagate provider payloads or recipient details into history.
-      if (
-        typeof error === "object" &&
-        error &&
-        "statusCode" in error &&
-        (error.statusCode === 401 || error.statusCode === 403)
-      )
-        throw new EmailAuthorizationError();
+      if (typeof error === "object" && error && "statusCode" in error) {
+        if (error.statusCode === 401 || error.statusCode === 403)
+          throw new EmailAuthorizationError();
+        if (error.statusCode === 422)
+          throw new EmailValidationError(
+            "name" in error ? error.name : undefined,
+          );
+      }
     }
     throw new Error(`Email delivery failed for ${template}`);
   }

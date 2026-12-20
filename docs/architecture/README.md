@@ -192,7 +192,7 @@ Each service requires specific environment variables:
 
 ## Transactional email rollout
 
-1. [Verify the sender domain in Resend](https://resend.com/domains) and create a sending key. Set `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME` for auth, order and any generated service with email enabled. Supply the key through deployment secrets. Set `LOGIN_CODE_SECRET` in auth only.
+1. [Verify the sender domain in Resend](https://resend.com/domains) and create a sending key. Set `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME` for auth, order and any generated service with email enabled. Use a simple display name such as `Demo Shop` without commas or address delimiters. Supply the key through deployment secrets. Set `LOGIN_CODE_SECRET` in auth only.
 2. Drain in-flight login email activities before switching providers. Keep the previous image and credentials available during verification. Deploy the updated services together and keep sender settings, templates and the login secret stable across retries.
 3. Sign in with a controlled test inbox. Confirm the displayed sender, subject and six-digit code. Verify that code in the same session. Confirm a fresh login starts another delivery. Retire previous credentials only after this check succeeds.
 4. If delivery or verification fails, pause new login requests, drain sends, restore the prior images and environment, then repeat the inbox check. Ask affected users to start a fresh login.

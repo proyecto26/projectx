@@ -75,6 +75,8 @@ describe("login email through Resend", () => {
       subject: "ProjectX - Let's sign you up!",
     });
     expect(message.html).toContain("Hi, ada");
+    expect(message.html.includes("undefined")).toBe(false);
+    expect(message.html).toContain("This code will expire in 10 minutes.");
     expect(message.html).toContain("2025 MarketPlace");
     const token = message.html.match(/>\s*(\d{6})\s*</)?.[1];
     expect(token).toBeDefined();
@@ -102,6 +104,35 @@ describe("login email through Resend", () => {
       ok: false,
       error: "Unauthorized",
     });
+  });
+
+  it("stops retrying a rejected login without exposing the provider message", async () => {
+    jest.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json(
+        {
+          message: "private diagnostic",
+          name: "validation_error",
+          statusCode: 422,
+        },
+        { status: 422 },
+      ),
+    );
+    await expect(setup().service.sendLoginEmail(email)).resolves.toMatchObject({
+      ok: false,
+      error: "validation_error",
+      statusCode: 422,
+    });
+  });
+
+  it("rejects an ambiguous sender display name before delivery", () => {
+    expect(
+      () =>
+        new EmailService(
+          new ConfigService({
+            email: { ...settings, fromName: "Demo, Inc" },
+          }),
+        ),
+    ).toThrow("Invalid email sender name");
   });
 
   it.each([

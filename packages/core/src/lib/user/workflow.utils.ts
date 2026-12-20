@@ -32,7 +32,8 @@ export class LoginCodeExpiredException extends Error {
   }
 }
 
-export const LOGIN_WORKFLOW_TIMEOUT = "10m";
+export const LOGIN_CODE_MINUTES = 10;
+export const LOGIN_WORKFLOW_TIMEOUT = `${LOGIN_CODE_MINUTES}m` as const;
 
 // DEFINE QUERIES
 /**
