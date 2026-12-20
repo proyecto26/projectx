@@ -1,6 +1,6 @@
 # Search workflow design
 
-Step 4.1 of [visual search](VISUAL_SEARCH.md). This is the contract for the upcoming worker. The database already enforces asset generations and dispatch accounting. The database package exposes the reconciliation cursor and retry records through `ThumbnailReconciliationService`. Schedule registration and workflow handlers follow separately.
+Step 4.1 of [visual search](VISUAL_SEARCH.md). This is the contract for the upcoming worker. The database already enforces asset generations and dispatch accounting. The database package exposes the reconciliation cursor and retry records through `ThumbnailReconciliationService`. The reconciliation workflow and its Nest activities live in `apps/search`. Worker startup and schedule registration remain disabled until ingestion and repair are available.
 
 ## Admit once per source revision
 
@@ -35,6 +35,14 @@ Use one active `reconcileProductAssets` run across the minute schedule, nightly 
 Call `openWindow` once and carry its ISO UTC bounds through the run. Read `page(window, after)` in order, starting with a null cursor. Each page contains at most 500 product IDs and timestamps. Read each current URL inside the activity with `current(productId)`. Call `finishPage(window, page, retryIds)` only after handling every item, including an empty final page. Pass the returned page cursor to the next read after the transaction commits.
 
 The final transaction advances `reconcile:thumbnails` alongside the last retry changes. Earlier pages only record retries and clear resolved entries. Replaying the same failure in a window leaves its attempt count unchanged. An edit with a different `updated_at` bypasses the previous backoff and starts a fresh count on failure. The retry entry stores the revision timestamp, window, due time and count. Product URLs stay in the catalog.
+
+### Temporal handoff
+
+Start `reconcileProductAssets` with one shared workflow ID on the `search` queue. A `requestFullScan` signal sets a pending flag. The workflow finishes the current scan, then starts a full scan with fresh bounds using continue-as-new. Every 100 pages, or earlier if Temporal requests it, the workflow carries the current window, last committed cursor, progress counters and pending flag into a new run. The `reconciliationProgress` query reports the current scan's counters.
+
+A newly admitted asset starts or signals `ingestAsset` on `search` with ID `ingest-<assetId>`, input `{ assetId, generation }` and signal `requestGeneration(generation)`. Reused admissions only need a link. If the initial signal never reaches Temporal, the admission deadline lets repair recover it. Keep the worker offline until both handlers are registered.
+
+Run `pnpm turbo run test --filter=@projectx/search` after generating the Prisma client. The tests exercise Temporal histories with repository doubles. They inspect the ingestion start and signal without executing ingestion. Database tests cover the checkpoint transaction separately.
 
 ## Acceptance cases for steps 4.2 and 4.3
 

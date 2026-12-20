@@ -1,0 +1,303 @@
+import path from "node:path";
+import type {
+  SearchRepositoryService,
+  ThumbnailReconciliationService,
+} from "@projectx/db";
+import {
+  MockActivityEnvironment,
+  TestWorkflowEnvironment,
+} from "@temporalio/testing";
+import {
+  bundleWorkflowCode,
+  DefaultLogger,
+  Runtime,
+  Worker,
+} from "@temporalio/worker";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ActivitiesService } from "../src/app/activities/activities.service";
+import { reconcileProductAssets, requestFullScan } from "../src/workflows";
+
+const window = {
+  watermark: null,
+  upper: "2026-11-22T10:00:00.123Z",
+  full: false,
+};
+const cursor = (productId: number) => ({
+  productId,
+  updatedAt: "2026-11-22T09:00:00.123Z",
+});
+const page = { items: [cursor(1)], next: null };
+const url = "https://example.com/image.jpg";
+function fixture() {
+  const scans = {
+    openWindow: vi.fn(async (full: boolean) => ({ ...window, full })),
+    page: vi.fn().mockResolvedValue(page),
+    current: vi.fn().mockResolvedValue({ imageUrl: url, linkedUrl: null }),
+    finishPage: vi.fn().mockResolvedValue(undefined),
+  };
+  const assets = {
+    attachThumbnail: vi.fn().mockResolvedValue({ ok: true }),
+    detachThumbnail: vi.fn().mockResolvedValue({ ok: true }),
+    admitAsset: vi.fn().mockResolvedValue({
+      kind: "admitted",
+      assetId: 17,
+      generation: 4,
+      reused: true,
+    }),
+  };
+  const service = new ActivitiesService(
+    scans as unknown as ThumbnailReconciliationService,
+    assets as unknown as SearchRepositoryService,
+  );
+  const activities = {
+    openThumbnailWindow: service.openThumbnailWindow.bind(service),
+    reconcileThumbnailPage: service.reconcileThumbnailPage.bind(service),
+  };
+  return { scans, assets, activities };
+}
+
+describe("thumbnail activity", () => {
+  it("checks live URLs, preserves suppression and checkpoints only unresolved IDs", async () => {
+    const { scans, assets, activities } = fixture();
+    const batch = {
+      items: Array.from({ length: 9 }, (_, i) => cursor(i + 1)),
+      next: cursor(9),
+    };
+    scans.page.mockResolvedValue(batch);
+    scans.current
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ imageUrl: url, linkedUrl: url })
+      .mockResolvedValueOnce({ imageUrl: null, linkedUrl: url })
+      .mockRejectedValueOnce(new Error("transient read failure"));
+    assets.admitAsset
+      .mockResolvedValueOnce({ kind: "suppressed" })
+      .mockResolvedValueOnce({ kind: "terminal" });
+    assets.attachThumbnail
+      .mockResolvedValueOnce({ ok: false, reason: "url_changed" })
+      .mockResolvedValueOnce({ ok: false, reason: "stale" });
+    const logger = new DefaultLogger("WARN", () => {});
+    const warn = vi.spyOn(logger, "warn");
+    const result = await new MockActivityEnvironment({}, { logger }).run(
+      activities.reconcileThumbnailPage,
+      window,
+      null,
+    );
+    expect(result).toEqual({
+      next: batch.next,
+      counts: {
+        unchanged: 2,
+        detached: 1,
+        retry: 3,
+        suppressed: 1,
+        terminal: 1,
+        attached: 1,
+      },
+    });
+    expect(assets.detachThumbnail).toHaveBeenCalledWith(3);
+    expect(assets.attachThumbnail).toHaveBeenLastCalledWith(
+      9,
+      { assetId: 17, generation: 4 },
+      url,
+    );
+    expect(scans.finishPage).toHaveBeenCalledWith(window, batch, [4, 7, 8]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "Thumbnail reconciliation failed",
+      expect.objectContaining({ productId: 4, operation: "current" }),
+    );
+    expect(JSON.stringify(result)).not.toContain(url);
+  });
+
+  it("logs the failed operation without leaking the thumbnail URL or changing retries", async () => {
+    const { scans, assets, activities } = fixture();
+    const logger = new DefaultLogger("WARN", () => {});
+    const warn = vi.spyOn(logger, "warn");
+    const environment = new MockActivityEnvironment({}, { logger });
+    assets.attachThumbnail.mockRejectedValueOnce(
+      Object.assign(new Error(`Cannot attach ${url}?token=private`), {
+        code: "ECONNRESET",
+      }),
+    );
+
+    const result = await environment.run(
+      activities.reconcileThumbnailPage,
+      window,
+      null,
+    );
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "Thumbnail reconciliation failed",
+      expect.objectContaining({
+        productId: 1,
+        operation: "attachThumbnail",
+        errorType: "Error",
+        errorCode: "ECONNRESET",
+      }),
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(url);
+    expect(result).toMatchObject({ counts: { retry: 1 } });
+    expect(scans.finishPage).toHaveBeenCalledWith(window, page, [1]);
+  });
+
+  it("propagates cancellation without committing a partial page", async () => {
+    const { scans, activities } = fixture();
+    const logger = new DefaultLogger("WARN", () => {});
+    const warn = vi.spyOn(logger, "warn");
+    const environment = new MockActivityEnvironment({}, { logger });
+    scans.current.mockImplementation(async () => {
+      environment.cancel();
+      throw new Error("cancelled");
+    });
+    await expect(
+      environment.run(activities.reconcileThumbnailPage, window, null),
+    ).rejects.toThrow();
+    expect(scans.finishPage).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("reconcileProductAssets", () => {
+  let env: TestWorkflowEnvironment;
+  let workflowBundle: { code: string };
+  const logger = new DefaultLogger("ERROR");
+  beforeAll(async () => {
+    Runtime.install({ logger });
+    env = await TestWorkflowEnvironment.createTimeSkipping();
+    workflowBundle = await bundleWorkflowCode({
+      workflowsPath: path.join(__dirname, "../src/workflows/index.ts"),
+      logger,
+    });
+  }, 180000);
+  afterAll(async () => {
+    await env?.teardown();
+  });
+
+  it("retries the checkpoint, signals a new asset once and replays the history", async () => {
+    const { scans, assets, activities } = fixture();
+    const taskQueue = "reconcile-retry";
+    scans.finishPage.mockRejectedValueOnce(new Error("checkpoint failed"));
+    assets.admitAsset.mockResolvedValueOnce({
+      kind: "admitted",
+      assetId: 17,
+      generation: 4,
+      reused: false,
+    });
+    const worker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue,
+      workflowBundle,
+      activities,
+    });
+    await worker.runUntil(async () => {
+      const handle = await env.client.workflow.start(reconcileProductAssets, {
+        taskQueue,
+        workflowId: "retry-page",
+        args: [{}],
+      });
+      expect(await handle.result()).toMatchObject({ attached: 1, retry: 0 });
+      expect(scans.finishPage).toHaveBeenCalledTimes(2);
+      expect(scans.openWindow).toHaveBeenCalledTimes(1);
+      expect(assets.admitAsset.mock.calls[0]).toEqual(
+        assets.admitAsset.mock.calls[1],
+      );
+      const ingest = env.client.workflow.getHandle("ingest-17");
+      const state = await ingest.describe();
+      expect(state.type).toBe("ingestAsset");
+      expect(state.taskQueue).toBe("search");
+      const events = (await ingest.fetchHistory()).events ?? [];
+      expect(
+        events.filter(
+          (e) =>
+            e.workflowExecutionSignaledEventAttributes?.signalName ===
+            "requestGeneration",
+        ),
+      ).toHaveLength(1);
+      await ingest.terminate();
+      const history = await handle.fetchHistory();
+      for (const event of history.events ?? []) {
+        const payloads = [
+          ...(event.activityTaskScheduledEventAttributes?.input?.payloads ??
+            []),
+          ...(event.activityTaskCompletedEventAttributes?.result?.payloads ??
+            []),
+        ];
+        for (const payload of payloads) {
+          expect(
+            Buffer.from(payload.data ?? []).toString("utf8"),
+          ).not.toContain(url);
+        }
+      }
+      await Worker.runReplayHistory({ workflowBundle }, history);
+    });
+  }, 60000);
+
+  it("fails the run after repeated checkpoint failures without advancing to the next page", async () => {
+    const { scans, activities } = fixture();
+    const taskQueue = "reconcile-checkpoint";
+    scans.page.mockResolvedValue({ ...page, next: cursor(1) });
+    scans.finishPage.mockRejectedValue(new Error("database unavailable"));
+    const worker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue,
+      workflowBundle,
+      activities,
+    });
+    await worker.runUntil(async () => {
+      await expect(
+        env.client.workflow.execute(reconcileProductAssets, {
+          taskQueue,
+          workflowId: "blocked-checkpoint",
+          args: [{}],
+        }),
+      ).rejects.toThrow(/workflow execution failed/i);
+      expect(scans.finishPage).toHaveBeenCalledTimes(3);
+      expect(scans.page.mock.calls).toEqual([
+        [window, null],
+        [window, null],
+        [window, null],
+      ]);
+    });
+  }, 60000);
+
+  it("retains a pending full scan through continue-as-new and consumes pages in order", async () => {
+    const { scans, activities } = fixture();
+    const taskQueue = "reconcile-full";
+    scans.page.mockImplementation(
+      async (w: typeof window, after: ReturnType<typeof cursor> | null) => {
+        const id = (after?.productId ?? 0) + 1;
+        return {
+          items: [cursor(id)],
+          next: !w.full && id < 101 ? cursor(id) : null,
+        };
+      },
+    );
+    scans.current.mockResolvedValue(null);
+    const worker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue,
+      workflowBundle,
+      activities,
+    });
+    await worker.runUntil(async () => {
+      const handle = await env.client.workflow.signalWithStart(
+        reconcileProductAssets,
+        {
+          taskQueue,
+          workflowId: "full-request",
+          args: [{}],
+          signal: requestFullScan,
+          signalArgs: [],
+        },
+      );
+      expect(await handle.result()).toMatchObject({ unchanged: 1 });
+      expect(scans.openWindow.mock.calls).toEqual([[false], [true]]);
+      expect(scans.page).toHaveBeenNthCalledWith(101, window, cursor(100));
+      expect(scans.page).toHaveBeenLastCalledWith(
+        { ...window, full: true },
+        null,
+      );
+      expect(scans.finishPage).toHaveBeenCalledTimes(102);
+    });
+  }, 60000);
+});
