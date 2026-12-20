@@ -11,7 +11,7 @@ import {
 export const getHeadTemplate = (title?: string, preview?: string) => `
   <mj-head>
     <mj-title>${[PROJECT_NAME, title].filter(Boolean).join(" - ")}</mj-title>
-    <mj-preview>${preview}</mj-preview>
+    ${preview ? `<mj-preview>${preview}</mj-preview>` : ""}
     <mj-attributes>
       <mj-all font-family="${FONTS.primary}"></mj-all>
       <mj-text font-weight="${FONT_WEIGHTS.normal}" font-size="${

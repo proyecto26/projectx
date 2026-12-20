@@ -2,7 +2,12 @@ import { createHmac } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { compareValue, hashValue } from "@projectx/core";
-import { EmailAuthorizationError, EmailService } from "@projectx/email";
+import { LOGIN_CODE_MINUTES } from "@projectx/core/workflows";
+import {
+  EmailAuthorizationError,
+  EmailService,
+  EmailValidationError,
+} from "@projectx/email";
 import type { UserDto } from "@projectx/models";
 import { activityInfo } from "@temporalio/activity";
 
@@ -38,6 +43,7 @@ export class ActivitiesService {
       await this.emailService.sendLoginEmail(
         {
           token: textCode,
+          expiresInMinutes: LOGIN_CODE_MINUTES,
           userName: email.split("@")[0] ?? "",
           year: new Date(scheduledTimestampMs).getUTCFullYear(),
         },
@@ -47,6 +53,13 @@ export class ActivitiesService {
     } catch (error) {
       if (error instanceof EmailAuthorizationError)
         return { hashedValue, error: "Unauthorized", ok: false };
+      if (error instanceof EmailValidationError)
+        return {
+          hashedValue,
+          error: error.name,
+          statusCode: error.statusCode,
+          ok: false,
+        };
       throw error;
     }
 
