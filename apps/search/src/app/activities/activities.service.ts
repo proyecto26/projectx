@@ -92,6 +92,18 @@ export class ActivitiesService {
     private readonly assets: SearchRepositoryService,
   ) {}
 
+  async tombstoneAsset(
+    fence: Fence,
+  ): Promise<"deleted" | "already_deleted" | "stale" | "missing"> {
+    const result = await this.assets.deleteAsset(fence);
+    if (result.ok) return "deleted";
+    // A previous attempt may have committed before its response was lost.
+    if (result.reason === "deleted") return "already_deleted";
+    if (result.reason === "stale" || result.reason === "missing")
+      return result.reason;
+    throw new Error("Unexpected asset deletion outcome");
+  }
+
   openThumbnailWindow(full: boolean) {
     return this.scans.openWindow(full);
   }

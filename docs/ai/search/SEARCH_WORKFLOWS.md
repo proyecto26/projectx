@@ -60,6 +60,12 @@ A newly admitted asset starts or signals `ingestAsset` on `search` with ID `inge
 
 Run `pnpm turbo run test --filter=@projectx/search` after generating the Prisma client. The tests exercise Temporal histories with repository doubles. They inspect the ingestion start and signal without executing ingestion. Database tests cover the checkpoint transaction separately.
 
+## Delete one generation
+
+Start `deleteAsset` on the search queue with the asset ID and generation observed by the caller. The workflow submits the same fence on every attempt. The activity calls the repository's deletion transaction and leaves object removal to the orphan sweep.
+
+A committed deletion returns `deleted`. A retry after a lost response can return `already_deleted`, which also confirms the asset is suppressed. A `missing` asset or a `stale` generation ends the request without changing anything. Never fetch a newer generation to retry a deletion. A restored asset must survive a delayed request.
+
 ## Acceptance cases for steps 4.2 and 4.3
 
 - Race identical admissions, replay signals out of order and crash between admission and signalling. Verify one generation, eventual repair and no resurrection after deletion.
