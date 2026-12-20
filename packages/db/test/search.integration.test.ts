@@ -18,7 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { load } from "dotenv-mono";
 import { Client, Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "../generated/prisma/client";
 import {
   createDatabaseAdapter,
@@ -32,6 +32,7 @@ import {
   SearchRepositoryService,
   sqlState,
 } from "../src/lib/search/search-repository.service";
+import { ThumbnailReconciliationService } from "../src/lib/search/thumbnail-reconciliation.service";
 import { exactProducts } from "./rrf-oracle";
 
 load();
@@ -1989,6 +1990,169 @@ describe("product fusion", () => {
       console.info(text, "positions changed by candidate cutoff", changed);
       if (text === "monocular") expect(changed).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("thumbnail reconciliation", () => {
+  let scans: ThumbnailReconciliationService;
+  beforeEach(async () => {
+    await sql(
+      "DELETE FROM search_state WHERE key='reconcile:thumbnails' OR key LIKE 'thumbnail:%'",
+    );
+    scans = new ThumbnailReconciliationService(
+      client as unknown as PrismaService,
+    );
+  });
+
+  async function edited(stamp: string) {
+    const id = await product("Thumbnail");
+    await sql("UPDATE product SET updated_at=$1::timestamp(3) WHERE id=$2", [
+      stamp,
+      id,
+    ]);
+    return id;
+  }
+
+  it("pages across ties, keeps the lower bound and defers the upper boundary", async () => {
+    const watermark = "2020-01-01T12:00:00.123Z";
+    const upper = "2020-01-01T12:01:00.123Z";
+    const old = await edited("2020-01-01T11:55:00.122Z");
+    const a = await edited("2020-01-01T11:55:00.123Z");
+    const b = await edited("2020-01-01T11:55:00.123Z");
+    const boundary = await edited(upper);
+    const window = { watermark, upper, full: false };
+    const first = await scans.page(window, null, 1);
+    expect(first.next).toEqual({
+      productId: a,
+      updatedAt: "2020-01-01T11:55:00.123Z",
+    });
+    const second = await scans.page(window, first.next, 1);
+    expect(second.items.map((i) => i.productId)).toEqual([b]);
+    expect(second.next).toBeNull();
+    const full = await scans.page({ ...window, full: true });
+    expect(full.items.map((i) => i.productId)).toContain(old);
+    const next = await scans.page({
+      ...window,
+      watermark: upper,
+      upper: "2020-01-01T12:02:00.123Z",
+    });
+    expect(next.items.map((i) => i.productId)).toContain(boundary);
+  });
+
+  it("survives replay and resumes due retries beyond the overlap without another edit", async () => {
+    const id = await edited("2018-01-01T00:00:00Z");
+    await edited("2018-01-02T00:00:00Z");
+    const window = await scans.openWindow();
+    expect(window.watermark).toBeNull();
+    const first = await scans.page(window, null, 1);
+    expect(first.items[0].productId).toBe(id);
+    await scans.finishPage(window, first, [id]);
+    await scans.finishPage(window, first, [id]);
+    expect((await scans.openWindow()).watermark).toBeNull();
+    const key = `thumbnail:${id}`;
+    const state = await client.searchState.findUniqueOrThrow({
+      where: { key },
+    });
+    expect(state.value).toMatchObject({ attempts: 1 });
+    expect(JSON.stringify(state.value)).not.toContain("https:");
+    const last = await scans.page(window, first.next, 500);
+    expect(last.next).toBeNull();
+    await scans.finishPage(window, last, []);
+    const saved = await scans.openWindow();
+    expect(saved.watermark).toBe(window.upper);
+    const pending = await scans.page(saved);
+    expect(pending.items.some((i) => i.productId === id)).toBe(false);
+    const later = {
+      ...saved,
+      upper: new Date(Date.parse(window.upper) + 600_000).toISOString(),
+    };
+    const due = await scans.page(later, null, 500);
+    expect(due.items.some((i) => i.productId === id)).toBe(true);
+    await scans.finishPage(later, due, []);
+    await scans.finishPage(window, first, [id]);
+    expect(await client.searchState.findUnique({ where: { key } })).toBeNull();
+    expect((await scans.openWindow()).watermark).toBe(later.upper);
+  });
+
+  it("backs off from one minute to one hour without spending embedding attempts", async () => {
+    const id = await edited("2019-03-01T00:00:00Z");
+    const window = await scans.openWindow();
+    for (const [i, minutes] of [1, 2, 4, 8, 16, 32, 60, 60].entries()) {
+      const scan = {
+        ...window,
+        upper: new Date(Date.parse(window.upper) + i * 3_700_000).toISOString(),
+      };
+      const page = await scans.page(scan, null, 500);
+      await scans.finishPage(scan, page, [id]);
+      const [state] = await sql<{ attempts: number; minutes: number }>(
+        `
+        SELECT (value->>'attempts')::int AS attempts,
+          extract(epoch FROM ((value->>'due')::timestamp - updated_at))::int / 60 AS minutes
+        FROM search_state WHERE key=$1`,
+        [`thumbnail:${id}`],
+      );
+      expect(state).toEqual({ attempts: i + 1, minutes });
+      window.watermark = scan.upper;
+    }
+  });
+
+  it("does not lose failed work or its watermark when a retry write fails", async () => {
+    const id = await edited("2019-01-01T00:00:00Z");
+    const window = await scans.openWindow();
+    const page = await scans.page(window, null, 500);
+    expect(page.next).toBeNull();
+    await sql(
+      "ALTER TABLE search_state ADD CONSTRAINT reject_retry CHECK (key NOT LIKE 'thumbnail:%')",
+    );
+    try {
+      await expect(scans.finishPage(window, page, [id])).rejects.toThrow(
+        /reject_retry/,
+      );
+      expect((await scans.openWindow()).watermark).toBeNull();
+    } finally {
+      await sql("ALTER TABLE search_state DROP CONSTRAINT reject_retry");
+    }
+    await scans.finishPage(window, page, [id]);
+    expect((await scans.openWindow()).watermark).toBe(window.upper);
+  });
+
+  it("honors backoff across overlap scans, re-reads changed URLs and clears deleted products", async () => {
+    const id = await edited("2019-02-01T00:00:00Z");
+    const removed = await edited("2019-02-02T00:00:00Z");
+    const window = await scans.openWindow();
+    const page = await scans.page(window, null, 500);
+    await scans.finishPage(window, page, [id, removed]);
+    const first = await scans.openWindow(true);
+    expect(
+      (await scans.page(first, null, 500)).items.some(
+        (i) => i.productId === id,
+      ),
+    ).toBe(false);
+    await sql(
+      "UPDATE product SET image_url='replacement', updated_at='2019-02-03' WHERE id=$1",
+      [id],
+    );
+    await sql("DELETE FROM product WHERE id=$1", [removed]);
+    const next = {
+      ...first,
+      full: false,
+      upper: new Date(Date.parse(window.upper) + 1000).toISOString(),
+    };
+    const changed = await scans.page(next, null, 500);
+    const ids = changed.items.map((i) => i.productId);
+    expect(ids).toContain(id);
+    expect(ids).toContain(removed);
+    expect(await scans.current(id)).toMatchObject({
+      imageUrl: "replacement",
+      linkedUrl: null,
+    });
+    expect(await scans.current(removed)).toBeNull();
+    await scans.finishPage(next, changed, []);
+    expect(
+      await client.searchState.count({
+        where: { key: { startsWith: "thumbnail:" } },
+      }),
+    ).toBe(0);
   });
 });
 
