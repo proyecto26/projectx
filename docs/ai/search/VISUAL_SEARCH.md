@@ -29,7 +29,7 @@ Exists: `tools/data_ingest/ingest.py` (Wolt CLIP dataset -> MinIO + COPY into `i
 | `product_asset` | product_id (FK product), asset_id (FK asset, cascade), role `thumbnail / gallery`, position, source_image_url (the product URL this link was ingested from) | PK (product_id, asset_id, role); partial unique (product_id) where role = `thumbnail` |
 | `search_session` | id (uuid), profile_id, mode `vector / hybrid / lexical`, query_hash, results jsonb (ranked `[product_id, asset_id, ingest_generation, score]`, at most 200), partial, created_at, expires_at | index on expires_at (cleanup) |
 | `query_upload` | key, created_at, expires_at | index on expires_at |
-| `search_state` | key, value jsonb, updated_at | PK key (reconcile watermark and pending thumbnail retries) |
+| `search_state` | key, value jsonb, updated_at | PK key (reconcile watermark) |
 | `product` (existing) | + `search_text` text kept by a `BEFORE INSERT OR UPDATE` trigger (`name || ' ' || coalesce(description, '')`; Prisma 7 can't model a generated column without drift) | GiST `gist_trgm_ops` on search_text (supports `<->` KNN ordering; GIN only supports filtering) |
 | `asset` (repair) | + attempts, next_attempt_at | index on (status, next_attempt_at) |
 
