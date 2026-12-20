@@ -1,13 +1,13 @@
 # Private, disposable login testing. No published ports or shared production volumes.
-# Coolify attaches the same env_file to every service. Explicit empty values
-# take precedence over that file, including on the Temporal container.
+# Coolify attaches the same env_file to every service. It replaces empty
+# strings with stored values, so use a nonempty placeholder to mask secrets.
 x-no-auth: &no-auth
-  JWT_SECRET: ""
-  LOGIN_CODE_SECRET: ""
-  RESEND_API_KEY: ""
-  EMAIL_FROM: ""
-  EMAIL_FROM_NAME: ""
-  STAGING_DB_PASSWORD: ""
+  JWT_SECRET: "unused"
+  LOGIN_CODE_SECRET: "unused"
+  RESEND_API_KEY: "unused"
+  EMAIL_FROM: "unused"
+  EMAIL_FROM_NAME: "unused"
+  STAGING_DB_PASSWORD: "unused"
 
 services:
   db:
@@ -53,7 +53,7 @@ services:
       temporal:
         condition: service_healthy
     environment:
-      STAGING_DB_PASSWORD: ""
+      STAGING_DB_PASSWORD: "unused"
       NODE_ENV: production
       AUTH_PORT: "8081"
       TEMPORAL_HOST: temporal:7233
