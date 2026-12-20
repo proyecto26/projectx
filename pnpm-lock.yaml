@@ -700,6 +700,52 @@ importers:
         specifier: ^8.72.1
         version: 8.72.1(eslint@9.39.2(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.9.3)
 
+  apps/search:
+    dependencies:
+      '@nestjs/common':
+        specifier: 12.3.3
+        version: 12.3.3(class-transformer@0.5.1)(class-validator@0.14.3)(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)
+      '@projectx/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@temporalio/activity':
+        specifier: 1.25.0
+        version: 1.25.0(long@5.3.2)(protobufjs@8.8.1)
+      '@temporalio/client':
+        specifier: 1.25.0
+        version: 1.25.0(long@5.3.2)(protobufjs@8.8.1)
+      '@temporalio/workflow':
+        specifier: 1.25.0
+        version: 1.25.0(long@5.3.2)(protobufjs@8.8.1)
+      reflect-metadata:
+        specifier: 0.2.2
+        version: 0.2.2
+      rxjs:
+        specifier: 7.8.2
+        version: 7.8.2
+    devDependencies:
+      '@nestjs/cli':
+        specifier: ^12.0.11
+        version: 12.0.11(@swc/core@1.13.5(@swc/helpers@0.5.17))(@types/node@25.0.9)(fork-ts-checker-webpack-plugin@9.1.0(typescript@5.9.3)(webpack@5.112.2(@swc/core@1.13.5(@swc/helpers@0.5.17))(clean-css@4.2.4)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@25.0.9))(uglify-js@3.19.3)))(prettier@3.9.10)(ts-loader@9.6.2(typescript@5.9.3)(webpack@5.112.2(@swc/core@1.13.5(@swc/helpers@0.5.17))(clean-css@4.2.4)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@25.0.9))(uglify-js@3.19.3)))(tsconfig-paths-webpack-plugin@4.2.0)(webpack-node-externals@3.0.0)(webpack@5.112.2(@swc/core@1.13.5(@swc/helpers@0.5.17))(clean-css@4.2.4)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.5(@types/node@25.0.9))(uglify-js@3.19.3))
+      '@nestjs/schematics':
+        specifier: ^12.0.12
+        version: 12.0.12(chokidar@5.0.0)(prettier@3.9.10)(typescript@5.9.3)
+      '@temporalio/testing':
+        specifier: 1.25.0
+        version: 1.25.0(@swc/helpers@0.5.17)(clean-css@4.2.4)(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.30)(protobufjs@8.8.1)(sharp@0.35.5(@types/node@25.0.9))(uglify-js@3.19.3)
+      '@temporalio/worker':
+        specifier: 1.25.0
+        version: 1.25.0(@swc/helpers@0.5.17)(clean-css@4.2.4)(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.30)(protobufjs@8.8.1)(sharp@0.35.5(@types/node@25.0.9))(uglify-js@3.19.3)
+      '@types/node':
+        specifier: ^25.0.9
+        version: 25.0.9
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 4.1.11
+        version: 4.1.11(@types/node@25.0.9)(@vitest/ui@4.1.11)(jsdom@27.4.0(supports-color@8.1.1))(vite@8.3.4(@types/node@25.0.9)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
+
   apps/storybook:
     dependencies:
       '@projectx/ui':
