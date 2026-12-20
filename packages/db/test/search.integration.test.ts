@@ -12,23 +12,27 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
-import { PrismaPg } from "@prisma/adapter-pg";
 import { load } from "dotenv-mono";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
 import { PrismaClient } from "../generated/prisma/client";
-import type { PrismaService } from "../src/lib/prisma.service";
+import {
+  createDatabaseAdapter,
+  type PrismaService,
+} from "../src/lib/prisma.service";
 import {
   clampInt,
   EMBEDDING_DIMS,
   type Fence,
   MAX_SCAN_TUPLES,
   SearchRepositoryService,
+  sqlState,
 } from "../src/lib/search/search-repository.service";
+import { exactProducts } from "./rrf-oracle";
 
 load();
 const root = join(__dirname, "..");
@@ -196,9 +200,7 @@ beforeAll(async () => {
 
   pool = new Pool({ connectionString: testUrl.toString(), max: 10 });
   client = new PrismaClient({
-    adapter: new PrismaPg(
-      new Pool({ connectionString: testUrl.toString(), max: 10 }),
-    ),
+    adapter: createDatabaseAdapter(testUrl.toString()),
   });
   repo = new SearchRepositoryService(client as unknown as PrismaService);
 
@@ -223,18 +225,36 @@ afterAll(async () => {
 });
 
 describe("schema", () => {
-  it("creates the indexes Prisma can't express", async () => {
+  it("creates the search indexes", async () => {
     const rows = await sql<{ indexname: string }>(
       "SELECT indexname FROM pg_indexes WHERE indexname = ANY($1) ORDER BY 1",
       [
         [
           "ix_asset_embedding_hnsw",
+          "ix_product_search_document",
           "ix_product_search_text_trgm",
           "uq_product_asset_thumbnail",
         ],
       ],
     );
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
+  });
+
+  it("normalizes accents and maintains weights across product edits", async () => {
+    const id = await product("Cámara");
+    const matches = (term: string) =>
+      sql(
+        "SELECT id FROM product WHERE id = $1 AND search_document @@ to_tsquery('product_search', $2)",
+        [id, term],
+      );
+    expect(await matches("camara:A")).toHaveLength(1);
+    await sql(
+      "UPDATE product SET name = 'Cafe', description = 'Cámara' WHERE id = $1",
+      [id],
+    );
+    await sql("UPDATE product SET search_document = NULL WHERE id = $1", [id]);
+    expect(await matches("café:A & camara:B")).toHaveLength(1);
+    expect(await matches("camara:A")).toHaveLength(0);
   });
 
   it("keeps product.search_text in sync with name and description", async () => {
@@ -1801,6 +1821,177 @@ describe("queries", () => {
   });
 });
 
+describe("product fusion", () => {
+  const categories = ["Optics"];
+  const query = () => ({ profileId, embedding: vector(22) });
+  let both: number;
+  let words: number;
+  let image: number;
+  beforeAll(async () => {
+    both = await product("Cámara", { category: "Optics" });
+    words = await product("Lens", { category: "Optics" });
+    image = await product("Tripod", { category: "Optics" });
+    await product("Camara", { category: "Optics", status: "Discontinued" });
+    await sql(
+      "UPDATE product SET description='Camera case for camara' WHERE id=$1",
+      [words],
+    );
+    await sql("UPDATE product SET license='CC0' WHERE id=$1", [both]);
+    for (const id of [both, image]) {
+      const { fence } = await embeddedAsset(
+        vector(id === both ? 23 : 22),
+        `optic-${id}`,
+        ["red"],
+      );
+      expect(
+        (await repo.attachThumbnail(id, fence, await imageUrlOf(id))).ok,
+      ).toBe(true);
+    }
+  });
+
+  it("fuses before the page limit and preserves the breakdown for either branch alone", async () => {
+    const options = { categories, vector: query(), text: "camara" };
+    const hits = await repo.searchProducts(options);
+    expect(hits.map((h) => h.productId)).toEqual([both, image, words]);
+    expect(hits[0]).toMatchObject({
+      lexicalRank: 1,
+      vectorRank: 2,
+      lexicalSource: "fts",
+    });
+    expect(await repo.searchProducts({ ...options, limit: 1 })).toEqual(
+      hits.slice(0, 1),
+    );
+    const threshold = await repo.searchProducts({
+      ...options,
+      minSimilarity: 0.8,
+    });
+    expect(threshold.find((h) => h.productId === both)).toMatchObject({
+      similarity: null,
+      assetId: null,
+      lexicalRank: 1,
+    });
+    for (const input of [
+      options,
+      { ...options, minSimilarity: 0.8 },
+      { categories, vector: query() },
+      { categories, text: "cámara" },
+      { ...options, colors: ["red"], licenses: ["CC0"] },
+      { ...options, text: "camraa" },
+      { ...options, vector: { ...query(), profileId: -1 } },
+      { categories, text: "!!!" },
+      { categories, text: "zxqv" },
+    ]) {
+      expect(await repo.searchProducts(input)).toEqual(
+        (await exactProducts(pool, input)).expected,
+      );
+    }
+  });
+
+  it("bounds pool acquisition and reuses connections after saturation", async () => {
+    // Hold every slot until the pending read fails. Release even on assertion failure.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = 0;
+    const holders = Array.from({ length: 10 }, () =>
+      client.$transaction(
+        async () => {
+          held++;
+          await gate;
+        },
+        { timeout: 10_000 },
+      ),
+    );
+    try {
+      await expect.poll(() => held, { timeout: 4_000 }).toBe(10);
+      await expect(client.$queryRaw`SELECT 1`).rejects.toThrow(
+        /timeout|timed out/i,
+      );
+    } finally {
+      release();
+      await Promise.all(holders);
+    }
+    expect(
+      await repo.searchProducts({ categories, text: "camara" }),
+    ).toHaveLength(2);
+  });
+
+  it("cancels a blocked product query and releases the connection", async () => {
+    const other = await connect();
+    try {
+      await other.query("BEGIN");
+      await other.query("LOCK TABLE product IN ACCESS EXCLUSIVE MODE");
+      const error = await repo
+        .searchProducts({ text: "camara", vector: query() })
+        .catch((cause: unknown) => cause);
+      expect(sqlState(error)).toBe("57014");
+    } finally {
+      await other.query("ROLLBACK");
+      await other.end();
+    }
+    expect(
+      await repo.searchProducts({ categories, text: "camara" }),
+    ).toHaveLength(2);
+  });
+
+  it("uses positive trigrams only after filtering out all exact hits", async () => {
+    await product("Camraa", { category: "Other" });
+    const hits = await repo.searchProducts({ categories, text: "camraa" });
+    expect(hits.length).toBeGreaterThan(0);
+    expect(
+      hits.every(
+        (h) => h.lexicalSource === "trigram" && Number(h.lexicalScore) > 0,
+      ),
+    ).toBe(true);
+    expect(hits.some((h) => h.productId === image)).toBe(false);
+    expect(await repo.searchProducts({ categories, text: "  " })).toEqual([]);
+    expect(await repo.searchProducts({ categories, text: "!!!" })).toEqual([]);
+  });
+
+  it("ignores stale thumbnails without hiding eligible lexical matches", async () => {
+    const id = await product("Borealis", { category: "Stale" });
+    const { fence } = await embeddedAsset(vector(22), "old", ["green"]);
+    await repo.attachThumbnail(id, fence, await imageUrlOf(id));
+    const input = { categories: ["Stale"], text: "borealis", vector: query() };
+    expect(
+      await repo.searchProducts({ ...input, colors: ["green"] }),
+    ).toHaveLength(1);
+    await sql("UPDATE product SET image_url = 'changed' WHERE id=$1", [id]);
+    expect(await repo.searchProducts({ ...input, colors: ["green"] })).toEqual(
+      [],
+    );
+    expect(await repo.searchProducts(input)).toMatchObject([
+      { productId: id, vectorRank: null, lexicalRank: 1 },
+    ]);
+  });
+
+  it("breaks ties at both 200-row cutoffs and reports the full-catalog difference", async () => {
+    const { fence } = await embeddedAsset(vector(22));
+    await sql(
+      `WITH p AS (
+      INSERT INTO product(created_by,name,description,sku,image_url,estimated_price,download_urls,tags,status,category,updated_at)
+      SELECT $1, CASE WHEN n>200 THEN 'Monocular' ELSE 'Scope' END, 'Monocular', 'RRF-'||n,'test',1,'{}','{}','Available','Ranking',now()
+      FROM generate_series(1,220) n ORDER BY n RETURNING id
+    ) INSERT INTO product_asset(product_id,asset_id,role,source_image_url)
+      SELECT id,$2,'thumbnail','test' FROM p`,
+      [ownerId, fence.assetId],
+    );
+    for (const text of ["monocular", "monoclar"]) {
+      const options = { categories: ["Ranking"], vector: query(), text };
+      const { expected, untruncated } = await exactProducts(pool, options);
+      const actual = await repo.searchProducts(options);
+      expect(actual).toHaveLength(200);
+      expect(actual).toEqual(expected);
+      const changed = expected.filter(
+        (h, i) => h.productId !== untruncated[i].productId,
+      ).length;
+      console.info(text, "positions changed by candidate cutoff", changed);
+      if (text === "monocular") expect(changed).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe.runIf(process.env.SEARCH_BENCH === "1")("benchmark", () => {
   it("product search stays fast at 100k assets", async () => {
     // Building the index once after the bulk insert is much faster than
@@ -1850,43 +2041,105 @@ describe.runIf(process.env.SEARCH_BENCH === "1")("benchmark", () => {
     report.push(
       `asset search (HNSW): p50 ${assetTimings[15].toFixed(1)} ms, p95 ${assetTimings[28].toFixed(1)} ms`,
     );
-    for (const linked of [120, 1000, 5000]) {
-      await sql("DELETE FROM product WHERE name LIKE 'Bench %'");
+    const catalog = readFileSync(
+      join(root, "prisma/catalog/catalog.json"),
+      "utf8",
+    );
+    // Only benchmark rows should participate when the full suite ran first.
+    await sql(
+      "UPDATE product SET status='Unavailable' WHERE status='Available'",
+    );
+    let failures = 0;
+    for (const linked of [117, 5000, 20000]) {
+      await sql("DELETE FROM product WHERE sku LIKE 'BENCH-%'");
       // Product n gets the n-th bench asset: one distinct asset per product
       await sql(
-        `WITH p AS (
-           INSERT INTO product (created_by, name, sku, image_url, estimated_price, download_urls, tags, status, updated_at)
-           SELECT $1, 'Bench ' || g, 'BENCH-' || g, 'https://example.com/b' || g, 1, '{}', '{}', 'Available', now()
-           FROM generate_series(1, $2::int) g RETURNING id, image_url, substring(sku FROM 7)::int AS n
+        `WITH catalog AS (
+           SELECT item, n, count(*) OVER () AS size FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS c(item,n)
+         ), p AS (
+           INSERT INTO product (created_by, name, description, category, license, sku, image_url, estimated_price, download_urls, tags, status, updated_at)
+           SELECT $1, item->>'name', item->>'description', item->>'category', item->>'license',
+             'BENCH-' || g, 'https://example.com/b' || g, 1, '{}', '{}', 'Available', now()
+           FROM generate_series(1,$2::int) g JOIN catalog ON (g-1) % size + 1 = n
+           RETURNING id, image_url, substring(sku FROM 7)::int AS n
          ), a AS (
            SELECT id, row_number() OVER (ORDER BY id) AS n FROM asset WHERE source = 'bench'
          )
          INSERT INTO product_asset (product_id, asset_id, role, source_image_url)
          SELECT p.id, a.id, 'thumbnail', p.image_url FROM p JOIN a ON a.n = p.n`,
-        [ownerId, linked],
+        [ownerId, linked, catalog],
       );
+      await sql("ANALYZE product, product_asset");
       const [{ distinct }] = await sql<{ distinct: number }>(
         `SELECT count(DISTINCT pa.asset_id)::int AS distinct FROM product_asset pa
-         JOIN product p ON p.id = pa.product_id WHERE p.name LIKE 'Bench %'`,
+         JOIN product p ON p.id = pa.product_id WHERE p.sku LIKE 'BENCH-%'`,
       );
       expect(distinct).toBe(linked);
-      const timings: number[] = [];
-      for (let q = 0; q < 30; q++) {
+      for (const ingest of [false, true]) {
+        const samples = [
+          { text: "scan", categories: undefined },
+          { text: "spnoge", categories: undefined },
+          { text: "zzqxvjk", categories: undefined },
+          { text: "ball", categories: ["Games & Toys"] },
+        ];
+        const times: number[][] = samples.map(() => []);
+        let writes = 0;
+        let errors = 0;
+        let timeouts = 0;
+        let done = false;
+        // One query at a time. Pace to at most 4/s, report achieved rate.
         const start = performance.now();
-        const hits = await repo.searchProductsByVector(
-          vector(q, 0.8, 500 + q),
-          {
-            profileId,
-            limit: 10,
-          },
+        const writer = (async () => {
+          while (ingest && !done) {
+            await embeddedAsset(vector(writes, 0.8, 500 + writes));
+            writes++;
+            await delay(250);
+          }
+        })();
+        const reader = async () => {
+          try {
+            for (let q = 0; q < 40; q++) {
+              const i = q % samples.length;
+              const t = performance.now();
+              try {
+                const hits = await repo.searchProducts({
+                  ...samples[i],
+                  vector: { profileId, embedding: vector(q, 0.8, 500 + q) },
+                  limit: 200,
+                });
+                times[i].push(performance.now() - t);
+                if (!hits.length || hits.length > 200)
+                  throw new Error("Unexpected result count");
+              } catch (error) {
+                if (
+                  sqlState(error) === "57014" ||
+                  /timed? ?out/i.test(String(error))
+                )
+                  timeouts++;
+                else errors++;
+                if (errors + timeouts === 1) console.error(error);
+              }
+              await delay(Math.max(0, 250 - (performance.now() - t)));
+            }
+          } finally {
+            done = true;
+          }
+        };
+        await Promise.all([writer, reader()]);
+        const seconds = (performance.now() - start) / 1000;
+        const summary = times.map((values, i) => {
+          values.sort((a, b) => a - b);
+          const percentile = (fraction: number) =>
+            values[Math.ceil(fraction * values.length) - 1]?.toFixed(1) ??
+            "n/a";
+          return `${samples[i].text} ${percentile(0.5)}/${percentile(0.95)}`;
+        });
+        report.push(
+          `${linked} products, ${writes} writes in ${seconds.toFixed(1)}s, ${(40 / seconds).toFixed(2)} qps, ${timeouts} timeouts, ${errors} errors, p50/p95 ms: ${summary.join(", ")}`,
         );
-        timings.push(performance.now() - start);
-        expect(hits).toHaveLength(10);
+        failures += errors + timeouts;
+        if (ingest) expect(writes).toBeGreaterThan(0);
       }
-      timings.sort((x, y) => x - y);
-      report.push(
-        `${linked} linked: p50 ${timings[15].toFixed(1)} ms, p95 ${timings[28].toFixed(1)} ms`,
-      );
     }
     const text = `Search at 100k assets\n  ${report.join("\n  ")}\n`;
     // Vitest hides console output of passing tests; the report goes to a file too
@@ -1894,5 +2147,6 @@ describe.runIf(process.env.SEARCH_BENCH === "1")("benchmark", () => {
       writeFileSync(process.env.SEARCH_BENCH_REPORT, text);
     }
     console.log(text);
+    expect(failures).toBe(0);
   }, 1_800_000);
 });

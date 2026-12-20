@@ -1,0 +1,101 @@
+import { Prisma } from "../../../generated/prisma/client";
+import type { SearchFilters } from "./search-repository.service";
+
+// All branches filter before ranking. A color requires a current thumbnail,
+// but a lexical match does not require its embedding to be ready.
+function eligible({ categories, licenses, colors }: SearchFilters) {
+  const predicates = [Prisma.sql`p.status = 'Available'`];
+  if (categories?.length)
+    predicates.push(Prisma.sql`p.category = ANY(${categories}::text[])`);
+  if (licenses?.length)
+    predicates.push(Prisma.sql`p.license = ANY(${licenses}::text[])`);
+  if (colors?.length)
+    predicates.push(Prisma.sql`EXISTS (
+    SELECT 1 FROM product_asset link JOIN asset image ON image.id = link.asset_id
+    WHERE link.product_id = p.id AND link.role = 'thumbnail'
+      AND link.source_image_url = p.image_url AND image.deleted_at IS NULL
+      AND image.colors && ${colors}::text[]
+  )`);
+  return Prisma.join(predicates, " AND ");
+}
+
+// uq_product_asset_thumbnail and (asset_id, profile_id) give at most one score per product.
+export function vectorProducts(
+  vector: string,
+  profileId: number,
+  filters: SearchFilters,
+  limit: number,
+) {
+  return Prisma.sql`
+    SELECT * FROM (
+      SELECT p.id AS "productId", a.id AS "assetId", e.ingest_generation AS generation,
+             a.storage_key AS "storageKey", 1 - (e.embedding <=> ${vector}::halfvec(768)) AS similarity
+      FROM product p
+      JOIN product_asset pa ON pa.product_id = p.id
+      JOIN asset a ON a.id = pa.asset_id
+      JOIN asset_embedding e ON e.asset_id = a.id AND e.profile_id = ${profileId}
+      WHERE ${eligible(filters)}
+        AND pa.role = 'thumbnail' AND pa.source_image_url = p.image_url
+        AND e.ingest_generation = a.ingest_generation
+        AND a.status = 'embedded' AND a.deleted_at IS NULL
+    ) candidates
+    WHERE similarity >= ${filters.minSimilarity ?? -1}
+    ORDER BY similarity DESC, "productId"
+    LIMIT ${limit}`;
+}
+
+export function trigramProducts(
+  text: string,
+  filters: SearchFilters,
+  limit: number,
+  fallback = false,
+) {
+  // Keep the KNN ordering inside the cutoff. Resolve ties at the boundary by id.
+  return Prisma.sql`
+    SELECT "productId", 1 - distance AS trigram FROM (
+      SELECT p.id AS "productId", p.search_text <-> ${text} AS distance
+      FROM product p
+      WHERE ${eligible(filters)}
+        ${fallback ? Prisma.sql`AND NOT EXISTS (SELECT FROM fts) AND (p.search_text <-> ${text}) < 1` : Prisma.empty}
+      ORDER BY distance FETCH FIRST ${limit} ROWS WITH TIES
+    ) nearest ORDER BY distance, "productId" LIMIT ${limit}`;
+}
+
+function lexicalProducts(text: string, filters: SearchFilters) {
+  return Prisma.sql`
+    WITH fts AS (
+      SELECT p.id AS "productId", ts_rank_cd(p.search_document, q.query) AS relevance
+      FROM product p
+      CROSS JOIN websearch_to_tsquery('product_search', ${text}) AS q(query)
+      WHERE ${eligible(filters)} AND p.search_document @@ q.query
+      ORDER BY relevance DESC, p.id LIMIT 200
+    )
+    SELECT "productId", relevance, 'fts' AS source FROM fts
+    UNION ALL
+    SELECT "productId", trigram, 'trigram' FROM (${trigramProducts(text, filters, 200, true)}) fallback`;
+}
+
+export function fusedProducts(
+  text: string | undefined,
+  vector: Prisma.Sql | undefined,
+  filters: SearchFilters,
+  limit: number,
+) {
+  const emptyVector = Prisma.sql`SELECT NULL::int AS "productId", NULL::int AS "assetId",
+    NULL::int AS generation, NULL::text AS "storageKey", NULL::float8 AS similarity WHERE false`;
+  const emptyText = Prisma.sql`SELECT NULL::int AS "productId", NULL::real AS relevance, NULL::text AS source WHERE false`;
+  return Prisma.sql`
+    WITH vectors AS (
+      SELECT *, (row_number() OVER (ORDER BY similarity DESC, "productId"))::int AS "vectorRank"
+      FROM (${vector ?? emptyVector}) candidates
+    ), lexical AS (
+      SELECT *, (row_number() OVER (ORDER BY relevance DESC, "productId"))::int AS "lexicalRank"
+      FROM (${text ? lexicalProducts(text, filters) : emptyText}) candidates
+    )
+    SELECT "productId", "assetId", generation, "storageKey", similarity,
+           relevance AS "lexicalScore", source AS "lexicalSource", "vectorRank", "lexicalRank",
+           COALESCE(1::float8 / (60 + "vectorRank"), 0) +
+           COALESCE(1::float8 / (60 + "lexicalRank"), 0) AS score
+    FROM vectors FULL JOIN lexical USING ("productId")
+    ORDER BY score DESC, "productId" LIMIT ${limit}`;
+}
