@@ -11,6 +11,14 @@ An activity calls `admitAsset` with a nonempty, stable admission key. Use a sour
 - After a new admission commits, call `signalWithStart` on `ingest-<assetId>` with the generation. The database sets `next_attempt_at` to 15 minutes after admission in the same transaction. A crash before signalling is recoverable by the five-minute repair scan.
 - The signal handler keeps the greatest requested generation. At each activity boundary, carry any newer generation into continue-as-new after handlers finish. Carry forward the generation returned by publication if replacement advanced it. Recheck the database fence before doing work, including after a late signal starts a new run. A deletion or superseded generation ends obsolete work.
 
+## Embed stored images
+
+Start `embedAssetBatch` on the search queue with `{ items, profileId, lane }` for a new dispatch of stored assets. Pass 1 to 500 distinct asset IDs with their generations. The default lane is `bulk`. The `interactive` lane accepts a single asset. This workflow starts its own dispatch. Ingestion or repair that already counted a dispatch must keep its ID across stages.
+
+Before each call to `embedAssets`, the workflow calls `beginEmbedding` on the search queue to refresh the repair deadline. It schedules only the included items. Infrastructure failures allow up to five schedules with the same dispatch ID and delays of 1, 2, 4 and 8 seconds. This covers a full day of six-hour bulk queue timeouts. A profile mismatch stops immediately. On exhaustion, `exhaustEmbedding` only affects work still owned by the dispatch. Cancellation leaves the deadline for repair.
+
+After the activity completes, `embeddingOutcomes` reads the original page in input order, including items finished by a previous attempt. A recorded item failure goes to repair. The workflow returns database outcomes without vectors or object contents.
+
 ## Dispatch and storage
 
 The search service owns the `search` queue, including reconcile, repair, batch orchestration and cleanup. Only `embedAssets` runs on the embedding queues. Use `embeddings-interactive` for a single interactive request and `embeddings-bulk` for batches. Pass up to 500 fences, the profile ID and the dispatch ID. Keep vectors and image bytes out of history.

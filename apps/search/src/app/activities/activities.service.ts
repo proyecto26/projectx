@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  type Fence,
   SearchRepositoryService,
   type ThumbnailCursor,
   ThumbnailReconciliationService,
@@ -121,5 +122,30 @@ export class ActivitiesService {
     // A checkpoint failure must fail the activity. Retrying the same page is safe.
     await this.scans.finishPage(window, page, failed);
     return { next: page.next, counts };
+  }
+
+  async beginEmbedding(
+    items: Fence[],
+    dispatchId: string,
+    deferSeconds: number,
+  ) {
+    const { included } = await this.assets.beginAttempt(
+      items,
+      dispatchId,
+      deferSeconds,
+    );
+    return included;
+  }
+
+  async exhaustEmbedding(
+    items: Fence[],
+    dispatchId: string,
+    code: "dispatch_failed" | "profile_mismatch",
+  ) {
+    await this.assets.exhaustAttempts(items, dispatchId, code);
+  }
+
+  embeddingOutcomes(items: Fence[], profileId: number) {
+    return this.assets.batchOutcome(items, profileId);
   }
 }
