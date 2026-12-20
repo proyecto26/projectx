@@ -167,9 +167,9 @@ CI: everything is in the pnpm workspace, so the existing `verify` job lints, bui
 
 ## Design decisions
 
-[Search workflows](SEARCH_WORKFLOWS.md) covers step 4 items 1, 4, 5 and 6. The existing compose builder remains the sole migration owner (item 3).
+The [search workflow design](SEARCH_WORKFLOWS.md) covers admission, orphan cleanup, queue ownership and thumbnail reconciliation. The existing Compose builder remains the sole migration owner.
 
-Open for step 5 (item 2): return the indexed thumbnail URL from the asset key, render it in the UI and drop stale links at revalidation when the current product URL differs from the recorded source URL.
+Step 5 must keep the displayed image consistent with the one scored. Return the indexed thumbnail URL from the asset key so the UI can render it. During revalidation, drop stale links when the current product URL differs from the recorded source URL.
 
 ## Progress
 
@@ -214,7 +214,7 @@ Open for step 5 (item 2): return the indexed thumbnail URL from the asset key, r
 
 ### 5. Search API
 
-- [ ] 5.1 Resolve open item 2 in the design before code
+- [ ] 5.1 Define how the API returns the scored thumbnail and revalidates its link before implementation
 - [ ] 5.2 Search endpoints, product search contract, scrape with SSRF tests
 
 ### 6. UI
