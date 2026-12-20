@@ -19,6 +19,8 @@ Use the [embedding activity contract](EMBEDDINGS_SERVICE.md#activity-contract) f
 
 Set a 15-minute schedule-to-close cap on each publication activity, including retries. Reserve the immutable object key in PostgreSQL before copying, then call `markStored` with the returned generation and key. Keep storage I/O outside transactions. A timeout cannot guarantee that a remote copy stopped.
 
+Call `expireStaging(fence, stagingKey, dispatchId)` only when storage confirms that the selected private object is missing. A URL-backed asset can download again in the same dispatch. An upload with no origin becomes terminal with `staging_expired`. Reread the source after a lost response or a key change. A timeout or temporary storage failure keeps the key.
+
 The sweep pages through `assets/`. For objects older than one day by storage modification time, call `unreferencedObjects` after listing each page. Delete only returned keys. Skip deletion on database failure and accept already absent objects. A late copy after deletion has a new modification time and becomes eligible on a later sweep. Keys that lose their reference cannot be reused.
 
 ## Reconcile product thumbnails

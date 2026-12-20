@@ -58,6 +58,7 @@ export const ERROR_CODES = [
   "fetch_timeout",
   "storage_unavailable",
   "object_missing",
+  "staging_expired",
   "too_large",
   "decode_failed",
   "unsupported_image",
@@ -626,6 +627,37 @@ export class SearchRepositoryService {
         UPDATE asset SET staging_key=${stagingKey}, updated_at=now()
         WHERE id=${fence.assetId}`;
       return { ok: true, value: stagingKey };
+    });
+  }
+
+  /** Only after the store confirms the selected staging object is missing.
+   * A late response must leave a newer download or completed publication alone. */
+  async expireStaging(
+    fence: Fence,
+    stagingKey: string,
+    dispatchId: string,
+  ): Promise<Fenced<"download" | "expired">> {
+    return this.transaction("expireStaging", async (tx) => {
+      const fenced = await this.checkFence(tx, fence);
+      if ("reason" in fenced) return { ok: false, reason: fenced.reason };
+      if (isTerminal(fenced.row)) return { ok: false, reason: "terminal" };
+      if (fenced.row.stored_at !== null) return { ok: false, reason: "stale" };
+      const [source] = await tx.$queryRaw<{ has_origin: boolean }[]>`
+        UPDATE asset SET staging_key = NULL, updated_at = now()
+        WHERE id = ${fence.assetId} AND staging_key = ${stagingKey}
+        RETURNING COALESCE(origin_url, '') <> '' AS has_origin`;
+      if (!source) return { ok: false, reason: "content_changed" };
+      if (source.has_origin) return { ok: true, value: "download" };
+
+      await tx.$executeRaw`
+        UPDATE asset SET status = 'failed', error_code = 'staging_expired',
+          error = 'Staging object expired without an origin URL', next_attempt_at = NULL
+        WHERE id = ${fence.assetId}`;
+      await tx.$executeRaw`
+        UPDATE asset_dispatch SET failed_at = now()
+        WHERE asset_id = ${fence.assetId} AND ingest_generation = ${fence.generation}
+          AND dispatch_id = ${dispatchId}`;
+      return { ok: true, value: "expired" };
     });
   }
 
