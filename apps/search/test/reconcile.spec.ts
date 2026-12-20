@@ -75,7 +75,9 @@ describe("thumbnail activity", () => {
     assets.attachThumbnail
       .mockResolvedValueOnce({ ok: false, reason: "url_changed" })
       .mockResolvedValueOnce({ ok: false, reason: "stale" });
-    const result = await new MockActivityEnvironment().run(
+    const logger = new DefaultLogger("WARN", () => {});
+    const warn = vi.spyOn(logger, "warn");
+    const result = await new MockActivityEnvironment({}, { logger }).run(
       activities.reconcileThumbnailPage,
       window,
       null,
@@ -98,12 +100,51 @@ describe("thumbnail activity", () => {
       url,
     );
     expect(scans.finishPage).toHaveBeenCalledWith(window, batch, [4, 7, 8]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "Thumbnail reconciliation failed",
+      expect.objectContaining({ productId: 4, operation: "current" }),
+    );
     expect(JSON.stringify(result)).not.toContain(url);
+  });
+
+  it("logs the failed operation without leaking the thumbnail URL or changing retries", async () => {
+    const { scans, assets, activities } = fixture();
+    const logger = new DefaultLogger("WARN", () => {});
+    const warn = vi.spyOn(logger, "warn");
+    const environment = new MockActivityEnvironment({}, { logger });
+    assets.attachThumbnail.mockRejectedValueOnce(
+      Object.assign(new Error(`Cannot attach ${url}?token=private`), {
+        code: "ECONNRESET",
+      }),
+    );
+
+    const result = await environment.run(
+      activities.reconcileThumbnailPage,
+      window,
+      null,
+    );
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "Thumbnail reconciliation failed",
+      expect.objectContaining({
+        productId: 1,
+        operation: "attachThumbnail",
+        errorType: "Error",
+        errorCode: "ECONNRESET",
+      }),
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(url);
+    expect(result).toMatchObject({ counts: { retry: 1 } });
+    expect(scans.finishPage).toHaveBeenCalledWith(window, page, [1]);
   });
 
   it("propagates cancellation without committing a partial page", async () => {
     const { scans, activities } = fixture();
-    const environment = new MockActivityEnvironment();
+    const logger = new DefaultLogger("WARN", () => {});
+    const warn = vi.spyOn(logger, "warn");
+    const environment = new MockActivityEnvironment({}, { logger });
     scans.current.mockImplementation(async () => {
       environment.cancel();
       throw new Error("cancelled");
@@ -112,6 +153,7 @@ describe("thumbnail activity", () => {
       environment.run(activities.reconcileThumbnailPage, window, null),
     ).rejects.toThrow();
     expect(scans.finishPage).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
