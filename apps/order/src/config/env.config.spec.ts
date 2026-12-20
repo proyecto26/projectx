@@ -8,7 +8,7 @@ const env = (overrides: Record<string, unknown> = {}) => ({
   JWT_SECRET: "secret",
   STRIPE_SECRET_KEY: "sk_test_123",
   STRIPE_WEBHOOK_SECRET: "whsec_123",
-  SENDGRID_API_KEY: "SG.123",
+  RESEND_API_KEY: "re_test",
   ...overrides,
 });
 

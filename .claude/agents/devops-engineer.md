@@ -338,13 +338,14 @@ PRODUCT_PORT=8083
 
 # Security
 JWT_SECRET=your-jwt-secret
+LOGIN_CODE_SECRET= # Generate with openssl rand -hex 32
 
 # Stripe
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 
-# SendGrid
-SENDGRID_API_KEY=SG...
+# Resend
+RESEND_API_KEY=re_...
 
 # ngrok (optional)
 NGROK_AUTHTOKEN=your-ngrok-token

@@ -21,10 +21,10 @@ alwaysApply: true
 - **Exports:** PrismaService, DbModule, Prisma client
 - **Database:** PostgreSQL with PostGIS extension
 ### Email (`@projectx/email`)
-- **Purpose:** Email sending via SendGrid
+- **Purpose:** Email sending via Resend
 - **Module System:** Dual (CJS + ESM via tsup)
 - **Exports:** EmailService, EmailModule
-- **Provider:** SendGrid
+- **Provider:** Resend
 ### Payment (`@projectx/payment`)
 - **Purpose:** Stripe payment integration
 - **Module System:** Dual (CJS + ESM via tsup)
@@ -154,27 +154,10 @@ pnpm prisma migrate deploy
 - Re-export all Prisma types from package
 ## Package: @projectx/email
 ### EmailService
+Import `EmailModule` and inject `EmailService`. Configure `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME`. The auth activity uses `LOGIN_CODE_SECRET` and a stable delivery key across retries.
+
 ```typescript
-@Injectable()
-export class EmailService {
-  async sendEmail(options: SendEmailOptions): Promise<void>;
-  async sendLoginEmail(email: string, code: string): Promise<void>;
-  async sendOrderConfirmation(email: string, order: Order): Promise<void>;
-}
-```
-### Configuration
-```typescript
-EmailModule.forRoot({
-  apiKey: process.env.SENDGRID_API_KEY,
-  from: process.env.EMAIL_FROM,
-  fromName: process.env.EMAIL_FROM_NAME,
-})
-```
-### Usage:
-```typescript
-import { EmailService } from '@projectx/email';
-constructor(private readonly emailService: EmailService) {}
-await this.emailService.sendLoginEmail(user.email, code);
+await this.emailService.sendLoginEmail({ token, userName, year }, email, idempotencyKey);
 ```
 ## Package: @projectx/payment
 ### StripeService

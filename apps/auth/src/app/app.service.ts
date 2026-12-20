@@ -88,7 +88,6 @@ export class AppService {
    * @returns AuthResponseDto containing the access token and user information.
    */
   async verifyLoginCode(body: AuthVerifyDto) {
-    this.logger.log(`verifyLoginCode(${body.email}) - code: ${body.code}`);
     const workflowId = this.getWorkflowIdByEmail(body.email);
 
     const description = await getWorkflowDescription(

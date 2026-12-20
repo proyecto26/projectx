@@ -3,6 +3,7 @@ import { getEmailHtml } from "../common/mjml";
 
 export type LoginEmailData = {
   token: string;
+  year?: number;
   userName: string;
 };
 
@@ -28,5 +29,5 @@ export function getLoginEmailHtml<T extends LoginEmailData>(data: T): string {
       </mj-column>
     </mj-section>
   `;
-  return getEmailHtml(body);
+  return getEmailHtml(body, data.year);
 }

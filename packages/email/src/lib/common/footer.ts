@@ -1,6 +1,6 @@
 import { COLORS, FONT_SIZES, PROJECT_LINKS } from "./constants";
 
-export const getFooterTemplate = () => `
+export const getFooterTemplate = (year = new Date().getFullYear()) => `
   <mj-section background-color="${COLORS.white}">
     <mj-column>
       <mj-divider border-color="${COLORS.divider}" border-width="1px" />
@@ -19,7 +19,7 @@ export const getFooterTemplate = () => `
       <mj-text font-size="${FONT_SIZES.xs}" color="${
         COLORS.textLight
       }" align="center">
-        © ${new Date().getFullYear()} MarketPlace. All rights reserved.
+        © ${year} MarketPlace. All rights reserved.
         <br />
         123 Market Street, City, State 12345
       </mj-text>

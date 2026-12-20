@@ -16,7 +16,7 @@ web
 
 ## Product Purpose
 
-ProjectX is an open-source (MIT, Proyecto 26) full-stack TypeScript template for building scalable, resilient applications with React and Temporal. It removes weeks of setup by shipping a wired, working baseline: NestJS microservices, durable Temporal workflows, Prisma/PostgreSQL, a React Router v7 SSR frontend, Stripe payments, and SendGrid/MJML email, all in one Turborepo.
+ProjectX is an open-source (MIT, Proyecto 26) full-stack TypeScript template for building scalable, resilient applications with React and Temporal. It removes weeks of setup by shipping a wired, working baseline: NestJS microservices, durable Temporal workflows, Prisma/PostgreSQL, a React Router v7 SSR frontend, Stripe payments, and Resend/MJML email, all in one Turborepo.
 
 Success: an evaluator understands the architecture and trusts it within one sitting, then forks it and ships something on top of it.
 

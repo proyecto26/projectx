@@ -24,8 +24,8 @@
     "test": "echo 'no tests'"
   },
   "dependencies": {
-    "@sendgrid/mail": "8.1.6",
     "mjml": "4.18.0",
+    "resend": "^6.50.0",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

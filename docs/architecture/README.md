@@ -31,7 +31,7 @@ graph TB
     Order --> Email
     Auth --> Email
     Payment --> Stripe[Stripe API]
-    Email --> SendGrid[SendGrid API]
+    Email --> Resend[Resend API]
 ```
 
 ## Authentication Flow
@@ -167,7 +167,7 @@ flowchart TB
 - **Database**: PostgreSQL
 - **Workflow Engine**: Temporal
 - **Payment Processing**: Stripe
-- **Email Service**: SendGrid
+- **Email Service**: Resend
 - **Development Tools**: Docker, Turbo Monorepo
 
 ## Environment Configuration
@@ -175,19 +175,29 @@ Each service requires specific environment variables:
 
 ### Auth Service
 - `AUTH_PORT`: Service port (default: 8081)
+- `LOGIN_CODE_SECRET` is a separate secret shared by all auth workers. Generate it once with `openssl rand -hex 32`.
 - `JWT_SECRET`: Secret for JWT signing
-- `SENDGRID_API_KEY`: For email notifications
+- `RESEND_API_KEY`: For email notifications
 
 ### Order Service
 - `ORDER_PORT`: Service port (default: 8082)
 - `JWT_SECRET`: Same secret as Auth service
 - `STRIPE_SECRET_KEY`: Stripe API key
 - `STRIPE_WEBHOOK_SECRET`: Stripe webhook signing secret
-- `SENDGRID_API_KEY`: For email notifications
+- `RESEND_API_KEY`: For email notifications
 
 ### Product Service
 - `PRODUCT_PORT`: Service port (default: 8083)
 - `JWT_SECRET`: Same secret as Auth service
+
+## Transactional email rollout
+
+1. [Verify the sender domain in Resend](https://resend.com/domains) and create a sending key. Set `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME` for auth, order and any generated service with email enabled. Supply the key through deployment secrets. Set `LOGIN_CODE_SECRET` in auth only.
+2. Drain in-flight login email activities before switching providers. Keep the previous image and credentials available during verification. Deploy the updated services together and keep sender settings, templates and the login secret stable across retries.
+3. Sign in with a controlled test inbox. Confirm the displayed sender, subject and six-digit code. Verify that code in the same session. Confirm a fresh login starts another delivery. Retire previous credentials only after this check succeeds.
+4. If delivery or verification fails, pause new login requests, drain sends, restore the prior images and environment, then repeat the inbox check. Ask affected users to start a fresh login.
+
+The auth activity derives the code from the login secret, recipient and Temporal run and activity IDs. Its [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys) uses the same run and activity IDs across attempts. The footer year comes from the initial schedule time to keep the request stable through a year boundary. Rotate the login secret only after pending sends finish.
 
 ## Health Monitoring
 Both services implement health checks that monitor:

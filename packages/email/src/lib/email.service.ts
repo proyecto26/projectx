@@ -2,66 +2,76 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
-  Logger,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import SendGrid from "@sendgrid/mail";
+import { Resend } from "resend";
 import type { LoginEmailData } from "./auth/login";
 import { PROJECT_NAME } from "./common";
 import { EmailTemplates, getEmailTemplate } from "./template";
 
+export class EmailAuthorizationError extends Error {
+  constructor() {
+    super("Email delivery is not authorized");
+    this.name = "EmailAuthorizationError";
+  }
+}
+
+type EmailMessage = { to: string | string[]; subject: string; html: string };
+
 @Injectable()
 export class EmailService {
-  logger = new Logger(EmailService.name);
+  private readonly client: Resend;
   readonly fromEmail: string;
   readonly fromName: string;
-  constructor(
-    @Inject(ConfigService) private readonly configService: ConfigService,
-  ) {
-    const apiKey = this.configService.get<string>("email.apiKey");
-    const fromEmail = this.configService.get<string>("email.fromEmail");
-    const fromName = this.configService.get<string>("email.fromName");
 
-    if (!apiKey || !fromEmail || !fromName) {
+  constructor(@Inject(ConfigService) config: ConfigService) {
+    const apiKey = config.get<string>("email.apiKey");
+    const fromEmail = config.get<string>("email.fromEmail");
+    const fromName = config.get<string>("email.fromName");
+    if (!apiKey || !fromEmail || !fromName)
       throw new InternalServerErrorException("Email configuration is missing");
-    }
     this.fromEmail = fromEmail;
     this.fromName = fromName;
-    try {
-      SendGrid.setApiKey(apiKey);
-    } catch {
-      throw new InternalServerErrorException("SendGrid API key is invalid");
-    }
-    this.logger.log("Email configuration is loaded");
+    this.client = new Resend(apiKey);
   }
 
-  async sendEmail(mail: SendGrid.MailDataRequired, template: EmailTemplates) {
+  async sendEmail(
+    mail: EmailMessage,
+    template: EmailTemplates,
+    idempotencyKey?: string,
+  ): Promise<{ id: string }> {
     try {
-      const transport = await SendGrid.send(mail);
-      this.logger.log(`sendEmail(${template}) - Mail sent to ${mail.to}`);
-      return transport;
+      const { data, error } = await this.client.emails.send(
+        { ...mail, from: `${this.fromName} <${this.fromEmail}>` },
+        { idempotencyKey },
+      );
+      if (error) throw error;
+      if (data?.id) return { id: data.id };
     } catch (error) {
-      this.logger.error(`send(${template}) - ${error}`);
-      throw error;
+      // Do not propagate provider payloads or recipient details into history.
+      if (
+        typeof error === "object" &&
+        error &&
+        "statusCode" in error &&
+        (error.statusCode === 401 || error.statusCode === 403)
+      )
+        throw new EmailAuthorizationError();
     }
+    throw new Error(`Email delivery failed for ${template}`);
   }
 
-  async sendLoginEmail(data: LoginEmailData, email: string) {
+  async sendLoginEmail(
+    data: LoginEmailData,
+    email: string,
+    idempotencyKey?: string,
+  ) {
     const html = getEmailTemplate(EmailTemplates.AuthLogin, data);
-    if (!html) {
+    if (!html)
       throw new InternalServerErrorException("Email template not found");
-    }
     return this.sendEmail(
-      {
-        to: email,
-        subject: `${PROJECT_NAME} - Let's sign you up!`,
-        from: {
-          email: this.fromEmail,
-          name: this.fromName,
-        },
-        html,
-      },
+      { to: email, subject: `${PROJECT_NAME} - Let's sign you up!`, html },
       EmailTemplates.AuthLogin,
+      idempotencyKey,
     );
   }
 }

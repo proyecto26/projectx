@@ -113,8 +113,9 @@ getWorkflowClient() {
 - `ORDER_PORT` - Order service port (default: 8082)
 - `PRODUCT_PORT` - Product service port (default: 8083)
 - `JWT_SECRET` - Secret for JWT tokens
+- `LOGIN_CODE_SECRET` - Separate secret shared by auth workers
 - `SESSION_SECRET` - Secret for sessions
-- `SENDGRID_API_KEY` - Email service API key
+- `RESEND_API_KEY` - Email service API key
 - `STRIPE_SECRET_KEY` - Stripe secret key (order service)
 - `STRIPE_WEBHOOK_SECRET` - Stripe webhook secret (order service)
 ## Build Process

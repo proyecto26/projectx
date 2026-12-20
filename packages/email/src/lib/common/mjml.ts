@@ -9,6 +9,7 @@ export const getBodyTemplate = (
   body: string,
   title?: string,
   preview?: string,
+  year?: number,
 ) => `
 <mjml>
   ${getHeadTemplate(title, preview)}
@@ -16,13 +17,15 @@ export const getBodyTemplate = (
   <mj-body background-color="${COLORS.background}">
     ${getHeaderTemplate()}
     ${body}
-    ${getFooterTemplate()}
+    ${getFooterTemplate(year)}
   </mj-body>
 </mjml>
 `;
 
-export const getEmailHtml = (body: string) => {
-  const { errors, html } = mjml(getBodyTemplate(body));
+export const getEmailHtml = (body: string, year?: number) => {
+  const { errors, html } = mjml(
+    getBodyTemplate(body, undefined, undefined, year),
+  );
   if (errors?.length) {
     throw new Error(errors[0]?.formattedMessage || "Unknown error");
   }

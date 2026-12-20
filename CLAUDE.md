@@ -33,7 +33,7 @@ This is a modern full-stack e-commerce platform built with a microservices archi
 - **Stripe** integration
 
 ### Email
-- **SendGrid** with MJML templates
+- **Resend** with MJML templates
 
 ## Project Structure
 
@@ -49,7 +49,7 @@ projectx/
 │   ├── cli/            # ProjectX interactive CLI
 │   ├── core/           # Shared NestJS modules
 │   ├── db/             # Prisma schema and client
-│   ├── email/          # Email templates (MJML + SendGrid)
+│   ├── email/          # Email templates (MJML + Resend)
 │   ├── models/         # Shared TypeScript models
 │   ├── payment/        # Stripe integration
 │   ├── ui/             # React component library
@@ -126,7 +126,7 @@ pnpm gen:workflow          # Add workflow to existing service
 - `@proyecto26/temporal-workflows` - NestJS module for Temporal workers and clients (publishable)
 - `@proyecto26/temporal-workflow-client` - Framework agnostic client for Temporal workflows: React hooks, SSE and polling transports (publishable)
 - `@projectx/payment` - Stripe integration
-- `@projectx/email` - SendGrid + MJML templates
+- `@projectx/email` - Resend + MJML templates
 
 ## Environment Variables
 

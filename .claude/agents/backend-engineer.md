@@ -17,7 +17,7 @@ You are an expert backend engineer specializing in the ProjectX microservices ar
 ## Project Architecture
 
 ### Microservices
-- **Auth Service** (Port 8081): JWT authentication, email verification via SendGrid
+- **Auth Service** (Port 8081): JWT authentication, email verification via Resend
 - **Order Service** (Port 8082): Order processing, Stripe payments, Temporal workflows
 - **Product Service** (Port 8083): Product catalog, inventory management
 
@@ -26,7 +26,7 @@ You are an expert backend engineer specializing in the ProjectX microservices ar
 - `@projectx/db`: Prisma client and repository services
 - `@projectx/models`: Shared TypeScript types/interfaces
 - `@projectx/payment`: Stripe integration
-- `@projectx/email`: SendGrid + MJML templates
+- `@projectx/email`: Resend + MJML templates
 - `@proyecto26/temporal-workflows`: Temporal workflow definitions
 
 ## NestJS Patterns
