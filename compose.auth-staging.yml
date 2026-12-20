@@ -1,10 +1,21 @@
 # Private, disposable login testing. No published ports or shared production volumes.
+# Coolify attaches the same env_file to every service. Explicit empty values
+# take precedence over that file, including on the Temporal container.
+x-no-auth: &no-auth
+  JWT_SECRET: ""
+  LOGIN_CODE_SECRET: ""
+  RESEND_API_KEY: ""
+  EMAIL_FROM: ""
+  EMAIL_FROM_NAME: ""
+  STAGING_DB_PASSWORD: ""
+
 services:
   db:
     build:
       context: ./docker/postgres
     platform: linux/amd64
     environment:
+      <<: *no-auth
       POSTGRES_USER: projectx
       POSTGRES_DB: projectx
       POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?Set a random hex database password}
@@ -21,6 +32,7 @@ services:
   temporal:
     image: temporalio/admin-tools:1.32.1
     platform: linux/amd64
+    environment: *no-auth
     entrypoint: ["temporal"]
     command: ["server", "start-dev", "--ip", "0.0.0.0", "--headless", "--search-attribute", "Email=Text"]
     healthcheck:
@@ -41,6 +53,7 @@ services:
       temporal:
         condition: service_healthy
     environment:
+      STAGING_DB_PASSWORD: ""
       NODE_ENV: production
       AUTH_PORT: "8081"
       TEMPORAL_HOST: temporal:7233
