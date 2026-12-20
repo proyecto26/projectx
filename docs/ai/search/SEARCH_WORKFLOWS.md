@@ -1,6 +1,6 @@
 # Search workflow design
 
-Step 4.1 of [visual search](VISUAL_SEARCH.md). This is the contract for the upcoming worker. The database already enforces asset generations and dispatch accounting. Schedule registration, workflow handlers and the reconciliation cursor still need implementation.
+Step 4.1 of [visual search](VISUAL_SEARCH.md). This is the contract for the upcoming worker. The database already enforces asset generations and dispatch accounting. The database package exposes the reconciliation cursor and retry records through `ThumbnailReconciliationService`. Schedule registration and workflow handlers follow separately.
 
 ## Admit once per source revision
 
@@ -29,6 +29,12 @@ Use one active `reconcileProductAssets` run across the minute schedule, nightly 
 2. Compare the current URL with the thumbnail link. For a changed URL, admit the asset and attach its fence using `attachThumbnail`. The link can exist before embedding succeeds. Repair can then finish the asset independently. For a removed image use `detachThumbnail`. Both methods lock the product and recheck its URL. Attachment then locks affected assets in ascending ID order. Never hold these locks while calling storage or Temporal.
 3. On transient failure, persist one pending entry per product in `search_state` under `thumbnail:<productId>` with its next retry time and attempt count. Persist only the product ID and retry metadata. Every run processes due entries independently of the time window and rereads the product. Back off from one minute to at most one hour. A changed URL or stale fence requires a fresh read. Clear the entry on convergence, product deletion, suppression or terminal failure. A new URL is a new identity and can proceed immediately. Count suppressed and terminal outcomes separately. Attachment retries never reset the embedding budget.
 4. Advance the watermark to the captured upper bound only after every page has either converged or durably recorded its outstanding items. If persisting a retry fails, fail the run and keep the old watermark. Never advance on a partial scan or move the watermark backwards. Replaying a completed attachment is safe.
+
+### Repository contract
+
+Call `openWindow` once and carry its ISO UTC bounds through the run. Read `page(window, after)` in order, starting with a null cursor. Each page contains at most 500 product IDs and timestamps. Read each current URL inside the activity with `current(productId)`. Call `finishPage(window, page, retryIds)` only after handling every item, including an empty final page. Pass the returned page cursor to the next read after the transaction commits.
+
+The final transaction advances `reconcile:thumbnails` alongside the last retry changes. Earlier pages only record retries and clear resolved entries. Replaying the same failure in a window leaves its attempt count unchanged. An edit with a different `updated_at` bypasses the previous backoff and starts a fresh count on failure. The retry entry stores the revision timestamp, window, due time and count. Product URLs stay in the catalog.
 
 ## Acceptance cases for steps 4.2 and 4.3
 
