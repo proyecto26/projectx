@@ -31,6 +31,8 @@ Before publication, call `inspectStagedImage(bytes)` from `@projectx/embeddings/
 
 The result includes the displayed dimensions and up to three color names. A 64 × 64 preview preserves the aspect ratio. Each pixel votes for its closest palette color in RGB space, weighted by opacity. A color needs at least 10% of the visible weight. The palette order resolves ties.
 
+Use `S3StagingStore.stage` to write a private download. Call `inspect` on the selected staging key and reserve the returned `object` in PostgreSQL. The local `copyTo` function checks the destination digest and extension, then requests a server-side copy conditional on the inspected ETag. A changed source fails the copy. Inspect again before retrying. Call `discard` only for staging keys that can be released. Keep the copy function and bytes inside the activity.
+
 Set a 15-minute schedule-to-close cap on each publication activity, including retries. Reserve the immutable object key in PostgreSQL before copying, then call `markStored` with the returned generation and key. Keep storage I/O outside transactions. A timeout cannot guarantee that a remote copy stopped.
 
 The sweep pages through `assets/`. For objects older than one day by storage modification time, call `unreferencedObjects` after listing each page. Delete only returned keys. Skip deletion on database failure and accept already absent objects. A late copy after deletion has a new modification time and becomes eligible on a later sweep. Keys that lose their reference cannot be reused.

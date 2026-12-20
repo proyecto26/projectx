@@ -12,7 +12,12 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import {
   type Fence,
   PrismaService,
@@ -27,6 +32,7 @@ import {
   PriorityPermit,
   S3BlobReader,
 } from "@projectx/embeddings";
+import { S3StagingStore } from "@projectx/embeddings/ingestion";
 import { ApplicationFailure } from "@temporalio/common";
 import {
   MockActivityEnvironment,
@@ -356,15 +362,70 @@ describe("embedAssets against the repository", () => {
 describe.skipIf(!process.env.S3_TEST_ENDPOINT)(
   "S3BlobReader against RustFS",
   () => {
+    const options = {
+      endpoint: process.env.S3_TEST_ENDPOINT,
+      region: process.env.S3_REGION ?? "us-east-1",
+      bucket: process.env.S3_BUCKET ?? "projectx-assets",
+      forcePathStyle: true,
+      accessKeyId: process.env.S3_ACCESS_KEY_ID,
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+    };
+    it("copies only the inspected bytes and deletes staging idempotently", async () => {
+      const Bucket = options.bucket;
+      const client = new S3Client({
+        ...options,
+        credentials: {
+          accessKeyId: options.accessKeyId ?? "",
+          secretAccessKey: options.secretAccessKey ?? "",
+        },
+      });
+      const store = new S3StagingStore({ ...options, client });
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const key = await store.stage(png);
+      let destination: string | undefined;
+      try {
+        const image = await store.inspect(key);
+        expect(image.object.contentType).toBe("image/png");
+        destination = `assets/${Date.now()}-1-${image.object.sha256}.png`;
+        await image.copyTo(destination);
+        await image.copyTo(destination);
+        expect(await store.get(destination)).toEqual(new Uint8Array(png));
+        expect(
+          (
+            await client.send(
+              new HeadObjectCommand({ Bucket, Key: destination }),
+            )
+          ).ContentType,
+        ).toBe("image/png");
+        // Simulate a source change between inspection and the next copy.
+        await client.send(
+          new PutObjectCommand({
+            Bucket,
+            Key: key,
+            Body: Buffer.from("changed"),
+          }),
+        );
+        await expect(image.copyTo(destination)).rejects.toMatchObject({
+          cause: { $metadata: { httpStatusCode: 412 } },
+        });
+        expect(await store.get(destination)).toEqual(new Uint8Array(png));
+        await store.discard(key);
+        await expect(store.inspect(key)).rejects.toMatchObject({
+          kind: "object_missing",
+        });
+      } finally {
+        await store.discard(key);
+        if (destination)
+          await client.send(
+            new DeleteObjectCommand({ Bucket, Key: destination }),
+          );
+        client.destroy();
+      }
+    });
     it("reads an object back and reports a missing one", async () => {
-      const options = {
-        endpoint: process.env.S3_TEST_ENDPOINT,
-        region: process.env.S3_REGION ?? "us-east-1",
-        bucket: process.env.S3_BUCKET ?? "projectx-assets",
-        forcePathStyle: true,
-        accessKeyId: process.env.S3_ACCESS_KEY_ID,
-        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-      };
       const client = new S3Client({
         endpoint: options.endpoint,
         region: options.region,
