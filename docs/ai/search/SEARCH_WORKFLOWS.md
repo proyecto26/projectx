@@ -21,6 +21,12 @@ Set a 15-minute schedule-to-close cap on each publication activity, including re
 
 The sweep pages through `assets/`. For objects older than one day by storage modification time, call `unreferencedObjects` after listing each page. Delete only returned keys. Skip deletion on database failure and accept already absent objects. A late copy after deletion has a new modification time and becomes eligible on a later sweep. Keys that lose their reference cannot be reused.
 
+## Find and claim repairs
+
+Every five minutes, start a new scan with `SearchRepositoryService.repairPage(profileId)` using the single maintained profile. Follow `next` as the exclusive asset ID until it is null. Each read returns at most 500 fences across all sources, including assets without product links. It finds due work and embedded assets missing a vector for the current generation. Each scan starts at the beginning to catch items that became due behind the cursor.
+
+Keep the page of fences for retries. Call `beginAttempt(items, dispatchId, deferSeconds, { profileId })` before scheduling repair. The transaction checks eligibility again after locking the assets. A fresh dispatch skips deferred items (`not_due`). Replaying the same dispatch can recover a lost response without spending another attempt. A missing vector returns the asset to `stored` with its existing budget. Schedule only `included` items and reuse the dispatch ID across stages. Ordinary ingestion omits the fourth argument.
+
 ## Reconcile product thumbnails
 
 Use one active `reconcileProductAssets` run across the minute schedule, nightly scan and manual requests (planned command `pnpm search:reconcile`). Coalesce overlapping requests and retain a pending full-scan request until served. Database reads and writes happen in activities.
