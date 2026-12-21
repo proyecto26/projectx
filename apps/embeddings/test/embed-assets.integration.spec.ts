@@ -44,6 +44,7 @@ import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ActivitiesService } from "../../search/src/app/activities/activities.service";
+import { publishAsset } from "../../search/src/app/activities/publish-asset";
 import { runEmbeddingBatch } from "../../search/src/workflows";
 import { Limiter } from "../src/common/limiter";
 import {
@@ -370,6 +371,58 @@ describe.skipIf(!process.env.S3_TEST_ENDPOINT)(
       accessKeyId: process.env.S3_ACCESS_KEY_ID,
       secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
     };
+    it("publishes a download once and resumes from PostgreSQL after a lost result", async () => {
+      const Bucket = options.bucket;
+      const client = new S3Client({
+        ...options,
+        credentials: {
+          accessKeyId: options.accessKeyId ?? "",
+          secretAccessKey: options.secretAccessKey ?? "",
+        },
+      });
+      const store = new S3StagingStore({ ...options, client });
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      // Make the content key unique even across fresh test databases.
+      const bytes = Buffer.concat([png, Buffer.from(randomUUID())]);
+      const download = vi.fn(async () => bytes);
+      const admission = await repo.admitAsset({
+        source: "contract",
+        externalId: randomUUID(),
+        originUrl: "https://example.test/image.png",
+      });
+      if (admission.kind !== "admitted") throw new Error(admission.kind);
+      const { assetId, generation } = admission;
+      const fence = { assetId, generation };
+      const dispatchId = dispatch();
+      const destination = `assets/${assetId}-${generation}-${createHash("sha256").update(bytes).digest("hex")}.png`;
+      try {
+        await repo.beginAttempt([fence], dispatchId, 900);
+        const run = () =>
+          publishAsset(
+            { repository: repo, store, profileId, download },
+            fence,
+            dispatchId,
+            new AbortController().signal,
+          );
+        const expected = { kind: "stored", generation, profileId };
+        expect(await run()).toEqual(expected);
+        expect(await repo.ingestionSource(fence)).toEqual({
+          ok: true,
+          value: { kind: "stored" },
+        });
+        expect(await store.get(destination)).toEqual(new Uint8Array(bytes));
+        expect(await run()).toEqual(expected);
+        expect(download).toHaveBeenCalledTimes(1);
+      } finally {
+        await client.send(
+          new DeleteObjectCommand({ Bucket, Key: destination }),
+        );
+        client.destroy();
+      }
+    });
     it("copies only the inspected bytes and deletes staging idempotently", async () => {
       const Bucket = options.bucket;
       const client = new S3Client({
