@@ -1,0 +1,61 @@
+# Marketplace buyer design
+
+Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 14 frames cover components, themes, desktop and phone catalogs, product detail and the mobile cart. This proposal applies to the buyer storefront. Keep the seller and admin palettes independent.
+
+![Desktop catalog with category counts, visible search and eight seeded products](catalog.png)
+
+| Browse | Inspect | Review |
+| --- | --- | --- |
+| ![Phone catalog](catalog-mobile.png) | ![Product in dark mode](product-dark.png) | ![Guest cart in dark mode](cart-dark.png) |
+
+## What changed
+
+At 1366 px the current desktop promotion and chip rows push the first product image down to about 760 px. At 390 px the same page presents two ways to sort before the first product at 366 px. The proposed layout starts media at 212 px on desktop and 262 px on mobile. Keep browse, filter and search state when switching width. The eight-item desktop page illustrates the layout. Page size stays configurable.
+
+| Reference observed in Chrome | Decision for ProjectX |
+| --- | --- |
+| [JuJuBit FDM](https://jujubit.ai/collections/fdm) puts filter and sort together above square photos after the welcome dialog closes. | Keep two controls, square media and a visible search field. Let people browse before asking for email. |
+| [Napoleone Joyas](https://napoleonejoyas.co/products/cadena-rustica-granada-116-45g-65cm-7-2mm-oro-amarillo-18k-160486) pairs a large photo with a specific product title, SKU, price and purchase controls. | Lead with the actual item and price. Show the thumbnail rail only when the item has distinct views. |
+| [Amazon deals](https://www.amazon.com/events/lastminutedeals?ref_=nav_cs_gb_bau&language=es) keeps search prominent, groups categories and places a quick action on product tiles. | Expose categories and counts in a rail or sheet. Place quick add beside the price so it never covers the product. Use sale information only when supported by data. |
+
+The supplied [Mercado Libre results](https://listado.mercadolibre.com.co/dji-avata-3_OrderId_PRICE*DESC_NoIndex_True) returned HTTP 403 at both widths. No layout decisions rely on that page. The narrow Amazon capture served a scaled desktop layout.
+
+## Component contract
+
+| Role | Light | Dark |
+| --- | --- | --- |
+| Background | `#FFFFFF` | `#0A0A0B` |
+| Foreground | `#1A1A1D` | `#FFFFFF` |
+| Action | `#0F766E` | `#5EEAD4` |
+| Text on action | `#FFFFFF` | `#042F2E` |
+| Selected surface | `#F0FDFA` | `#042F2E` |
+| Product media | `#F3F5F4` | `#DDE5E2` |
+
+Use the existing Pencil primary and foreground variables. The new shop tokens scope Manrope, media, margins, hit area and animation timing to the buyer. Use a system sans fallback. Set titles at 26–34 px, product names at 14–16 px and tile prices at 18 px. Reserve space for long translated titles. Use the [font license](https://github.com/google/fonts/blob/main/ofl/manrope/OFL.txt) when bundling Manrope.
+
+- Use 16 px phone margins and two columns at 390 px. Collapse to one when the text or controls would clip. Check 320 px and 200% zoom. Fit the whole object inside a 1:1 image well. Keep image dimensions stable during loading.
+- Use one search landmark, one sort control and a single keyboard-accessible filter sheet on phones. Put query, category and page in the URL. Preserve the originating tile on Back. Keep network failures distinct from an empty result.
+- Maintain a 44 px hit area and visible focus. Quick add changes to a check for 140 ms of transition, with a live cart announcement. Preserve the item and offer retry on failure. Open a drawer over 220 ms with ease-out, move focus into it and restore focus on close. Under reduced motion skip all movement and show the final state immediately.
+- Keep quantity and Add to cart together. Reserve room for safe-area insets under the sticky phone action. Show only sourced variants, reviews, discounts and availability. The seeded model metadata is optional. Keep source credit accessible.
+- Show the subtotal separately from pending shipping. Hide the entire summary and checkout when empty. Guest checkout should preserve the basket through authentication.
+
+## Review sequence
+
+1. [Buyer foundations](https://github.com/proyecto26/projectx/issues/74) in Storybook, scoped to the buyer.
+2. [Catalog](https://github.com/proyecto26/projectx/issues/75) and [detail and cart](https://github.com/proyecto26/projectx/issues/76) can proceed in parallel once those interfaces are agreed. Track the underlying behavior separately in #63–#68, #70 and #72.
+3. Run [the purchase flow](https://github.com/proyecto26/projectx/issues/69) on Safari and Chrome with the same product. Check both themes, long labels, missing images, keyboard and reduced motion.
+
+## Media credits
+
+The ten unmodified catalog thumbnails are from [NVIDIA SimReady Assets](https://huggingface.co/datasets/nvidia/simready-assets) via [the pinned GLB dataset](https://huggingface.co/datasets/codepawl/simready-glb/tree/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The list below maps preview files to the [seed catalog](../../../packages/db/prisma/catalog/catalog.json).
+
+- [110.webp](media/110.webp) · Hard hat · [NV-6ZLH86](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/ppe_helmet_hardHat_a01.webp)
+- [115.webp](media/115.webp) · Table tennis paddle · [NV-NE926M](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/misc_toy_pongPaddle_bat_a01.webp)
+- [117.webp](media/117.webp) · Glass marble · [NV-1BHRVCU](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/toy_marble_a01.webp)
+- [75.webp](media/75.webp) · Adjustable wrench · [NV-1I4TIU3](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/handTool_wrench_adjustable_a01.webp)
+- [77.webp](media/77.webp) · Cordless drill · [NV-165QGLD](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/powerTool_drill_a01.webp)
+- [78.webp](media/78.webp) · Angle grinder · [NV-M54JK9](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/powerTool_grinder_a01.webp)
+- [80.webp](media/80.webp) · Digital multimeter · [NV-9SB9A1](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/testingTool_multimeter_digital_b01.webp)
+- [81.webp](media/81.webp) · Kettle · [NV-1IMKXDJ](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/kitchenware_kettle_a01.webp)
+- [86.webp](media/86.webp) · Coffee mug · [NV-13S3TRI](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/dishware_mug_coffee_a01.webp)
+- [95.webp](media/95.webp) · Alcohol marker set · [NV-ACVIOY](https://huggingface.co/datasets/codepawl/simready-glb/resolve/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188/thumbs/stationery_marker_alcohol_box_a01.webp)
