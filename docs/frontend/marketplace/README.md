@@ -1,12 +1,22 @@
 # Marketplace buyer design
 
-Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 24 frames cover components, themes, desktop and phone catalogs, product detail and cart drawers at both widths. This proposal applies to the buyer storefront. Keep the seller and admin palettes independent.
+Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 32 frames cover components, themes, desktop and phone catalogs, product detail and cart drawers at both widths. This proposal applies to the buyer storefront. Keep the seller and admin palettes independent.
 
 ![Desktop catalog with category counts, visible search and eight seeded products](catalog.png)
 
 | Browse | Inspect | Review |
 | --- | --- | --- |
 | ![Phone catalog](catalog-mobile.png) | ![Product in dark mode](product-dark.png) | ![Guest cart in dark mode](cart-dark.png) |
+
+## Canvas map
+
+| Pencil page | What belongs here |
+| --- | --- |
+| 00 · Buyer / Design system | Shared components, semantic tokens and interaction states. Edit the source here. |
+| 10 · Buyer / Mobile | Start here. Review browse, filters, no matches, product, zoom, recovery and both drawer states. |
+| 20 · Buyer / Desktop | Compare the same journeys at 1360 px. Categories live in the rail. |
+
+Within each device page, use one row per route or overlay family. Keep 01 Catalog, 02 Product and 03 Cart at y = 0, 1240 and 2480. Append new rows at intervals of 1240 px. Name frames `NN · Page / Tab or state / Theme`. Each state gets a light and dark pair, left to right. Leave 88 px between frames. Reserve empty positions for device-specific states so the remaining columns align across pages. Add new device pages in increments of ten. Keep the originals in 00 and change only instance content on device pages.
 
 ## Mobile-first review
 
@@ -18,7 +28,7 @@ Start with the 390 px catalog, filter sheet, detail, populated cart and empty ca
 
 ### Editing in Pencil
 
-Use the local library in frames 01, 09 and 10. Edit the 22 reusable components there. The document contains 130 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 06 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
+Use the local library in frames 01, 03 and 04 on the Design system page. Edit the 22 reusable components there. The document contains 134 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 02 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
 
 ## What changed
 
