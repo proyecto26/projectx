@@ -477,6 +477,54 @@ describe("ingestion source", () => {
     });
   });
 
+  it("rejects late reservation and copy completion after staging rotates within one generation", async () => {
+    const fence = await admit({ originUrl });
+    const object = {
+      sha256: sha("old"),
+      ext: "png",
+      contentType: "image/png",
+      bytes: 125,
+    };
+    await repo.recordStaging(fence, stagingKey);
+    const changed = { ok: false, reason: "content_changed" };
+    expect(await repo.publishObject(fence, object)).toEqual(changed);
+    const reserved = await repo.publishObject(fence, object, stagingKey);
+    if (!reserved.ok) throw new Error(reserved.reason);
+    const destination = reserved.value.storageKey;
+    await repo.expireStaging(fence, stagingKey, "late-copy");
+    await repo.recordStaging(fence, otherKey);
+    expect(await repo.markStored(fence, destination)).toEqual(changed);
+    expect(await repo.markStored(fence, destination, stagingKey)).toEqual(
+      changed,
+    );
+    expect(await repo.publishObject(fence, object, stagingKey)).toEqual(
+      changed,
+    );
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "staged", stagingKey: otherKey },
+    });
+    const replacement = { ...object, sha256: sha("new") };
+    const next = await repo.publishObject(fence, replacement, otherKey);
+    if (!next.ok) throw new Error(next.reason);
+    expect(next.value.generation).toBe(fence.generation + 1);
+    // Recover a lost reservation response only for the same staging object.
+    expect(await repo.publishObject(fence, replacement, otherKey)).toEqual(
+      next,
+    );
+    expect(await repo.publishObject(fence, replacement, stagingKey)).toEqual({
+      ok: false,
+      reason: "stale",
+    });
+    const current = { ...fence, generation: next.value.generation };
+    expect(
+      await repo.markStored(current, next.value.storageKey, otherKey),
+    ).toEqual({ ok: true, value: null });
+    expect(
+      await repo.markStored(current, next.value.storageKey, otherKey),
+    ).toEqual({ ok: true, value: null });
+  });
+
   it("marks a missing upload terminal and records the failed dispatch", async () => {
     const upload = await repo.admitAsset({
       source: "upload",
@@ -542,16 +590,20 @@ describe("ingestion source", () => {
       value: { kind: "staged", stagingKey: winner.value },
     };
     expect(await repo.ingestionSource(fence)).toEqual(staged);
-    const publication = await repo.publishObject(fence, {
-      sha256: sha("source"),
-      ext: "png",
-      contentType: "image/png",
-      bytes: 125,
-    });
+    const publication = await repo.publishObject(
+      fence,
+      {
+        sha256: sha("source"),
+        ext: "png",
+        contentType: "image/png",
+        bytes: 125,
+      },
+      winner.value,
+    );
     if (!publication.ok) throw new Error(publication.reason);
     expect(await repo.ingestionSource(fence)).toEqual(staged);
     const { storageKey } = publication.value;
-    await repo.markStored(fence, storageKey);
+    await repo.markStored(fence, storageKey, winner.value);
     expect(
       await repo.expireStaging(fence, winner.value, "source/run/1"),
     ).toEqual({ ok: false, reason: "stale" });
