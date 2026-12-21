@@ -22,7 +22,6 @@ import {
   type Fence,
   PrismaService,
   SearchRepositoryService,
-  ThumbnailReconciliationService,
 } from "@projectx/db";
 import {
   BlobReadError,
@@ -42,10 +41,9 @@ import { bundleWorkflowCode, DefaultLogger, Worker } from "@temporalio/worker";
 import { load } from "dotenv-mono";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-import { ActivitiesService } from "../../search/src/app/activities/activities.service";
 import { publishAsset } from "../../search/src/app/activities/publish-asset";
-import { createStageAndHash } from "../../search/src/app/activities/stage-and-hash";
+import { searchActivities } from "../../search/src/worker";
+
 import {
   ingestAsset,
   repairAssets,
@@ -526,25 +524,43 @@ describe("batch workflow across the search and embedding workers", () => {
     await env?.teardown();
   });
 
-  function searchWorker(stageAndHash?: ReturnType<typeof createStageAndHash>) {
-    const service = new ActivitiesService(
-      new ThumbnailReconciliationService(prisma),
-      repo,
-    );
+  function searchWorker(
+    store = new S3StagingStore({
+      bucket: "unused",
+      region: "us-east-1",
+      forcePathStyle: true,
+    }),
+  ) {
     return Worker.create({
       connection: env.nativeConnection,
       taskQueue: "search",
       workflowBundle,
-      activities: {
-        ...(stageAndHash ? { stageAndHash } : {}),
-        repairPage: service.repairPage.bind(service),
-        beginRepair: service.beginRepair.bind(service),
-        beginEmbedding: service.beginEmbedding.bind(service),
-        exhaustEmbedding: service.exhaustEmbedding.bind(service),
-        embeddingOutcomes: service.embeddingOutcomes.bind(service),
-      },
+      activities: searchActivities(prisma, store, profileId, []),
     });
   }
+
+  it("rejects stale repair profiles before scanning or claiming an asset", () => {
+    const activities = searchActivities(
+      prisma,
+      new S3StagingStore({
+        bucket: "unused",
+        region: "us-east-1",
+        forcePathStyle: true,
+      }),
+      profileId,
+      [],
+    );
+    expect(() => activities.repairPage(profileId + 1, 0)).toThrow(
+      "Unexpected repair profile",
+    );
+    expect(() =>
+      activities.beginRepair(
+        { assetId: 1, generation: 1 },
+        randomUUID(),
+        profileId + 1,
+      ),
+    ).toThrow("Unexpected repair profile");
+  });
 
   function imageWorker(lane: "bulk" | "interactive", deps: EmbedAssetsDeps) {
     return Worker.create({
@@ -594,14 +610,7 @@ describe("batch workflow across the search and embedding workers", () => {
         const fence = { assetId, generation };
         destination = `assets/${assetId}-${generation}-${createHash("sha256").update(bytes).digest("hex")}.png`;
         const publishedKey = destination;
-        const search = await searchWorker(
-          createStageAndHash({
-            repository: repo,
-            store,
-            profileId,
-            originHosts: [],
-          }),
-        );
+        const search = await searchWorker(store);
         const interactive = await imageWorker(repair ? "bulk" : "interactive", {
           blobs: store,
           permit: new PriorityPermit(),
