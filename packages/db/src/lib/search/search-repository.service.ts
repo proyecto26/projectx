@@ -259,6 +259,7 @@ type LockedAsset = {
   deleted_at: Date | null;
   sha256: string | null;
   storage_key: string | null;
+  staging_key: string | null;
   status: string;
   stored_at: Date | null;
   next_attempt_at: Date | null;
@@ -372,7 +373,7 @@ export class SearchRepositoryService {
 
   private async lockAsset(tx: Tx, assetId: number) {
     const [row] = await tx.$queryRaw<LockedAsset[]>`
-      SELECT id, ingest_generation, deleted_at, sha256, storage_key, status::text AS status, stored_at,
+      SELECT id, ingest_generation, deleted_at, sha256, storage_key, staging_key, status::text AS status, stored_at,
         next_attempt_at, attempts
       FROM asset WHERE id = ${assetId} FOR UPDATE`;
     return row;
@@ -384,7 +385,7 @@ export class SearchRepositoryService {
       (a, b) => a - b,
     );
     const rows = await tx.$queryRaw<LockedAsset[]>`
-      SELECT id, ingest_generation, deleted_at, sha256, storage_key, status::text AS status, stored_at,
+      SELECT id, ingest_generation, deleted_at, sha256, storage_key, staging_key, status::text AS status, stored_at,
         next_attempt_at, attempts
       FROM asset WHERE id = ANY(${ids}::int[]) ORDER BY id FOR UPDATE`;
     return new Map(rows.map((row) => [row.id, row]));
@@ -486,7 +487,7 @@ export class SearchRepositoryService {
           error_code: ErrorCode | null;
         })[]
       >`
-        SELECT id, ingest_generation, deleted_at, sha256, storage_key, status::text AS status, stored_at,
+        SELECT id, ingest_generation, deleted_at, sha256, storage_key, staging_key, status::text AS status, stored_at,
           next_attempt_at, attempts, admission_key, error_code
         FROM asset WHERE source = ${input.source} AND external_id = ${input.externalId}
         FOR UPDATE`;
@@ -564,6 +565,7 @@ export class SearchRepositoryService {
     tx: Tx,
     fence: Fence,
     sha256: string,
+    stagingKey: string | null,
   ): Promise<PublishedObject | null> {
     const [row] = await tx.$queryRaw<
       { storage_key: string; ingest_generation: number }[]
@@ -572,6 +574,7 @@ export class SearchRepositoryService {
       WHERE id = ${fence.assetId} AND deleted_at IS NULL
         AND replaced_from_generation = ${fence.generation}
         AND ingest_generation = ${fence.generation} + 1
+        AND staging_key IS NOT DISTINCT FROM ${stagingKey}::text
         AND sha256 = ${sha256} AND storage_key IS NOT NULL`;
     if (!row) return null;
     return {
@@ -687,6 +690,7 @@ export class SearchRepositoryService {
   async publishObject(
     fence: Fence,
     object: ObjectInput,
+    stagingKey: string | null = null,
   ): Promise<Fenced<PublishedObject>> {
     if (!/^[0-9a-f]{64}$/.test(object.sha256))
       throw new Error("Invalid sha256");
@@ -700,11 +704,19 @@ export class SearchRepositoryService {
         // learned it: same bytes, from the generation the replacement left
         if (fenced.reason !== "stale")
           return { ok: false, reason: fenced.reason };
-        const resumed = await this.resumeReplacement(tx, fence, object.sha256);
+        const resumed = await this.resumeReplacement(
+          tx,
+          fence,
+          object.sha256,
+          stagingKey,
+        );
         if (!resumed) return { ok: false, reason: "stale" };
         await this.scheduleRepair(tx, fence.assetId);
         return { ok: true, value: resumed };
       }
+      // A download can expire and be replaced without advancing the generation.
+      if (fenced.row.staging_key !== stagingKey)
+        return { ok: false, reason: "content_changed" };
       const previousKey = fenced.row.storage_key;
 
       // Same bytes as the current content (a retry, or an admission that
@@ -760,7 +772,11 @@ export class SearchRepositoryService {
    * The object at `storageKey` is written: the staging copy can go. Fails
    * with `content_changed` if the asset was pointed at other bytes meanwhile.
    */
-  async markStored(fence: Fence, storageKey: string): Promise<Fenced<null>> {
+  async markStored(
+    fence: Fence,
+    storageKey: string,
+    stagingKey: string | null = null,
+  ): Promise<Fenced<null>> {
     return this.transaction("markStored", async (tx) => {
       const fenced = await this.checkFence(tx, fence);
       if ("reason" in fenced) return { ok: false, reason: fenced.reason };
@@ -773,6 +789,8 @@ export class SearchRepositoryService {
       if (fenced.row.status === "embedded" || fenced.row.status === "stored") {
         return { ok: true, value: null };
       }
+      if (fenced.row.staging_key !== stagingKey)
+        return { ok: false, reason: "content_changed" };
       // A terminal failure about these stored bytes stays terminal
       if (isTerminal(fenced.row) && fenced.row.stored_at !== null) {
         return { ok: false, reason: "terminal" };
