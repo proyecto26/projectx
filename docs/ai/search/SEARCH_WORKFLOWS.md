@@ -31,6 +31,8 @@ Before publication, call `inspectStagedImage(bytes)` from `@projectx/embeddings/
 
 The result includes the displayed dimensions and up to three color names. A 64 × 64 preview preserves the aspect ratio. Each pixel votes for its closest palette color in RGB space, weighted by opacity. A color needs at least 10% of the visible weight. The palette order resolves ties.
 
+Use `S3StagingStore.stage` to write a private download. Call `inspect` on the selected staging key and reserve the returned `object` in PostgreSQL. The local `copyTo` function checks the destination digest and extension, then requests a server-side copy conditional on the inspected ETag. A changed source fails the copy. Inspect again before retrying. Call `discard` only for staging keys that can be released. Keep the copy function and bytes inside the activity.
+
 Set a 15-minute schedule-to-close cap on each publication activity, including retries. Reserve the immutable object key in PostgreSQL before copying, then call `markStored` with the returned generation and key. Keep storage I/O outside transactions. A timeout cannot guarantee that a remote copy stopped.
 
 Call `expireStaging(fence, stagingKey, dispatchId)` only when storage confirms that the selected private object is missing. A URL-backed asset can download again in the same dispatch. An upload with no origin becomes terminal with `staging_expired`. Reread the source after a lost response or a key change. A timeout or temporary storage failure keeps the key.

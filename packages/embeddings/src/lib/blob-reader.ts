@@ -45,11 +45,11 @@ export type S3BlobReaderOptions = {
 };
 
 export class S3BlobReader implements BlobReader {
-  private readonly client: S3Client;
-  private readonly maxBytes: number;
-  private readonly timeoutMs: number;
+  protected readonly client: S3Client;
+  protected readonly maxBytes: number;
+  protected readonly timeoutMs: number;
 
-  constructor(private readonly options: S3BlobReaderOptions) {
+  constructor(protected readonly options: S3BlobReaderOptions) {
     this.maxBytes = options.maxBytes ?? MAX_BLOB_BYTES;
     this.timeoutMs = options.timeoutMs ?? BLOB_READ_TIMEOUT_MS;
     this.client =
@@ -69,6 +69,10 @@ export class S3BlobReader implements BlobReader {
   }
 
   async get(storageKey: string, signal?: AbortSignal): Promise<Uint8Array> {
+    return (await this.readObject(storageKey, signal)).bytes;
+  }
+
+  protected async readObject(storageKey: string, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(this.timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -94,7 +98,7 @@ export class S3BlobReader implements BlobReader {
         this.maxBytes,
         storageKey,
       );
-      return bytes;
+      return { bytes, etag: response.ETag };
     } catch (error) {
       // The caller's own cancellation is passed through untouched
       if (signal?.aborted) throw signal.reason;
