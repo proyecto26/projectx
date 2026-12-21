@@ -55,6 +55,8 @@ export type Fenced<T> =
 
 /** `asset.error_code`, a closed set; `asset.error` keeps the detail */
 export const ERROR_CODES = [
+  "origin_denied",
+  "fetch_failed",
   "fetch_timeout",
   "storage_unavailable",
   "object_missing",
@@ -165,6 +167,7 @@ export type Admission =
 
 /** Only the activity handling the bytes should see an origin URL. */
 export type IngestionSource =
+  | { kind: "failed" }
   | { kind: "download"; originUrl: string }
   | { kind: "staged"; stagingKey: string }
   | { kind: "stored" }
@@ -585,7 +588,10 @@ export class SearchRepositoryService {
   }
 
   /** A reserved storage key alone does not mean the copy completed. */
-  async ingestionSource(fence: Fence): Promise<Fenced<IngestionSource>> {
+  async ingestionSource(
+    fence: Fence,
+    dispatchId?: string,
+  ): Promise<Fenced<IngestionSource>> {
     const [row] = await this.prisma.$queryRaw<
       {
         ingest_generation: number;
@@ -595,10 +601,14 @@ export class SearchRepositoryService {
         next_attempt_at: Date | null;
         staging_key: string | null;
         origin_url: string | null;
+        failed_dispatch: boolean;
       }[]
     >`
       SELECT ingest_generation, deleted_at, stored_at, status::text AS status,
-        next_attempt_at, staging_key, origin_url
+        next_attempt_at, staging_key, origin_url,
+        EXISTS (SELECT 1 FROM asset_dispatch d WHERE d.asset_id=asset.id
+          AND d.ingest_generation=asset.ingest_generation AND d.dispatch_id=${dispatchId ?? null}
+          AND d.failed_at IS NOT NULL) AS failed_dispatch
       FROM asset WHERE id = ${fence.assetId}`;
     if (!row) return { ok: false, reason: "missing" };
     if (row.deleted_at) return { ok: false, reason: "deleted" };
@@ -608,6 +618,7 @@ export class SearchRepositoryService {
     if (row.status === "embedded")
       return { ok: true, value: { kind: "embedded" } };
     if (row.stored_at) return { ok: true, value: { kind: "stored" } };
+    if (row.failed_dispatch) return { ok: true, value: { kind: "failed" } };
     if (row.staging_key)
       return {
         ok: true,
@@ -878,6 +889,7 @@ export class SearchRepositoryService {
     storageKey: string | null,
     failure: FailureInput,
     dispatchId?: string,
+    expectedStagingKey?: string | null,
   ): Promise<Fenced<{ attempts: number; nextAttemptAt: Date | null }>> {
     if (!ERROR_CODES.includes(failure.code)) {
       throw new Error(`Unknown error code: ${failure.code}`);
@@ -886,6 +898,12 @@ export class SearchRepositoryService {
       const fenced = await this.checkFence(tx, fence);
       if ("reason" in fenced) return { ok: false, reason: fenced.reason };
       const { row: current } = fenced;
+      // An earlier inspection cannot fail or discard a replacement download.
+      if (
+        expectedStagingKey !== undefined &&
+        current.staging_key !== expectedStagingKey
+      )
+        return { ok: false, reason: "content_changed" };
       // Stored or embedded content can't have failed before publication
       if (
         current.status === "embedded" ||
@@ -902,6 +920,7 @@ export class SearchRepositoryService {
       >`
         UPDATE asset SET status = 'failed', error = ${failure.message.slice(0, 2000)},
           error_code = ${failure.code},
+          staging_key = CASE WHEN ${expectedStagingKey !== undefined && !failure.retryable} THEN NULL ELSE staging_key END,
           next_attempt_at = CASE
             WHEN ${failure.retryable}
             THEN now() + make_interval(mins => power(2, GREATEST(attempts, 1))::int)
