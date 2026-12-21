@@ -1,5 +1,7 @@
 # Frontend (Turborepo)
 
+Run the [mobile buyer and PWA checks](MOBILE_QA.md) before recording device results.
+
 ## Common scripts
 
 - Install: `pnpm install`
