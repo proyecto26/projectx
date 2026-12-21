@@ -30,3 +30,8 @@ input[type="number"] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
+@media (width < 48rem) {
+  html:has([data-purchase-page]) {
+    scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
+}
