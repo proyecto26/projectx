@@ -7,6 +7,7 @@ import {
 } from "@react-router/dev/routes";
 
 export default [
+  route("catalog-page", "./routes/catalog-page.ts"),
   layout("./routes/layouts/auth-layout.tsx", [
     route("login", "./routes/login.tsx"),
   ]),
