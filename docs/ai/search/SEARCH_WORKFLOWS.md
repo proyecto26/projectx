@@ -49,6 +49,8 @@ The sweep pages through `assets/`. For objects older than one day by storage mod
 
 Every five minutes, start a new scan with `SearchRepositoryService.repairPage(profileId)` using the single maintained profile. Follow `next` as the exclusive asset ID until it is null. Each read returns at most 500 fences across all sources, including assets without product links. It finds due work and embedded assets missing a vector for the current generation. Each scan starts at the beginning to catch items that became due behind the cursor.
 
+Run `repairAssets({ profileId })` on the search queue. Each page continues as new at the exclusive cursor. Groups of up to ten child workflows use the same `ingest-<assetId>` IDs as interactive work. An active ingestion keeps ownership. A failed child leaves other repairs running. The child calls `beginRepair` before publication and sends stored assets to `embeddings-bulk`. A newer generation signalled during repair resumes as interactive work.
+
 Keep the page of fences for retries. Call `beginAttempt(items, dispatchId, deferSeconds, { profileId })` before scheduling repair. The transaction checks eligibility again after locking the assets. A fresh dispatch skips deferred items (`not_due`). Replaying the same dispatch can recover a lost response without spending another attempt. A missing vector returns the asset to `stored` with its existing budget. Schedule only `included` items and reuse the dispatch ID across stages. Ordinary ingestion omits the fourth argument.
 
 ## Reconcile product thumbnails
