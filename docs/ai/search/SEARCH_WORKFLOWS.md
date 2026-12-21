@@ -93,3 +93,11 @@ A committed deletion returns `deleted`. A retry after a lost response can return
 Read `ingestionSource(fence)` inside the activity. Keep the origin URL and bytes out of workflow history. For `download`, write the bytes to a fresh private `staging/<uuid>` key before calling `recordStaging(fence, key)`. Use the key returned by the transaction. If another download won, discard only the losing copy. After a lost response, read the source again before discarding any copy.
 
 A `staged` result takes precedence over the origin. Keep that copy until `markStored` commits. A reserved object key alone cannot prove the copy completed. A `stored` result can proceed to embedding and an `embedded` result ends the run. Stop obsolete work on a deleted or superseded generation. Deletion and restore both clear the staging reference. Restore fetches the origin again.
+
+### Publication inside the search activity
+
+Call `publishAsset` from the activity after dispatch admission. Supply the repository, the staging store, a bounded origin downloader and the active profile ID. Only return the resulting publication status to the workflow. The helper rereads the source up to three times per attempt when a key expires or changes. It leaves ambiguous writes for a fresh read on retry. A cleanup failure after commit leaves a private object for the staging lifecycle.
+
+The origin downloader and worker registration are still pending. Keep schedules off. The activity adapter must map provider and decoder failures to safe error codes before they cross the workflow boundary.
+
+Run `pnpm --filter @projectx/embeddings-app test:integration` with `S3_TEST_ENDPOINT` pointing to the local object store and its test credentials in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to check publication and resumption against PostgreSQL. The test supplies fixture bytes instead of issuing an HTTP request.
