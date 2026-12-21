@@ -113,7 +113,7 @@ services:
   web:
     <<: *app
     working_dir: /app/apps/web
-    command: ["node_modules/.bin/react-router-serve", "./build/server/index.js"]
+    command: ["node_modules/.bin/react-router-serve", "./staging.mjs"]
     depends_on: [product, order]
     environment:
       <<: *no-auth
@@ -126,6 +126,7 @@ services:
       PRODUCT_API_URL: http://product:8083
       ORDER_API_URL: http://order:8082
       BROWSER_API_BASE: /api
+      STAGING_WEB_HOST: ${STAGING_WEB_HOST:?Set the public QA hostname without a scheme}
 
   gateway:
     build:
