@@ -1,12 +1,24 @@
 # Marketplace buyer design
 
-Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 14 frames cover components, themes, desktop and phone catalogs, product detail and the mobile cart. This proposal applies to the buyer storefront. Keep the seller and admin palettes independent.
+Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 24 frames cover components, themes, desktop and phone catalogs, product detail and cart drawers at both widths. This proposal applies to the buyer storefront. Keep the seller and admin palettes independent.
 
 ![Desktop catalog with category counts, visible search and eight seeded products](catalog.png)
 
 | Browse | Inspect | Review |
 | --- | --- | --- |
 | ![Phone catalog](catalog-mobile.png) | ![Product in dark mode](product-dark.png) | ![Guest cart in dark mode](cart-dark.png) |
+
+## Mobile-first review
+
+Start with the 390 px catalog, filter sheet, detail, populated cart and empty cart. Confirm the same choices survive the move to the 1360 px rail and drawer. The standalone recovery screen represents a failed product read in a running app. Retry only the read. Installation and cold offline launch remain open in [#77](https://github.com/proyecto26/projectx/issues/77).
+
+| Filter selection | Failed read |
+| --- | --- |
+| ![Tools filter showing 14 products](filters-dark.png) | ![Return to catalog or retry](retry.png) |
+
+### Editing in Pencil
+
+Use the local library in frames 01, 09 and 10. Edit the 22 reusable components there. The document contains 130 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 06 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
 
 ## What changed
 
