@@ -1,8 +1,9 @@
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import type React from "react";
 import type { PropsWithChildren } from "react";
 import { classnames } from "../../utils";
 import Footer, { type FooterSection } from "../footer/Footer";
+import { BuyerHeader } from "../header/BuyerHeader";
 import Header from "../header/Header";
 import FacebookIcon from "../icons/Facebook";
 import GitHubIcon from "../icons/GitHub";
@@ -133,6 +134,7 @@ const footerSections: FooterSection[] = [
 ];
 
 export type LayoutProps = PropsWithChildren<{
+  buyer?: boolean;
   title?: string;
   className?: string;
   containerClassName?: string;
@@ -141,6 +143,7 @@ export type LayoutProps = PropsWithChildren<{
 }>;
 
 export const Layout: React.FC<LayoutProps> = ({
+  buyer,
   children,
   title,
   className,
@@ -148,27 +151,35 @@ export const Layout: React.FC<LayoutProps> = ({
   isAuthenticated,
   email,
 }) => {
+  const reduce = useReducedMotion();
   return (
     <motion.section
       className={classnames(
         "flex min-h-screen flex-col bg-base-100 text-base-content",
+        buyer && "buyer",
         className,
       )}
-      initial={{ opacity: 0 }}
+      initial={buyer || reduce ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.5 }}
     >
-      <Header
-        title={title}
-        sections={sections}
-        desktopLinks={desktopLinks}
-        logoImgSrc="/logo.svg"
-        isAuthenticated={isAuthenticated}
-        email={email}
-      />
+      {buyer ? (
+        <BuyerHeader signedIn={isAuthenticated} />
+      ) : (
+        <Header
+          title={title}
+          sections={sections}
+          desktopLinks={desktopLinks}
+          logoImgSrc="/logo.svg"
+          isAuthenticated={isAuthenticated}
+          email={email}
+        />
+      )}
       <main
         className={classnames(
-          "container mx-auto flex-grow px-4 py-8",
+          buyer
+            ? "mx-auto w-full max-w-[1280px] flex-grow px-4 py-4"
+            : "container mx-auto flex-grow px-4 py-8",
           containerClassName,
         )}
       >
