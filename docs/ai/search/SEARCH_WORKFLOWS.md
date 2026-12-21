@@ -98,6 +98,12 @@ A `staged` result takes precedence over the origin. Keep that copy until `markSt
 
 Call `publishAsset` from the activity after dispatch admission. Supply the repository, the staging store, a bounded origin downloader and the active profile ID. Only return the resulting publication status to the workflow. The helper rereads the source up to three times per attempt when a key expires or changes. It leaves ambiguous writes for a fresh read on retry. A cleanup failure after commit leaves a private object for the staging lifecycle.
 
-The origin downloader and worker registration are still pending. Keep schedules off. The activity adapter must map provider and decoder failures to safe error codes before they cross the workflow boundary.
+Worker registration is still pending. Keep schedules off. The activity adapter must map provider and decoder failures to safe error codes before they cross the workflow boundary.
 
 Run `pnpm --filter @projectx/embeddings-app test:integration` with `S3_TEST_ENDPOINT` pointing to the local object store and its test credentials in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to check publication and resumption against PostgreSQL. The test supplies fixture bytes instead of issuing an HTTP request.
+
+### Origin downloads
+
+Use `createOriginDownloader` with an explicit list of trusted DNS hostnames. An empty list disables downloads. The first version accepts HTTPS on port 443, checks all IPv4 answers during socket lookup and connects using a checked address. It rejects literal addresses, credentials, redirects and compressed responses. IPv6-only origins are unsupported.
+
+The 30-second deadline covers lookup, connection and streaming. The downloader limits the declared and actual body to 20 MiB. Staging inspection validates the bytes before publication. Download errors contain fixed codes so signed query parameters stay out of workflow history.
