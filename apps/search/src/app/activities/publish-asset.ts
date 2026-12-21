@@ -5,7 +5,7 @@ import {
 } from "@projectx/embeddings/ingestion";
 import type { Publication } from "../../workflows/ingestAsset.workflow";
 
-type PublicationDependencies = {
+export type PublicationDependencies = {
   repository: Pick<
     SearchRepositoryService,
     | "ingestionSource"

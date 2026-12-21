@@ -10,6 +10,7 @@ import {
   setHandler,
 } from "@temporalio/workflow";
 import type { ActivitiesService } from "../app/activities/activities.service";
+import type { createStageAndHash } from "../app/activities/stage-and-hash";
 import {
   currentDispatchId,
   embedInDispatch,
@@ -29,9 +30,10 @@ const { beginEmbedding, exhaustEmbedding } = proxyActivities<ActivitiesService>(
   },
 );
 const { stageAndHash } = proxyActivities<{
-  stageAndHash(fence: Fence, dispatchId: string): Promise<Publication>;
+  stageAndHash: ReturnType<typeof createStageAndHash>;
 }>({
   startToCloseTimeout: "5m",
+  heartbeatTimeout: "45s",
   scheduleToCloseTimeout: "15m",
   retry: { maximumAttempts: 3 },
 });

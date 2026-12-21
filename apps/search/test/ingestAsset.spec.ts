@@ -103,6 +103,7 @@ describe("ingestAsset", () => {
       const stage = history.events
         ?.map((e) => e.activityTaskScheduledEventAttributes)
         .find((e) => e?.activityType?.name === "stageAndHash");
+      expect(Number(stage?.heartbeatTimeout?.seconds)).toBe(45);
       expect(Number(stage?.scheduleToCloseTimeout?.seconds)).toBe(900);
       await Worker.runReplayHistory({ workflowBundle }, history);
     });
