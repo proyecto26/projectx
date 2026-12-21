@@ -7,11 +7,12 @@ import {
 } from "./app.config.server";
 
 export function getEnv() {
+  const browserBase = process.env.BROWSER_API_BASE;
   return {
     NODE_ENV: environment,
-    AUTH_API_URL: authAPIUrl,
-    ORDER_API_URL: orderAPIUrl,
-    PRODUCT_API_URL: productAPIUrl,
+    AUTH_API_URL: browserBase ?? authAPIUrl,
+    ORDER_API_URL: browserBase ?? orderAPIUrl,
+    PRODUCT_API_URL: browserBase ?? productAPIUrl,
     STRIPE_PUBLISHABLE_KEY: stripePublishableKey,
   };
 }
