@@ -442,6 +442,81 @@ describe("ingestion source", () => {
   });
 
   const otherKey = "staging/3669cc4f-9f2b-414d-88e3-df241d8d17c2";
+  it("recovers an expired download without clearing a newer staging key or spending another attempt", async () => {
+    const fence = await admit({ originUrl });
+    const dispatch = "expired/download/1";
+    await repo.beginAttempt([fence], dispatch, 1200);
+    await repo.recordStaging(fence, stagingKey);
+    const budget = () =>
+      sql("SELECT attempts, next_attempt_at FROM asset WHERE id=$1", [
+        fence.assetId,
+      ]);
+    const before = await budget();
+    expect(await repo.expireStaging(fence, stagingKey, dispatch)).toEqual({
+      ok: true,
+      value: "download",
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "download", originUrl },
+    });
+    await repo.recordStaging(fence, otherKey);
+    expect(await repo.expireStaging(fence, stagingKey, dispatch)).toEqual({
+      ok: false,
+      reason: "content_changed",
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "staged", stagingKey: otherKey },
+    });
+    expect(await budget()).toEqual(before);
+    await repo.deleteAsset(fence);
+    expect(await repo.expireStaging(fence, otherKey, dispatch)).toEqual({
+      ok: false,
+      reason: "deleted",
+    });
+  });
+
+  it("marks a missing upload terminal and records the failed dispatch", async () => {
+    const upload = await repo.admitAsset({
+      source: "upload",
+      externalId: "expired-upload",
+      stagingKey,
+    });
+    if (upload.kind !== "admitted") throw new Error(upload.kind);
+    const { assetId, generation } = upload;
+    const fence = { assetId, generation };
+    const dispatch = "expired/upload/1";
+    await repo.beginAttempt([fence], dispatch, 900);
+    expect(await repo.expireStaging(fence, stagingKey, dispatch)).toEqual({
+      ok: true,
+      value: "expired",
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: false,
+      reason: "terminal",
+    });
+    expect(await repo.expireStaging(fence, stagingKey, dispatch)).toEqual({
+      ok: false,
+      reason: "terminal",
+    });
+    expect(
+      await sql(
+        `SELECT a.error_code, a.next_attempt_at, a.staging_key, a.attempts, d.failed_at IS NOT NULL AS recorded
+      FROM asset a JOIN asset_dispatch d ON a.id=d.asset_id WHERE a.id=$1 AND d.dispatch_id=$2`,
+        [assetId, dispatch],
+      ),
+    ).toEqual([
+      {
+        error_code: "staging_expired",
+        next_attempt_at: null,
+        staging_key: null,
+        attempts: 1,
+        recorded: true,
+      },
+    ]);
+  });
+
   it("keeps one key across concurrent downloads, lost replies and publication retries", async () => {
     const fence = await admit({ originUrl });
     await repo.beginAttempt([fence], "source/run/1", 600);
@@ -477,6 +552,9 @@ describe("ingestion source", () => {
     expect(await repo.ingestionSource(fence)).toEqual(staged);
     const { storageKey } = publication.value;
     await repo.markStored(fence, storageKey);
+    expect(
+      await repo.expireStaging(fence, winner.value, "source/run/1"),
+    ).toEqual({ ok: false, reason: "stale" });
     expect(await repo.recordStaging(fence, otherKey)).toEqual({
       ok: false,
       reason: "stale",
