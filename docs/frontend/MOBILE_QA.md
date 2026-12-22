@@ -2,9 +2,9 @@
 
 Use this checklist for [buyer playtesting](https://github.com/proyecto26/projectx/issues/69) and [PWA readiness](https://github.com/proyecto26/projectx/issues/77). Start in a browser. Record installed mode separately. A home-screen shortcut alone does not demonstrate offline support.
 
-## Baseline
+## Check the deployed build
 
-At `5d82f32`, `apps/web/src/root.tsx` declares a responsive viewport. The public directory contains a favicon and logo. I found no linked launch manifest, installation icons or service worker registration in the web app. Installed launch and offline startup remain unverified.
+Record the deployed SHA. Inspect the manifest link, launch icons and service worker registration over HTTPS. For builds containing [#81](https://github.com/proyecto26/projectx/pull/81), expect standalone launch at `/marketplace` and a retry screen for a failed catalog or product navigation once the worker controls the page. Record a first visit without a registered worker separately.
 
 ## Run the buyer journey
 
