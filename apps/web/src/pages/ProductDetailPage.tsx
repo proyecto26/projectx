@@ -32,6 +32,14 @@ function Details({ product, relatedProducts }: ProductDetailPageProps) {
       /* Keep the in-memory selection. */
     }
   }
+  function clearDraft() {
+    setQuantity(1);
+    try {
+      sessionStorage.removeItem(key);
+    } catch {
+      /* The purchase succeeded even if storage is unavailable. */
+    }
+  }
   const zoom = useRef<HTMLDialogElement>(null);
   const category = product.category;
   const available = product.status === "Available";
@@ -125,7 +133,11 @@ function Details({ product, relatedProducts }: ProductDetailPageProps) {
                 </button>
               </div>
             )}
-            <Purchase quantity={quantity} product={product} />
+            <Purchase
+              onAdded={clearDraft}
+              quantity={quantity}
+              product={product}
+            />
           </div>
           <p className="leading-relaxed">{product.description}</p>
           {product.formats?.length ? (

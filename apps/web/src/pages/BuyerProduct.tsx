@@ -24,10 +24,12 @@ export function Purchase({
   product,
   quantity = 1,
   compact = false,
+  onAdded,
 }: {
   product: ProductDto;
   quantity?: number;
   compact?: boolean;
+  onAdded?: () => void;
 }) {
   const { addItem } = useCart();
   const unavailable = product.status !== "Available";
@@ -51,6 +53,7 @@ export function Purchase({
           },
           quantity,
         );
+        onAdded?.();
       }}
     />
   );
