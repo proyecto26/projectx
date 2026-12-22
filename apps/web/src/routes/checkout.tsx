@@ -3,7 +3,7 @@ import { type MetaFunction, redirect } from "react-router";
 import { useCart } from "react-use-cart";
 import invariant from "tiny-invariant";
 import { getAuthSession } from "@/cookies/auth.server";
-import { CheckoutPage } from "../pages/CheckoutPage";
+import { CheckoutPage, CheckoutUnavailable } from "../pages/CheckoutPage";
 
 import { type OrderWorkflowInput, useOrderWorkflow } from "../providers";
 import type { Route } from "./+types/checkout";
@@ -35,6 +35,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     referenceId,
   };
 };
+
+// A failed summary fetch belongs to the active checkout route.
+export function ErrorBoundary() {
+  return <CheckoutUnavailable />;
+}
 
 export default function Checkout({ loaderData }: Route.ComponentProps) {
   const { items, emptyCart } = useCart();

@@ -23,6 +23,24 @@ interface CheckoutPageProps {
   };
 }
 
+export function CheckoutUnavailable() {
+  return (
+    <section role="alert" className="mx-auto max-w-lg space-y-4 px-4 py-12">
+      <h1 className="font-bold text-2xl">Checkout unavailable</h1>
+      <p>
+        We couldn’t load your order. Check your order history before trying to
+        pay again.
+      </p>
+      <Link
+        className="inline-flex min-h-11 items-center underline"
+        to="/orders"
+      >
+        Order history
+      </Link>
+    </section>
+  );
+}
+
 export const CheckoutPage = ({
   error,
   isLoading,
@@ -46,19 +64,7 @@ export const CheckoutPage = ({
   const order = data?.order.id === orderId ? data?.order : undefined;
   if (orderId && (finished || (order && order.status !== "Pending")))
     return <Navigate replace to={`/order/${orderId}/summary`} />;
-  if (error || (!isLoading && !clientSecret))
-    return (
-      <section className="mx-auto max-w-lg space-y-4 p-6">
-        <h1 className="font-bold text-2xl">Checkout unavailable</h1>
-        <p>Check your orders before starting another payment.</p>
-        <Link
-          className="inline-flex min-h-11 items-center underline"
-          to="/orders"
-        >
-          Order history
-        </Link>
-      </section>
-    );
+  if (error || (!isLoading && !clientSecret)) return <CheckoutUnavailable />;
   if (isLoading || !order || !clientSecret)
     return <output className="mx-auto p-8">Loading your order…</output>;
   stripePromise ??= loadStripe(window.ENV.STRIPE_PUBLISHABLE_KEY);

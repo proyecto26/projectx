@@ -30,3 +30,15 @@ A second buyer saw an empty history and received HTTP 404 for order 1. All three
 | Failed | [390](order-390-3.png) | [1280](order-1280-3.png) |
 
 Pending for #69 and #70 are real device checks, the full discovery path, real login code delivery and expiry, and verification against a deployed sandbox with an independently delivered webhook. No payment configuration changes or deployments were made.
+
+## Summary read failures · review round 2
+
+I reproduced the generic 503 screen before the fix. I tested the built checkout route with a local signed session, development origins and HTTP fixtures. Neither test used Stripe.
+
+1. Open a checkout whose status lookup returns a pending order with an ID and a fixture client secret.
+2. Return HTTP 503 from the order summary at 390 × 900, then delay the response beyond the four-second read timeout at 1440 × 900.
+3. Check that “Checkout unavailable” appears inside the existing layout, without an upstream message, stack trace or payment form. Follow **Order history** and verify that `/orders` opens.
+
+Both Chromium runs passed. Each made one summary read and no order or payment writes. Neither layout overflowed. The Web, Order and database checks passed all 32 tasks including 69 Order tests.
+
+[Mobile recovery](checkout-unavailable-390.png) · [Desktop recovery](checkout-unavailable-1440.png)
