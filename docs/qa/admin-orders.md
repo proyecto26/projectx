@@ -31,3 +31,11 @@ I captured the admin content area using synthetic records after the checks. Phys
 | --- | --- |
 | ![Mobile dashboard](admin-390-dashboard.png) | ![Desktop dashboard](admin-1440-dashboard.png) |
 | ![Mobile order](admin-390-detail.png) | ![Desktop order](admin-1440-detail.png) |
+
+## Cancellation after workflow closure · review round 2
+
+I reproduced the uncaught signal error on the original revision. The regression lives in `apps/order/src/app/app.service.cancel-order.spec.ts`. Run `pnpm --filter order test --runInBand --testPathPatterns=app.service.cancel-order.spec.ts` to check the closed workflow, unrelated service failure, ownership and successful signal cases.
+
+I also exercised the Nest cancellation endpoint against an isolated Temporal test server. I supplied a pending order and an owned handle and replaced the guards for this focused test. A signal to the open workflow returned HTTP 202. After terminating the workflow, the same request returned HTTP 400 with “Order workflow is closed”. This uses the existing admin form’s refusal message. It neither updates the order directly nor claims the payment was cancelled.
+
+I ran the Web and Order build, lint, typecheck and test tasks. All 32 tasks passed, including 76 Order tests.

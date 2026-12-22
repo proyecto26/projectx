@@ -257,7 +257,15 @@ export class AppService {
   async cancelOrder(user: Pick<AuthUser, "id">, referenceId: string) {
     this.logger.log(`cancelOrder(${referenceId}) - cancelling order`);
     const handle = await this.getOwnedWorkflowHandle(user, referenceId);
-    await handle.signal(cancelWorkflowSignal);
+    try {
+      await handle.signal(cancelWorkflowSignal);
+    } catch (error) {
+      // Ownership was verified, but the workflow may have closed before the signal.
+      if (error instanceof WorkflowNotFoundError) {
+        throw new BadRequestException("Order workflow is closed");
+      }
+      throw error;
+    }
   }
 
   async handleWebhook(payload: string | Buffer, signature: string) {
