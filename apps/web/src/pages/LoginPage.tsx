@@ -3,7 +3,7 @@ import { classnames } from "@projectx/ui";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import OtpInput from "react-otp-input";
-import { useFetcher } from "react-router";
+import { useFetcher, useSearchParams } from "react-router";
 import { useAuthenticityToken } from "remix-utils/csrf/react";
 
 type LoginState = "email" | "code";
@@ -29,6 +29,7 @@ type SubmitResponse = {
 };
 
 export function LoginPage() {
+  const [params] = useSearchParams();
   const csrf = useAuthenticityToken();
   const fetcher = useFetcher<SubmitResponse>();
   const [loginState, setLoginState] = useState<LoginState>("email");
@@ -66,6 +67,7 @@ export function LoginPage() {
       {
         csrf,
         email: formData.email,
+        checkout: params.get("checkout") ?? "",
         code,
         intent: FormIntents.VERIFY_CODE,
       },

@@ -12,6 +12,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
   type RawBodyRequest,
   Req,
   Res,
@@ -44,6 +45,19 @@ export class AppController {
     @Inject(AppService) private readonly appService: AppService,
     @Inject(OrderService) private readonly orderService: OrderService,
   ) {}
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get("history")
+  getBuyerHistory(
+    @AuthenticatedUser() user: AuthUser,
+    @Query("before", new ParseIntPipe({ optional: true })) before?: number,
+  ) {
+    if (before !== undefined && (before < 1 || before > 2147483647)) {
+      throw new BadRequestException("Invalid order cursor");
+    }
+    return this.orderService.getBuyerHistory(user.id, before);
+  }
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)

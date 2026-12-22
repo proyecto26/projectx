@@ -49,7 +49,15 @@ export const action = async ({ request }: Route.ActionArgs) => {
         await getAuthSession(request);
       setAuthUser(data.user);
       setAuthAccessToken(data.accessToken);
-      return redirect("/marketplace", {
+      const checkout = formData.get("checkout");
+      const destination =
+        typeof checkout === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          checkout,
+        )
+          ? `/checkout/${checkout}`
+          : "/marketplace";
+      return redirect(destination, {
         status: 302,
         headers: {
           "Set-Cookie": await commitSession(),

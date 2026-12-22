@@ -1,25 +1,17 @@
-import { canUseDOM } from "@projectx/ui";
 import { Elements } from "@stripe/react-stripe-js";
-import type { Appearance } from "@stripe/stripe-js";
 import { loadStripe } from "@stripe/stripe-js";
-import { motion } from "framer-motion";
-
+import { useEffect, useState } from "react";
+import { Link, Navigate, useFetcher } from "react-router";
 import {
   OrderFailureStatus,
-  OrderStatus,
+  OrderSuccessStatus,
   type OrderWorkflow,
 } from "@/providers/workflows";
+import type { loader as getSummary } from "@/routes/order/summary";
 import { CheckoutForm } from "./checkout/CheckoutForm";
+import { Receipt, usd } from "./checkout/Receipt";
 
-const STRIPE_SECRET_KEY = canUseDOM
-  ? window?.ENV.STRIPE_PUBLISHABLE_KEY
-  : (process.env.STRIPE_PUBLISHABLE_KEY as string);
-
-// Make sure to call loadStripe outside of a component's render to avoid
-// recreating the Stripe object on every render.
-// This is your test publishable API key.
-const stripePromise = loadStripe(STRIPE_SECRET_KEY);
-
+let stripePromise: ReturnType<typeof loadStripe> | undefined;
 interface CheckoutPageProps {
   error?: Error;
   isLoading: boolean;
@@ -31,174 +23,91 @@ interface CheckoutPageProps {
   };
 }
 
-const appearance: Appearance = {
-  theme: "stripe",
-  variables: {
-    colorPrimary: "#9333ea", // purple-600
-    colorBackground: "#ffffff",
-    colorText: "#111827", // gray-900
-    colorDanger: "#dc2626", // red-600
-    fontFamily: "system-ui, sans-serif",
-    spacingUnit: "4px",
-    borderRadius: "8px",
-  },
-  rules: {
-    ".Input": {
-      backgroundColor: "#f3f4f6", // gray-100
-      color: "#111827", // gray-900
-    },
-    ".Input--invalid": {
-      color: "#dc2626", // red-600
-    },
-    ".Label": {
-      color: "#374151", // gray-700
-    },
-    ".Tab": {
-      backgroundColor: "#f3f4f6", // gray-100
-      color: "#374151", // gray-700
-    },
-    ".Tab--selected": {
-      backgroundColor: "#9333ea", // purple-600
-      color: "#ffffff",
-    },
-  },
-};
-
 export const CheckoutPage = ({
   error,
   isLoading,
-  currentCheckoutWorkflow,
+  currentCheckoutWorkflow: workflow,
   cancelOrder,
 }: CheckoutPageProps) => {
-  if (isLoading) {
-    // Skeleton for payment form
-    return (
-      <div className="flex flex-grow items-center justify-center p-4">
-        <div className="text-center">
-          <p className="font-semibold text-base text-purple-600 dark:text-purple-400">
-            404
-          </p>
-          <h1 className="mt-2 font-bold text-3xl text-gray-900 dark:text-white">
-            Loading...
-          </h1>
-          <p className="mt-2 text-base text-gray-500 dark:text-gray-400">
-            Please wait while we load the payment form.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex flex-grow items-center justify-center p-4">
-        <div className="text-center">
-          <p className="font-semibold text-base text-purple-600 dark:text-purple-400">
-            404
-          </p>
-          <h1 className="mt-2 font-bold text-3xl text-gray-900 dark:text-white">
-            Payment not found
-          </h1>
-          <p className="mt-2 text-base text-gray-500 dark:text-gray-400">
-            The payment session you're looking for doesn't exist or has expired.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  const status = currentCheckoutWorkflow?.state?.status;
-  if (status && OrderFailureStatus.includes(status)) {
-    const wasDeclined =
-      status !== OrderStatus.Cancelled &&
-      !!currentCheckoutWorkflow?.state?.paymentFailure;
-    return (
-      <div className="flex flex-grow items-center justify-center p-4">
-        <div className="text-center">
-          <h1 className="font-bold text-3xl text-gray-900 dark:text-white">
-            This order is no longer active
-          </h1>
-          <p className="mt-2 text-base text-gray-500 dark:text-gray-400">
-            {status === OrderStatus.Cancelled
-              ? "It was cancelled."
-              : wasDeclined
-                ? "We couldn't complete the payment. Place a new order with another card, or contact your bank."
-                : "Its payment wasn't completed in time. Place a new order to try again."}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
+  const orderId = workflow?.state?.orderId ?? workflow?.result?.orderId;
+  const status = workflow?.state?.status;
+  const finished =
+    status &&
+    (OrderSuccessStatus.includes(status) ||
+      OrderFailureStatus.includes(status));
   const clientSecret =
-    currentCheckoutWorkflow?.result?.clientSecret ??
-    currentCheckoutWorkflow?.state?.clientSecret;
-
-  if (!clientSecret) {
+    workflow?.result?.clientSecret ?? workflow?.state?.clientSecret;
+  const { data, load } = useFetcher<typeof getSummary>();
+  const [paying, setPaying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  useEffect(() => {
+    if (orderId && !finished) void load(`/order/${orderId}/summary`);
+  }, [orderId, finished, load]);
+  const order = data?.order.id === orderId ? data?.order : undefined;
+  if (orderId && (finished || (order && order.status !== "Pending")))
+    return <Navigate replace to={`/order/${orderId}/summary`} />;
+  if (error || (!isLoading && !clientSecret))
     return (
-      <div className="flex flex-grow items-center justify-center p-4">
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="w-full max-w-md rounded-lg bg-white p-8 shadow-xl dark:bg-gray-800"
+      <section className="mx-auto max-w-lg space-y-4 p-6">
+        <h1 className="font-bold text-2xl">Checkout unavailable</h1>
+        <p>Check your orders before starting another payment.</p>
+        <Link
+          className="inline-flex min-h-11 items-center underline"
+          to="/orders"
         >
-          <div className="text-center">
-            <p className="font-semibold text-base text-purple-600 dark:text-purple-400">
-              404
-            </p>
-            <h1 className="mt-2 font-bold text-3xl text-gray-900 dark:text-white">
-              Payment not found
-            </h1>
-            <p className="mt-2 text-base text-gray-500 dark:text-gray-400">
-              The payment session you're looking for doesn't exist or has
-              expired.
-            </p>
-          </div>
-        </motion.div>
-      </div>
+          Order history
+        </Link>
+      </section>
     );
-  }
-
-  const options = {
-    clientSecret,
-    appearance,
-  };
-
+  if (isLoading || !order || !clientSecret)
+    return <output className="mx-auto p-8">Loading your order…</output>;
+  stripePromise ??= loadStripe(window.ENV.STRIPE_PUBLISHABLE_KEY);
+  const closing = (cancelling && !cancelOrder?.error) || cancelOrder?.isPending;
   return (
-    <div className="flex flex-grow items-center justify-center p-4">
-      <motion.div
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-        className="w-full max-w-3xl rounded-lg bg-white p-8 shadow-xl dark:bg-gray-800"
-      >
-        <h2 className="mb-6 font-bold text-3xl text-gray-900 dark:text-white">
-          Complete Payment
-        </h2>
-        <div className="space-y-8">
-          <Elements options={options} stripe={stripePromise}>
-            <CheckoutForm currentCheckoutWorkflow={currentCheckoutWorkflow} />
-          </Elements>
-          {cancelOrder && (
-            <div className="text-center">
-              <button
-                type="button"
-                disabled={cancelOrder.isPending}
-                onClick={() => cancelOrder.send()}
-                className="text-gray-500 text-sm underline hover:text-gray-700 disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-200"
-              >
-                {cancelOrder.isPending ? "Cancelling..." : "Cancel order"}
-              </button>
-              {cancelOrder.error && (
-                <p role="alert" className="mt-2 text-red-600 text-sm">
-                  {cancelOrder.error.message}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-      </motion.div>
+    <div className="mx-auto grid w-full max-w-5xl items-start gap-6 px-4 py-8 text-gray-950 md:grid-cols-2 md:py-16 dark:text-gray-50">
+      <Receipt order={order} />
+      <section className="min-w-0 space-y-5 rounded-2xl border border-gray-200 bg-white p-5 text-gray-950 sm:p-7">
+        <h1 className="font-bold text-2xl">Secure checkout</h1>
+        <Elements
+          key={order.id}
+          options={{
+            clientSecret,
+            appearance: {
+              theme: "stripe",
+              variables: { colorPrimary: "#0f766e", borderRadius: "10px" },
+            },
+          }}
+          stripe={stripePromise}
+        >
+          <CheckoutForm
+            currentCheckoutWorkflow={workflow}
+            total={usd(order.totalPrice)}
+            paying={paying}
+            setPaying={setPaying}
+            disabled={!!closing}
+          />
+        </Elements>
+        {cancelOrder && (
+          <div className="text-center">
+            <button
+              type="button"
+              disabled={paying || closing}
+              onClick={() => {
+                setCancelling(true);
+                void cancelOrder.send();
+              }}
+              className="min-h-11 px-4 underline underline-offset-4 disabled:opacity-50"
+            >
+              {closing ? "Cancelling…" : "Cancel order"}
+            </button>
+            {cancelOrder.error && (
+              <p role="alert">
+                Couldn’t cancel this order. Check your order history.
+              </p>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 };

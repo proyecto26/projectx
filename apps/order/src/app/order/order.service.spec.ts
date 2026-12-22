@@ -50,6 +50,37 @@ describe("OrderService", () => {
     expect(service).toBeDefined();
   });
 
+  it("uses the price paid even after the catalog changes", async () => {
+    jest.spyOn(_orderRepositoryService, "getOrderById").mockResolvedValue({
+      userId: 19,
+      items: [
+        { quantity: 2, priceAtPurchase: 22, product: { estimatedPrice: 30 } },
+      ],
+    } as Awaited<ReturnType<OrderRepositoryService["getOrderById"]>>);
+    await expect(service.getOrderSummaryById(1, 19)).resolves.toMatchObject({
+      subtotal: 44,
+    });
+    await expect(service.getOrderSummaryById(1, 20)).rejects.toThrow(
+      "Order not found",
+    );
+  });
+
+  it("restricts the history and its cursor to the authenticated buyer", async () => {
+    const findMany = jest
+      .spyOn(moduleRef.get<PrismaService>(PrismaService).order, "findMany")
+      .mockResolvedValue([]);
+    await expect(service.getBuyerHistory(42, 100)).resolves.toMatchObject({
+      orders: [],
+    });
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 42, id: { lt: 100 } },
+        take: 21,
+        orderBy: { id: "desc" },
+      }),
+    );
+  });
+
   describe("cancelPayment", () => {
     const stripeOf = () => module_get<StripeService>(StripeService);
     const module_get = <T>(token: new (...args: never[]) => T) =>
