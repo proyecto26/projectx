@@ -149,6 +149,8 @@ export const Footer: React.FC<FooterProps> = ({
                     ) : (
                       <NavLink
                         to={link.href}
+                        reloadDocument={link.href === "/login"}
+                        discover={link.href === "/login" ? "none" : "render"}
                         className="text-(--muted-foreground) text-sm transition-colors duration-150 hover:text-(--foreground)"
                       >
                         {link.title}

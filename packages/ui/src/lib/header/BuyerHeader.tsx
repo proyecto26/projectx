@@ -79,6 +79,8 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
           <Link
             aria-label="Log in"
             to="/login"
+            reloadDocument
+            discover="none"
             className="flex min-h-11 min-w-11 items-center justify-center gap-2 font-semibold text-sm"
           >
             <UserRound size={21} />
