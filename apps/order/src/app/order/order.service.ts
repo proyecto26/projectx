@@ -272,26 +272,28 @@ export class OrderService {
     this.logger.log("getAdminStats()");
 
     // Get aggregate statistics in parallel
-    const [orderStats, customerCount, deliveredOrders] = await Promise.all([
-      this.prisma.order.aggregate({
-        _sum: { totalPrice: true },
-        _avg: { totalPrice: true },
-        _count: true,
-      }),
-      this.prisma.order.findMany({
-        select: { userId: true },
-        distinct: ["userId"],
-      }),
-      this.prisma.order.findMany({
-        where: {
-          status: OrderStatus.Delivered,
-        },
-        select: {
-          createdAt: true,
-          updatedAt: true,
-        },
-      }),
-    ]);
+    const [orderStats, customerCount, deliveredOrders, totalOrders] =
+      await Promise.all([
+        this.prisma.order.aggregate({
+          _sum: { totalPrice: true },
+          _avg: { totalPrice: true },
+          where: { payment: { status: PaymentStatus.Completed } },
+        }),
+        this.prisma.order.findMany({
+          select: { userId: true },
+          distinct: ["userId"],
+        }),
+        this.prisma.order.findMany({
+          where: {
+            status: OrderStatus.Delivered,
+          },
+          select: {
+            createdAt: true,
+            updatedAt: true,
+          },
+        }),
+        this.prisma.order.count(),
+      ]);
 
     // Count orders by status
     const [pendingCount, completedCount] = await Promise.all([
@@ -303,7 +305,6 @@ export class OrderService {
       }),
     ]);
 
-    const totalOrders = orderStats._count || 0;
     const totalRevenue = Number(orderStats._sum.totalPrice || 0);
     const averageOrderValue = Number(orderStats._avg.totalPrice || 0);
     const totalCustomers = customerCount.length;
@@ -339,7 +340,7 @@ export class OrderService {
   async getAdminOrderList(
     query: AdminOrderListQueryDto,
   ): Promise<AdminOrderListResponseDto> {
-    this.logger.log("getAdminOrderList()", query);
+    this.logger.log("getAdminOrderList()");
 
     const page = query.page || 1;
     const limit = query.limit || 10;
@@ -380,7 +381,7 @@ export class OrderService {
             },
           },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),
@@ -439,7 +440,7 @@ export class OrderService {
       include: {
         items: {
           include: {
-            product: true,
+            product: { select: { name: true } },
           },
         },
         user: {
@@ -460,8 +461,7 @@ export class OrderService {
     // Calculate subtotal from line items
     const subtotal =
       order.items?.reduce(
-        (acc, item) =>
-          acc + Number(item.product?.estimatedPrice || 0) * item.quantity,
+        (acc, item) => acc + Number(item.priceAtPurchase) * item.quantity,
         0,
       ) || 0;
 
@@ -471,8 +471,8 @@ export class OrderService {
       productId: item.productId,
       productName: item.product?.name || "Unknown Product",
       quantity: item.quantity,
-      price: Number(item.product?.estimatedPrice || 0),
-      total: Number(item.product?.estimatedPrice || 0) * item.quantity,
+      price: Number(item.priceAtPurchase),
+      total: Number(item.priceAtPurchase) * item.quantity,
     }));
 
     // Transform customer info
@@ -527,53 +527,51 @@ export class OrderService {
   ): Promise<AdminOrderDetailDto> {
     this.logger.log(`updateOrderStatus(${id}, ${status})`);
 
-    // Check if order exists
-    const existingOrder = await this.prisma.order.findUnique({
-      where: { id },
+    const previous =
+      status === OrderStatus.Shipped
+        ? OrderStatus.Confirmed
+        : status === OrderStatus.Delivered
+          ? OrderStatus.Shipped
+          : undefined;
+    if (!previous) throw new BadRequestException("Invalid fulfillment status");
+    // A stale form must never roll back fulfillment or override a payment decision.
+    const { count } = await this.prisma.order.updateMany({
+      where: {
+        id,
+        status: previous,
+        payment: { status: PaymentStatus.Completed },
+      },
+      data: { status },
     });
-
-    if (!existingOrder) {
-      throw new NotFoundException(`Order with ID ${id} not found`);
+    if (!count) {
+      if (
+        !(await this.prisma.order.findUnique({
+          where: { id },
+          select: { id: true },
+        }))
+      )
+        throw new NotFoundException("Order not found");
+      throw new BadRequestException("Order is not eligible for this change");
     }
-
-    // Update the order status
-    await this.orderRepositoryService.updateOrderStatus(id, status);
-
-    // Return the updated order details
     return this.getAdminOrderDetail(id);
   }
 
-  async cancelOrder(id: number): Promise<{ message: string }> {
-    this.logger.log(`cancelOrder(${id})`);
-
-    // Check if order exists
-    const existingOrder = await this.prisma.order.findUnique({
+  async getPendingOrder(id: number) {
+    const order = await this.prisma.order.findUnique({
       where: { id },
+      select: {
+        status: true,
+        userId: true,
+        referenceId: true,
+        payment: { select: { status: true } },
+      },
     });
-
-    if (!existingOrder) {
-      throw new NotFoundException(`Order with ID ${id} not found`);
-    }
-
-    // Prevent cancellation of already delivered or cancelled orders
+    if (!order) throw new NotFoundException("Order not found");
     if (
-      existingOrder.status === OrderStatus.Delivered ||
-      existingOrder.status === OrderStatus.Cancelled
-    ) {
-      throw new BadRequestException(
-        `Cannot cancel order with status ${existingOrder.status}`,
-      );
-    }
-
-    // Update order status to Cancelled
-    await this.orderRepositoryService.updateOrderStatus(
-      id,
-      OrderStatus.Cancelled,
-    );
-
-    // TODO: Consider refunding payment if it was already processed
-    // TODO: Send email notification to customer about cancellation
-
-    return { message: "Order cancelled successfully" };
+      order.status !== OrderStatus.Pending ||
+      order.payment?.status !== PaymentStatus.Pending
+    )
+      throw new BadRequestException("Only pending orders can be cancelled");
+    return order;
   }
 }

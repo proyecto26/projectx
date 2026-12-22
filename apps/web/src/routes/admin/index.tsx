@@ -1,18 +1,17 @@
-import type { MetaFunction } from "react-router";
-
 import { AdminDashboardPage } from "@/pages/admin/Dashboard";
+import { adminOrders } from "@/services/admin-orders.server";
+import type { Route } from "./+types/index";
 
-export const meta: MetaFunction = () => {
-  return [
-    { title: "ProjectX - Admin Dashboard" },
-    {
-      name: "description",
-      content:
-        "Display the admin dashboard to manage your orders, notifications, and other settings.",
-    },
-  ];
-};
+export const meta = () => [{ title: "ProjectX - Admin Dashboard" }];
 
-export default function Index() {
-  return <AdminDashboardPage />;
+export async function loader({ request }: Route.LoaderArgs) {
+  const api = await adminOrders(request);
+  const [stats, recent] = await Promise.all([
+    api.stats(),
+    api.list({ limit: 5 }),
+  ]);
+  return { stats, recent };
+}
+export default function Index({ loaderData }: Route.ComponentProps) {
+  return <AdminDashboardPage {...loaderData} />;
 }

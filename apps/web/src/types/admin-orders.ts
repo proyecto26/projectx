@@ -28,7 +28,7 @@ export interface AdminOrderListItemDto {
     | "Cancelled"
     | "Failed";
   amount: number;
-  date: Date;
+  date: string;
 }
 
 export interface AdminOrderListResponseDto {
@@ -59,8 +59,8 @@ export interface AdminOrderDetailDto {
   subtotal: number;
   shippingCost: number;
   taxAmount: number;
-  createdAt: Date;
-  updatedAt: Date;
+  createdAt: string;
+  updatedAt: string;
   shippingAddress?: string;
   items: Array<{
     id: number;

@@ -182,7 +182,10 @@ export class AppService {
    * Get the workflow of an order only if it belongs to the user.
    * A missing workflow and someone else's workflow look the same to the caller.
    */
-  async getOwnedWorkflowHandle(user: AuthUser, referenceId: string) {
+  async getOwnedWorkflowHandle(
+    user: Pick<AuthUser, "id">,
+    referenceId: string,
+  ) {
     const handle = this.getWorkflowClient().getHandle(
       this.getWorkflowIdByReferenceId(referenceId),
     );
@@ -251,7 +254,7 @@ export class AppService {
     return orderServerActions.handle({ handle, name: action, actionId });
   }
 
-  async cancelOrder(user: AuthUser, referenceId: string) {
+  async cancelOrder(user: Pick<AuthUser, "id">, referenceId: string) {
     this.logger.log(`cancelOrder(${referenceId}) - cancelling order`);
     const handle = await this.getOwnedWorkflowHandle(user, referenceId);
     await handle.signal(cancelWorkflowSignal);

@@ -1,72 +1,77 @@
-import type { MetaFunction } from "react-router";
-import { orderAPIUrl } from "@/config/app.config.server";
-import { getAccessTokenOrRedirect } from "@/cookies/auth.server";
+import { data } from "react-router";
+import { z } from "zod";
+import { csrf } from "@/cookies/session.server";
 import { AdminOrdersPage } from "@/pages/admin/Orders";
-import {
-  getAdminOrderCountsServer,
-  getAdminOrderListServer,
-  getAdminStatsServer,
-} from "@/services/admin-orders";
+import { adminOrders } from "@/services/admin-orders.server";
 import type { Route } from "./+types/orders";
 
-export const meta: MetaFunction = () => {
-  return [
-    { title: "ProjectX - Orders Management" },
-    {
-      name: "description",
-      content:
-        "Manage and track all customer orders, view order details, and update order statuses.",
-    },
-  ];
-};
+export const meta = () => [{ title: "ProjectX - Orders" }];
+const id = z.coerce.number().int().positive().max(2147483647);
+const querySchema = z.object({
+  page: id.max(1000000).default(1),
+  limit: id.max(100).default(10),
+  status: z.string().default("all"),
+  search: z.string().trim().max(100).default(""),
+  order: id.optional(),
+});
 
-export const loader = async ({ request, url }: Route.LoaderArgs) => {
-  const accessToken = await getAccessTokenOrRedirect(request);
+export async function loader({ request, url }: Route.LoaderArgs) {
+  const api = await adminOrders(request);
+  const filters = querySchema.safeParse(Object.fromEntries(url.searchParams));
+  if (!filters.success) throw new Response(null, { status: 400 });
+  const { order, ...query } = filters.data;
+  const [counts, list, detail] = await Promise.all([
+    api.counts(),
+    api.list(query),
+    order ? api.detail(order) : null,
+  ]);
+  return { counts, list, query, detail };
+}
 
-  // Search params for filtering (`url` is the normalized URL, without `.data`)
-  const status = url.searchParams.get("status") || undefined;
-  const search = url.searchParams.get("search") || undefined;
-  const page = Number(url.searchParams.get("page")) || 1;
-  const limit = Number(url.searchParams.get("limit")) || 10;
+const mutation = z.object({
+  order: id,
+  intent: z.enum(["Shipped", "Delivered", "cancel"]),
+});
 
+export async function action({ request }: Route.ActionArgs) {
+  const api = await adminOrders(request);
+  const form = await request.formData();
   try {
-    // Fetch all data in parallel
-    const [stats, counts, orderList] = await Promise.all([
-      getAdminStatsServer(orderAPIUrl, accessToken),
-      getAdminOrderCountsServer(orderAPIUrl, accessToken),
-      getAdminOrderListServer(orderAPIUrl, accessToken, {
-        status,
-        search,
-        page,
-        limit,
-      }),
-    ]);
-
+    await csrf.validate(form, request.headers);
+  } catch {
+    return data(
+      { error: "Your form expired. Reload before trying again." },
+      { status: 403 },
+    );
+  }
+  const parsed = mutation.safeParse(Object.fromEntries(form));
+  if (!parsed.success)
+    return data({ error: "Invalid order or action." }, { status: 400 });
+  const { order, intent } = parsed.data;
+  try {
+    if (intent === "cancel") await api.cancel(order);
+    else await api.update(order, intent);
     return {
-      stats,
-      counts,
-      orderList,
-      query: { status, search, page, limit },
+      order,
+      message:
+        intent === "cancel"
+          ? "Cancellation requested. Refresh to check the final payment outcome."
+          : "Order saved.",
     };
   } catch (error) {
-    console.error("Error loading admin orders:", error);
-    // Return empty data on error so page can still render
-    return {
-      stats: null,
-      counts: null,
-      orderList: null,
-      query: { status, search, page, limit },
-    };
+    if (!(error instanceof Response) || error.status !== 400) throw error;
+    return data(
+      {
+        error:
+          "This order can’t be changed. Reload to check its current status.",
+      },
+      { status: 400 },
+    );
   }
-};
-
-export default function Orders({ loaderData }: Route.ComponentProps) {
-  return (
-    <AdminOrdersPage
-      initialStats={loaderData.stats}
-      initialCounts={loaderData.counts}
-      initialOrderList={loaderData.orderList}
-      initialQuery={loaderData.query}
-    />
-  );
+}
+export default function Orders({
+  loaderData,
+  actionData,
+}: Route.ComponentProps) {
+  return <AdminOrdersPage {...loaderData} result={actionData} />;
 }
