@@ -1,418 +1,147 @@
-import { Button } from "@projectx/ui";
-import { AnimatePresence, motion } from "framer-motion";
-import {
-  Bell,
-  CheckCircle,
-  MapPin,
-  Pencil,
-  Plus,
-  Shield,
-  Trash2,
-  User,
-} from "lucide-react";
-import { type ChangeEvent, type SubmitEvent, useState } from "react";
+import { MapPin, ShieldCheck, UserRound } from "lucide-react";
+import { useState } from "react";
+import { Link, useFetcher, useSearchParams } from "react-router";
+import { useAuthenticityToken } from "remix-utils/csrf/react";
+import type { action, Profile } from "@/routes/profile";
 
-import { useAuth } from "@/providers";
+const sections = [
+  ["personal", "Personal info", UserRound],
+  ["address", "Address", MapPin],
+  ["security", "Security", ShieldCheck],
+] as const;
+const fields = {
+  personal: [
+    ["firstName", "First name", "given-name", 100],
+    ["lastName", "Last name", "family-name", 100],
+    ["username", "Username", "username", 60],
+    ["phoneNumber", "Phone number", "tel", 100],
+  ],
+  address: [
+    ["addressLine1", "Street address", "address-line1", 100],
+    ["addressLine2", "Apartment, suite or unit", "address-line2", 50],
+    ["city", "City", "address-level2", 100],
+    ["state", "State or region", "address-level1", 100],
+    ["postalCode", "Postal code", "postal-code", 10],
+    ["country", "Country", "country-name", 100],
+  ],
+} as const;
 
-type Tab = "profile" | "addresses" | "notifications" | "security";
-
-interface Address {
-  id: string;
-  label: string;
-  line1: string;
-  line2: string;
-  isDefault: boolean;
-}
-
-interface ProfileFormData {
-  firstName: string;
-  lastName: string;
-  phone: string;
-}
-
-const NAV_ITEMS: { id: Tab; label: string; icon: React.ReactNode }[] = [
-  { id: "profile", label: "Profile", icon: <User className="h-4 w-4" /> },
-  {
-    id: "addresses",
-    label: "Addresses",
-    icon: <MapPin className="h-4 w-4" />,
-  },
-  {
-    id: "notifications",
-    label: "Notifications",
-    icon: <Bell className="h-4 w-4" />,
-  },
-  { id: "security", label: "Security", icon: <Shield className="h-4 w-4" /> },
-];
-
-const SAMPLE_ADDRESSES: Address[] = [
-  {
-    id: "1",
-    label: "Home",
-    line1: "123 Main Street",
-    line2: "San Francisco, CA 94102, US",
-    isDefault: true,
-  },
-  {
-    id: "2",
-    label: "Work",
-    line1: "456 Market Street, Suite 200",
-    line2: "San Francisco, CA 94105, US",
-    isDefault: false,
-  },
-];
-
-const inputClass =
-  "mt-1 block w-full rounded-md border border-(--input-border) bg-(--input) px-3 py-2 text-(--foreground) shadow-sm focus:border-(--primary) focus:outline-none focus:ring-2 focus:ring-(--primary) sm:text-sm";
-
-const readonlyInputClass =
-  "mt-1 block w-full rounded-md border border-(--border) bg-(--muted) px-3 py-2 text-(--muted-foreground) shadow-sm sm:text-sm";
-
-const labelClass = "block text-sm font-medium text-(--foreground)";
-
-function SavedAddressesCard() {
-  const [addresses, setAddresses] = useState<Address[]>(SAMPLE_ADDRESSES);
-
-  const handleRemove = (id: string) => {
-    setAddresses((prev) => prev.filter((a) => a.id !== id));
-  };
-
+function ProfileForm({
+  user,
+  section,
+}: {
+  user: Profile;
+  section: keyof typeof fields;
+}) {
+  const csrf = useAuthenticityToken();
+  const fetcher = useFetcher<typeof action>();
+  const pending = fetcher.state !== "idle";
+  const [edited, setEdited] = useState(false);
   return (
-    <div className="rounded-xl border border-(--border) bg-(--card)">
-      <div className="flex items-center justify-between px-6 pt-6 pb-4">
-        <div>
-          <h2 className="font-semibold text-(--foreground) text-lg">
-            Saved Addresses
-          </h2>
-          <p className="mt-0.5 text-(--muted-foreground) text-sm">
-            Manage your shipping and billing addresses
-          </p>
-        </div>
+    <fetcher.Form
+      method="post"
+      onSubmit={() => setEdited(false)}
+      onChange={() => setEdited(true)}
+    >
+      <input type="hidden" name="csrf" value={csrf} />
+      <input type="hidden" name="section" value={section} />
+      <fieldset
+        key={JSON.stringify(user)}
+        disabled={pending}
+        className="grid gap-5 md:grid-cols-2"
+      >
+        {fields[section].map(([name, label, autocomplete, max]) => (
+          <label key={name} className="flex flex-col gap-2 font-medium text-sm">
+            {label}
+            <input
+              name={name}
+              autoComplete={autocomplete}
+              maxLength={max}
+              type={name === "phoneNumber" ? "tel" : "text"}
+              defaultValue={user[name] ?? ""}
+              pattern={name === "username" ? "[a-z0-9._\\-]*" : undefined}
+              aria-describedby={
+                name === "username" ? "username-help" : undefined
+              }
+              className="h-12 w-full rounded-xl border border-(--input-border) bg-(--background) px-3 font-normal text-base"
+            />
+            {name === "username" && (
+              <span
+                id="username-help"
+                className="font-normal text-(--muted-foreground)"
+              >
+                Use lowercase letters, digits, periods, underscores or hyphens.
+              </span>
+            )}
+          </label>
+        ))}
+      </fieldset>
+      <div className="mt-7 flex flex-col items-stretch gap-3 border-(--border) border-t pt-5 md:flex-row md:items-center md:justify-between">
+        <p aria-live="polite" className="text-sm">
+          {!pending &&
+            !edited &&
+            fetcher.data &&
+            (fetcher.data.error ?? "Changes saved.")}
+        </p>
         <button
-          type="button"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-(--border) bg-(--card) px-3 py-1.5 font-medium text-(--foreground) text-sm shadow-sm hover:bg-(--muted)"
+          className="buyer-action rounded-xl px-6 font-semibold"
+          disabled={pending}
+          type="submit"
         >
-          <Plus className="h-4 w-4" />
-          Add address
+          {pending ? "Saving…" : "Save changes"}
         </button>
       </div>
-      <hr className="border-(--border)" />
-      <div className="divide-y divide-(--border) px-6">
-        {addresses.length === 0 && (
-          <p className="py-6 text-center text-(--muted-foreground) text-sm">
-            No saved addresses yet.
-          </p>
-        )}
-        {addresses.map((address) => (
-          <div
-            key={address.id}
-            className="flex items-start justify-between py-4"
-          >
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-(--foreground) text-sm">
-                  {address.label}
-                </span>
-                {address.isDefault && (
-                  <span className="inline-flex items-center rounded-full bg-(--success-muted) px-2 py-0.5 font-medium text-(--success) text-xs">
-                    Default
-                  </span>
-                )}
-              </div>
-              <p className="text-(--muted-foreground) text-sm">
-                {address.line1}
-              </p>
-              <p className="text-(--muted-foreground) text-sm">
-                {address.line2}
-              </p>
-            </div>
-            <div className="ml-4 flex shrink-0 items-center gap-3">
-              <button
-                type="button"
-                className="font-medium text-(--primary) text-sm hover:text-(--primary)"
-              >
-                <Pencil className="h-4 w-4" />
-                <span className="sr-only">Edit</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRemove(address.id)}
-                className="font-medium text-(--destructive) text-sm hover:text-(--destructive)"
-              >
-                <Trash2 className="h-4 w-4" />
-                <span className="sr-only">Remove</span>
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+    </fetcher.Form>
   );
 }
 
-function ProfileTab({ email }: { email: string }) {
-  const [form, setForm] = useState<ProfileFormData>({
-    firstName: "",
-    lastName: "",
-    phone: "",
-  });
-
-  const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = e.target;
-    setForm((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleSubmit = (e: SubmitEvent) => {
-    e.preventDefault();
-    console.log("Profile saved:", { ...form, email });
-  };
-
+export function ProfilePage({ user }: { user: Profile }) {
+  const [params] = useSearchParams();
+  const [section, title] =
+    sections.find(([key]) => key === params.get("section")) ?? sections[0];
   return (
-    <div className="space-y-6">
-      {/* Personal Information Card */}
-      <div className="rounded-xl border border-(--border) bg-(--card)">
-        <div className="px-6 pt-6 pb-4">
-          <h2 className="font-semibold text-(--foreground) text-lg">
-            Personal Information
-          </h2>
-          <p className="mt-0.5 text-(--muted-foreground) text-sm">
-            Update your name and contact details
-          </p>
-        </div>
-        <hr className="border-(--border)" />
-        <form onSubmit={handleSubmit} className="space-y-5 px-6 py-6">
-          {/* Name row */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label htmlFor="firstName" className={labelClass}>
-                First Name
-              </label>
-              <input
-                id="firstName"
-                name="firstName"
-                type="text"
-                value={form.firstName}
-                onChange={handleChange}
-                placeholder="Enter first name"
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="lastName" className={labelClass}>
-                Last Name
-              </label>
-              <input
-                id="lastName"
-                name="lastName"
-                type="text"
-                value={form.lastName}
-                onChange={handleChange}
-                placeholder="Enter last name"
-                className={inputClass}
-              />
-            </div>
-          </div>
-
-          {/* Email (read-only) */}
-          <div>
-            <label htmlFor="email" className={labelClass}>
-              Email Address
-            </label>
-            <div className="relative">
-              <input
-                id="email"
-                name="email"
-                type="email"
-                value={email}
-                readOnly
-                className={readonlyInputClass}
-              />
-              <span className="absolute top-1/2 right-3 inline-flex -translate-y-1/2 items-center gap-1 rounded-full bg-(--success-muted) px-2 py-0.5 font-medium text-(--success) text-xs">
-                <CheckCircle className="h-3 w-3" />
-                Verified
-              </span>
-            </div>
-          </div>
-
-          {/* Phone */}
-          <div>
-            <label htmlFor="phone" className={labelClass}>
-              Phone Number
-            </label>
-            <input
-              id="phone"
-              name="phone"
-              type="tel"
-              value={form.phone}
-              onChange={handleChange}
-              placeholder="+1 (555) 000-0000"
-              className={inputClass}
-            />
-          </div>
-
-          {/* Save button */}
-          <div className="pt-2">
-            <Button
-              type="submit"
-              className="inline-flex items-center justify-center rounded-lg bg-(--primary) px-4 py-2 font-medium text-sm text-white shadow-sm hover:bg-(--primary) hover:opacity-90 focus:outline-none focus:ring-(--primary) focus:ring-2 focus:ring-offset-2"
+    <div className="mx-auto max-w-5xl py-3 md:py-10">
+      <h1 className="font-bold text-3xl tracking-tight md:text-4xl">
+        Your profile
+      </h1>
+      <p className="mt-2 break-all text-(--muted-foreground)">{user.email}</p>
+      <div className="mt-6 grid gap-6 md:mt-10 md:grid-cols-[13rem_1fr] md:gap-10">
+        <nav
+          aria-label="Profile settings"
+          className="flex items-start justify-between gap-1 md:flex-col md:justify-start"
+        >
+          {sections.map(([key, label, Icon]) => (
+            <Link
+              key={key}
+              to={key === "personal" ? "/profile" : `?section=${key}`}
+              aria-current={key === section ? "page" : undefined}
+              className="flex min-h-11 items-center gap-3 rounded-xl px-2 font-semibold text-sm hover:bg-(--muted) aria-[current=page]:bg-(--accent) aria-[current=page]:text-(--primary) md:w-full md:px-4 md:text-base"
             >
-              Save changes
-            </Button>
-          </div>
-        </form>
-      </div>
-
-      {/* Saved Addresses Card */}
-      <SavedAddressesCard />
-    </div>
-  );
-}
-
-function AddressesTab() {
-  return <SavedAddressesCard />;
-}
-
-function NotificationsTab() {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-(--border) bg-(--card) px-6 py-16 text-center">
-      <Bell className="h-10 w-10 text-(--muted-foreground)" />
-      <p className="mt-4 font-medium text-(--foreground) text-base">
-        Notification preferences coming soon
-      </p>
-      <p className="mt-1 text-(--muted-foreground) text-sm">
-        You'll be able to manage your email and push notification settings here.
-      </p>
-    </div>
-  );
-}
-
-function SecurityTab() {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-(--border) bg-(--card) px-6 py-16 text-center">
-      <Shield className="h-10 w-10 text-(--muted-foreground)" />
-      <p className="mt-4 font-medium text-(--foreground) text-base">
-        Security settings coming soon
-      </p>
-      <p className="mt-1 text-(--muted-foreground) text-sm">
-        Password changes, two-factor authentication, and active sessions will
-        appear here.
-      </p>
-    </div>
-  );
-}
-
-export function ProfilePage() {
-  const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<Tab>("profile");
-
-  const email = user?.email ?? "";
-
-  const renderContent = () => {
-    switch (activeTab) {
-      case "profile":
-        return <ProfileTab email={email} />;
-      case "addresses":
-        return <AddressesTab />;
-      case "notifications":
-        return <NotificationsTab />;
-      case "security":
-        return <SecurityTab />;
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-(--surface)">
-      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
-        {/* Page Header */}
-        <div className="mb-8">
-          <h1 className="font-bold text-(--foreground) text-[28px]">
-            Account Settings
-          </h1>
-          <p className="mt-1 text-(--muted-foreground) text-[15px]">
-            Manage your profile, addresses, and preferences
-          </p>
-        </div>
-
-        <div className="flex gap-8">
-          {/* Sidebar - hidden on mobile */}
-          <aside className="hidden w-[220px] shrink-0 md:block">
-            <nav className="space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 font-medium text-sm transition-colors ${
-                      isActive
-                        ? "bg-(--accent) text-(--accent-foreground)"
-                        : "text-(--muted-foreground) hover:bg-(--muted) hover:text-(--foreground)"
-                    }`}
-                  >
-                    {item.icon}
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
-          </aside>
-
-          {/* Mobile tab bar */}
-          <div className="w-full md:hidden">
-            <div className="mb-6 flex gap-1 overflow-x-auto rounded-lg border border-(--border) bg-(--card) p-1">
-              {NAV_ITEMS.map((item) => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 font-medium text-sm transition-colors ${
-                      isActive
-                        ? "bg-(--accent) text-(--accent-foreground)"
-                        : "text-(--muted-foreground) hover:text-(--foreground)"
-                    }`}
-                  >
-                    {item.icon}
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Mobile content */}
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeTab}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.18 }}
+              <Icon aria-hidden size={19} className="hidden md:block" />
+              {label}
+            </Link>
+          ))}
+        </nav>
+        <section className="min-w-0 md:rounded-2xl md:border md:border-(--border) md:p-7">
+          <h2 className="mb-6 font-bold text-xl">{title}</h2>
+          {section === "security" ? (
+            <>
+              <p>
+                We send a one-time sign-in code to your email. You don’t need a
+                password.
+              </p>
+              <Link
+                className="mt-6 inline-flex min-h-11 items-center font-semibold text-(--primary) underline"
+                to="/logout"
               >
-                {renderContent()}
-              </motion.div>
-            </AnimatePresence>
-          </div>
-
-          {/* Desktop main content */}
-          <div className="hidden min-w-0 flex-1 md:block">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeTab}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.18 }}
-              >
-                {renderContent()}
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        </div>
+                Sign out of this device
+              </Link>
+            </>
+          ) : (
+            <ProfileForm key={section} section={section} user={user} />
+          )}
+        </section>
       </div>
     </div>
   );
 }
-
-export default ProfilePage;
