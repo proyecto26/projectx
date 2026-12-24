@@ -1,0 +1,77 @@
+# Private, disposable login testing. No published ports or shared production volumes.
+# Coolify attaches the same env_file to every service. It replaces empty
+# strings with stored values, so use a nonempty placeholder to mask secrets.
+x-no-auth: &no-auth
+  JWT_SECRET: "unused"
+  LOGIN_CODE_SECRET: "unused"
+  RESEND_API_KEY: "unused"
+  EMAIL_FROM: "unused"
+  EMAIL_FROM_NAME: "unused"
+  STAGING_DB_PASSWORD: "unused"
+
+services:
+  db:
+    build:
+      context: ./docker/postgres
+    platform: linux/amd64
+    environment:
+      <<: *no-auth
+      POSTGRES_USER: projectx
+      POSTGRES_DB: projectx
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?Set a random hex database password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "projectx", "-d", "projectx"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    mem_limit: 768m
+    restart: unless-stopped
+
+  temporal:
+    image: temporalio/admin-tools:1.32.1
+    platform: linux/amd64
+    environment: *no-auth
+    entrypoint: ["temporal"]
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--headless", "--search-attribute", "Email=Text"]
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    mem_limit: 768m
+    restart: unless-stopped
+
+  auth:
+    build:
+      context: .
+      dockerfile: deployment/staging/auth.Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+    environment:
+      STAGING_DB_PASSWORD: "unused"
+      NODE_ENV: production
+      AUTH_PORT: "8081"
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
+      LOGIN_CODE_SECRET: ${LOGIN_CODE_SECRET:?Set a staging-only secret}
+      RESEND_API_KEY: ${RESEND_API_KEY:?Set a staging sending key}
+      EMAIL_FROM: ${EMAIL_FROM:?Set a verified sender}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:?Set the sender name}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+    mem_limit: 1g
+    restart: "on-failure:3"
+
+volumes:
+  pgdata:
