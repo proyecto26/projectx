@@ -142,3 +142,13 @@
   --theme-color-dark-shade: #111113;
   --theme-color-dark-tint: #27272A;
 }
+
+html:has(dialog[data-mobile-search][open]) {
+  overflow: hidden;
+}
+
+/* A native dialog is in the top layer. Blur the content itself so the
+   header stays sharp even when the browser isolates backdrop filters. */
+header:has(dialog[data-mobile-search][open]) ~ :is(main, footer) {
+  filter: blur(7px);
+}

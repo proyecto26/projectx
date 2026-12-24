@@ -1,13 +1,13 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
-import { Layers, Moon, Search, Sun, UserRound, X } from "lucide-react";
-import { useRef } from "react";
+import { Layers, Moon, Search, Sun, UserRound } from "lucide-react";
 import { Form, Link, useMatch, useSearchParams } from "react-router";
 import { saveCookie } from "../../utils";
 import { ShoppingCartDrawer } from "../drawers";
+import { MobileSearch } from "./MobileSearch";
 
 export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
   const compact = useMatch("/profile");
-  const dialog = useRef<HTMLDialogElement>(null);
+
   const [params] = useSearchParams();
   const search = useMatch("/marketplace") ? (params.get("search") ?? "") : "";
   function toggle() {
@@ -36,11 +36,7 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
           role="search"
           method="get"
           action="/marketplace"
-          className={
-            compact
-              ? "relative mx-auto hidden max-w-xl flex-1 md:block"
-              : "relative order-last w-full md:order-none md:mx-auto md:max-w-xl md:flex-1"
-          }
+          className="relative mx-auto hidden max-w-xl flex-1 md:block"
         >
           <Search
             size={19}
@@ -57,59 +53,7 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
             className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground)"
           />
         </Form>
-        {compact && (
-          <>
-            <button
-              type="button"
-              aria-label="Open search"
-              aria-haspopup="dialog"
-              onClick={() => dialog.current?.showModal()}
-              className="grid size-11 place-items-center rounded-full hover:bg-(--muted) md:hidden"
-            >
-              <Search size={21} />
-            </button>
-            <dialog
-              ref={dialog}
-              aria-labelledby="profile-search-title"
-              className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-(--background) p-5 text-(--foreground) backdrop:bg-black/50"
-            >
-              <Form
-                role="search"
-                action="/marketplace"
-                method="get"
-                onSubmit={() => dialog.current?.close()}
-              >
-                <h2
-                  id="profile-search-title"
-                  className="mr-10 font-bold text-xl"
-                >
-                  Search products
-                </h2>
-                <input
-                  type="search"
-                  name="search"
-                  required
-                  aria-label="Search products"
-                  className="mt-5 h-12 w-full rounded-xl border border-(--input-border) bg-(--muted) px-3"
-                />
-                <button
-                  type="submit"
-                  className="buyer-action mt-4 w-full rounded-xl font-semibold"
-                >
-                  Search
-                </button>
-              </Form>
-              <button
-                type="button"
-                aria-label="Close search"
-                onClick={() => dialog.current?.close()}
-                className="absolute top-3 right-3 grid size-11 place-items-center"
-              >
-                <X size={20} />
-              </button>
-            </dialog>
-          </>
-        )}
+        <MobileSearch compact={!!compact} />
         <button
           type="button"
           onClick={toggle}
