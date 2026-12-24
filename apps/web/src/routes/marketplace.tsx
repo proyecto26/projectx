@@ -1,6 +1,7 @@
 import type { ProductDto } from "@projectx/models";
 import axios from "axios";
 import type { MetaFunction } from "react-router";
+import { useRevalidator } from "react-router";
 import { productAPIUrl } from "@/config/app.config.server";
 import { useProducts } from "@/hooks/useProducts";
 import { MarketplacePage } from "@/pages/MarketplacePage";
@@ -47,6 +48,7 @@ export const loader = async ({ url }: Route.LoaderArgs) => {
       error instanceof Error ? error.message : error,
     );
     return {
+      failed: true,
       products: [],
       total: 0,
       categories: [],
@@ -65,7 +67,18 @@ export default function Index({ loaderData }: Route.ComponentProps) {
   } = loaderData;
 
   const safeProducts = Array.isArray(initialProducts) ? initialProducts : [];
-  const { data: productsData } = useProducts({
+  const revalidator = useRevalidator();
+  const {
+    data: productsData,
+    refetch,
+    isError,
+    isPending,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useProducts({
+    total: loaderData.total,
+    enabled: !loaderData.failed,
     initialData: safeProducts.map((product: ProductDto) => ({
       ...product,
       createdAt: new Date(product.createdAt),
@@ -83,8 +96,17 @@ export default function Index({ loaderData }: Route.ComponentProps) {
     <MarketplacePage
       products={products}
       categories={categories ?? []}
-      initialCategory={initialCategory}
-      initialSearch={initialSearch}
+      failed={!!loaderData.failed || isError}
+      loading={
+        revalidator.state === "loading" || (!loaderData.failed && isPending)
+      }
+      retry={() =>
+        loaderData.failed ? void revalidator.revalidate() : void refetch()
+      }
+      more={!!hasNextPage}
+      loadingMore={isFetchingNextPage}
+      loadMore={() => void fetchNextPage()}
+      total={productsData?.pages[0]?.total ?? loaderData.total}
     />
   );
 }
