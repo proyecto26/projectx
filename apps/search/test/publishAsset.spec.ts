@@ -36,6 +36,8 @@ function setup() {
       ok: true,
       value: { generation: 2, storageKey: "destination", changed: true },
     }),
+    markFailed: vi.fn().mockResolvedValue({ ok: true }),
+    beginAttempt: vi.fn().mockResolvedValue({ included: [fence] }),
     markStored: vi.fn().mockResolvedValue({ ok: true, value: null }),
   };
   const download = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]));
@@ -133,7 +135,7 @@ it("ends an expired upload but never expires a timed out read", async () => {
   store.inspect
     .mockRejectedValueOnce(new BlobReadError("fetch_timeout", "timeout"))
     .mockRejectedValueOnce(new BlobReadError("object_missing", "gone"));
-  await expect(run()).rejects.toThrow("timeout");
+  await expect(run()).resolves.toEqual({ kind: "failed" });
   expect(repository.expireStaging).not.toHaveBeenCalled();
   repository.expireStaging.mockResolvedValueOnce({
     ok: true,

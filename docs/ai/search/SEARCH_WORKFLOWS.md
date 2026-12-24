@@ -98,9 +98,9 @@ A `staged` result takes precedence over the origin. Keep that copy until `markSt
 
 Call `publishAsset` from the activity after dispatch admission. Supply the repository, the staging store, a bounded origin downloader and the active profile ID. Only return the resulting publication status to the workflow. The helper rereads the source up to three times per attempt when a key expires or changes. It leaves ambiguous writes for a fresh read on retry. A cleanup failure after commit leaves a private object for the staging lifecycle.
 
-Worker registration is still pending. Keep schedules off. The activity adapter must map provider and decoder failures to safe error codes before they cross the workflow boundary.
+Register `createStageAndHash({ repository, store, profileId, originHosts })` as `stageAndHash` on the search queue. It sends a heartbeat every ten seconds with a 45-second heartbeat timeout. The activity records rejected origins, oversized files and decoder failures as terminal item failures. Fetch and storage failures keep their staging copy and get a repair deadline. A retry in the same dispatch observes the recorded failure. A failed write to the repository still reaches Temporal as a sanitized infrastructure failure. Cancellation stops work without recording an item failure. Worker shutdown permits retry. Only the test worker registers this activity today. Keep production schedules off pending repair and startup wiring.
 
-Run `pnpm --filter @projectx/embeddings-app test:integration` with `S3_TEST_ENDPOINT` pointing to the local object store and its test credentials in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to check publication and resumption against PostgreSQL. The test supplies fixture bytes instead of issuing an HTTP request.
+Run `pnpm --filter @projectx/embeddings-app test:integration` with `S3_TEST_ENDPOINT` pointing to the local object store and its test credentials in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to check publication and resumption against PostgreSQL. The tests use fixture bytes. The Temporal test starts from a staged image, uses the real publication activity and a fake embedder, checks the dispatch ID on both queues and replays history.
 
 ### Origin downloads
 

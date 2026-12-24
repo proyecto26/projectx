@@ -45,7 +45,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ActivitiesService } from "../../search/src/app/activities/activities.service";
 import { publishAsset } from "../../search/src/app/activities/publish-asset";
-import { runEmbeddingBatch } from "../../search/src/workflows";
+import { createStageAndHash } from "../../search/src/app/activities/stage-and-hash";
+import { ingestAsset, runEmbeddingBatch } from "../../search/src/workflows";
 import { Limiter } from "../src/common/limiter";
 import {
   createEmbedAssets,
@@ -521,7 +522,7 @@ describe("batch workflow across the search and embedding workers", () => {
     await env?.teardown();
   });
 
-  function searchWorker() {
+  function searchWorker(stageAndHash?: ReturnType<typeof createStageAndHash>) {
     const service = new ActivitiesService(
       new ThumbnailReconciliationService(prisma),
       repo,
@@ -531,6 +532,7 @@ describe("batch workflow across the search and embedding workers", () => {
       taskQueue: "search",
       workflowBundle,
       activities: {
+        ...(stageAndHash ? { stageAndHash } : {}),
         beginEmbedding: service.beginEmbedding.bind(service),
         exhaustEmbedding: service.exhaustEmbedding.bind(service),
         embeddingOutcomes: service.embeddingOutcomes.bind(service),
@@ -546,6 +548,129 @@ describe("batch workflow across the search and embedding workers", () => {
       activities: { embedAssets: createEmbedAssets(deps) },
     });
   }
+
+  it.skipIf(!process.env.S3_TEST_ENDPOINT)(
+    "publishes a staged image and embeds it on one dispatch without recording private inputs",
+    async () => {
+      const Bucket = process.env.S3_BUCKET ?? "projectx-assets";
+      const options = {
+        endpoint: process.env.S3_TEST_ENDPOINT,
+        region: process.env.S3_REGION ?? "us-east-1",
+        forcePathStyle: true,
+      };
+      const client = new S3Client({
+        ...options,
+        credentials: {
+          accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "",
+          secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
+        },
+      });
+      const store = new S3StagingStore({ ...options, client, bucket: Bucket });
+      const bytes = Buffer.concat([
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "base64",
+        ),
+        Buffer.from(randomUUID()),
+      ]);
+      const stagingKey = await store.stage(bytes);
+      const originUrl = `https://example.test/private?token=${randomUUID()}`;
+      let destination: string | undefined;
+      try {
+        const admission = await repo.admitAsset({
+          source: "contract",
+          externalId: randomUUID(),
+          stagingKey,
+          originUrl,
+        });
+        if (admission.kind !== "admitted") throw new Error(admission.kind);
+        const { assetId, generation } = admission;
+        const fence = { assetId, generation };
+        destination = `assets/${assetId}-${generation}-${createHash("sha256").update(bytes).digest("hex")}.png`;
+        const publishedKey = destination;
+        const search = await searchWorker(
+          createStageAndHash({
+            repository: repo,
+            store,
+            profileId,
+            originHosts: [],
+          }),
+        );
+        const interactive = await imageWorker("interactive", {
+          blobs: store,
+          permit: new PriorityPermit(),
+          profileId,
+          repository: repo,
+          fetches: new Limiter(2),
+          embedder,
+        });
+        await search.runUntil(() =>
+          interactive.runUntil(async () => {
+            const handle = await env.client.workflow.start(ingestAsset, {
+              workflowId: `ingest-${assetId}`,
+              taskQueue: "search",
+              args: [fence],
+            });
+            await handle.result();
+            expect(await state(assetId)).toMatchObject({
+              status: "embedded",
+              embeddings: 1,
+              due: false,
+            });
+            expect(
+              await sql("SELECT attempts FROM asset WHERE id=$1", [assetId]),
+            ).toEqual([{ attempts: 1 }]);
+            expect(await store.get(publishedKey)).toEqual(
+              new Uint8Array(bytes),
+            );
+            await expect(store.inspect(stagingKey)).rejects.toMatchObject({
+              kind: "object_missing",
+            });
+            const history = await handle.fetchHistory();
+            const payloads = (history.events ?? [])
+              .flatMap((e) => [
+                ...(e.activityTaskScheduledEventAttributes?.input?.payloads ??
+                  []),
+                ...(e.activityTaskCompletedEventAttributes?.result?.payloads ??
+                  []),
+              ])
+              .map((p) => Buffer.from(p.data ?? []).toString());
+            const recorded = payloads.join("");
+            const inputs = (activity: string) =>
+              (history.events ?? [])
+                .map((event) => event.activityTaskScheduledEventAttributes)
+                .find((task) => task?.activityType?.name === activity)
+                ?.input?.payloads?.map((payload) =>
+                  JSON.parse(Buffer.from(payload.data ?? []).toString()),
+                );
+            const dispatchId = inputs("stageAndHash")?.[1];
+            expect(dispatchId).toEqual(expect.any(String));
+            expect(inputs("embedAssets")?.[0]).toMatchObject({
+              dispatchId,
+              profileId,
+              items: [fence],
+            });
+            for (const value of [
+              originUrl,
+              stagingKey,
+              publishedKey,
+              bytes.toString("base64"),
+            ])
+              expect(recorded).not.toContain(value);
+            await Worker.runReplayHistory({ workflowBundle }, history);
+          }),
+        );
+      } finally {
+        await store.discard(stagingKey);
+        if (destination)
+          await client.send(
+            new DeleteObjectCommand({ Bucket, Key: destination }),
+          );
+        client.destroy();
+      }
+    },
+    60000,
+  );
 
   it("gives an interactive arrival the next inference during a batch of 500", async () => {
     const blobs = new MemoryBlobReader();

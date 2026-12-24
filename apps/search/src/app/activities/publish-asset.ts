@@ -2,13 +2,17 @@ import type { Fence, SearchRepositoryService } from "@projectx/db";
 import {
   BlobReadError,
   type S3StagingStore,
+  StagedImageError,
 } from "@projectx/embeddings/ingestion";
 import type { Publication } from "../../workflows/ingestAsset.workflow";
+import { OriginError } from "./download-origin";
 
-type PublicationDependencies = {
+export type PublicationDependencies = {
   repository: Pick<
     SearchRepositoryService,
     | "ingestionSource"
+    | "markFailed"
+    | "beginAttempt"
     | "recordStaging"
     | "publishObject"
     | "markStored"
@@ -36,21 +40,58 @@ export async function publishAsset(
   dispatchId: string,
   signal: AbortSignal,
 ): Promise<Publication> {
+  async function fail(
+    error: unknown,
+    current: Fence,
+    key: string | null,
+  ): Promise<Publication> {
+    signal.throwIfAborted();
+    let code:
+      | OriginError["code"]
+      | BlobReadError["kind"]
+      | StagedImageError["code"];
+    if (error instanceof BlobReadError) code = error.kind;
+    else if (error instanceof OriginError || error instanceof StagedImageError)
+      code = error.code;
+    else throw error;
+    const retryable =
+      code === "fetch_failed" ||
+      code === "fetch_timeout" ||
+      code === "storage_unavailable" ||
+      code === "object_missing";
+    const recorded = await repository.markFailed(
+      current,
+      null,
+      { code, message: code, retryable },
+      dispatchId,
+      key,
+    );
+    if (!recorded.ok) return { kind: "skipped" };
+    if (!retryable && key) await discard(store, key, signal);
+    return { kind: "failed" };
+  }
+
   // Reread after expiry or a concurrent key change. Bound churn per attempt.
   for (let pass = 0; pass < 3; pass++) {
     signal.throwIfAborted();
-    const source = await repository.ingestionSource(fence);
+    const source = await repository.ingestionSource(fence, dispatchId);
     if (!source.ok || source.value.kind === "embedded")
       return { kind: "skipped" };
+    if (source.value.kind === "failed") return { kind: "failed" };
     if (source.value.kind === "stored")
       return { kind: "stored", generation: fence.generation, profileId };
 
     let key: string;
     if (source.value.kind === "download") {
       signal.throwIfAborted();
-      const bytes = await download(source.value.originUrl, signal);
-      signal.throwIfAborted();
-      const candidate = await store.stage(bytes, signal);
+      let candidate: string;
+      try {
+        const bytes = await download(source.value.originUrl, signal);
+        signal.throwIfAborted();
+        candidate = await store.stage(bytes, signal);
+      } catch (error) {
+        return fail(error, fence, null);
+      }
       signal.throwIfAborted();
       // A thrown transaction may have committed. Never discard on an ambiguous reply.
       const selected = await repository.recordStaging(fence, candidate);
@@ -69,7 +110,7 @@ export async function publishAsset(
     } catch (error) {
       signal.throwIfAborted();
       if (!(error instanceof BlobReadError && error.kind === "object_missing"))
-        throw error;
+        return fail(error, fence, key);
       const expired = await repository.expireStaging(fence, key, dispatchId);
       if (expired.ok && expired.value === "expired") return { kind: "failed" };
       continue;
@@ -86,13 +127,23 @@ export async function publishAsset(
     }
     const { generation, storageKey } = reserved.value;
     signal.throwIfAborted();
-    await inspected.copyTo(storageKey, signal);
+    const current = { assetId: fence.assetId, generation };
+    if (generation !== fence.generation) {
+      const { included } = await repository.beginAttempt(
+        [current],
+        dispatchId,
+        900,
+      );
+      if (!included.length) return { kind: "skipped" };
+      signal.throwIfAborted();
+    }
+    try {
+      await inspected.copyTo(storageKey, signal);
+    } catch (error) {
+      return fail(error, current, key);
+    }
     signal.throwIfAborted();
-    const stored = await repository.markStored(
-      { assetId: fence.assetId, generation },
-      storageKey,
-      key,
-    );
+    const stored = await repository.markStored(current, storageKey, key);
     if (!stored.ok) {
       if (
         stored.reason === "content_changed" &&
