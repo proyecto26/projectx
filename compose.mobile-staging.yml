@@ -1,0 +1,141 @@
+# Private mobile QA. Use a dedicated Coolify resource and database.
+# Coolify attaches the same env_file to every service. It replaces empty
+# strings with stored values, so use a nonempty placeholder to mask secrets.
+x-no-auth: &no-auth
+  SESSION_SECRET: "unused"
+  JWT_SECRET: "unused"
+  LOGIN_CODE_SECRET: "unused"
+  RESEND_API_KEY: "unused"
+  EMAIL_FROM: "unused"
+  EMAIL_FROM_NAME: "unused"
+  STAGING_DB_PASSWORD: "unused"
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: deployment/staging/mobile.Dockerfile
+  mem_limit: 1g
+  restart: "on-failure:3"
+
+services:
+  db:
+    build:
+      context: ./docker/postgres
+    platform: linux/amd64
+    environment:
+      <<: *no-auth
+      POSTGRES_USER: projectx
+      POSTGRES_DB: projectx
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?Set a random hex database password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "projectx", "-d", "projectx"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    mem_limit: 768m
+    restart: unless-stopped
+
+  temporal:
+    image: temporalio/admin-tools:1.32.1
+    platform: linux/amd64
+    environment: *no-auth
+    entrypoint: ["temporal"]
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--headless", "--search-attribute", "Email=Text", "--search-attribute", "UserId=Int", "--search-attribute", "OrderId=Int"]
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    mem_limit: 768m
+    restart: unless-stopped
+
+  auth:
+    <<: *app
+    command: ["sh", "-ec", "pnpm --filter @projectx/db prisma:migrate && pnpm --filter @projectx/db prisma:seed && exec node apps/auth/dist/main.js"]
+    depends_on:
+      db:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+    environment:
+      SESSION_SECRET: "unused"
+      STAGING_DB_PASSWORD: "unused"
+      NODE_ENV: production
+      AUTH_PORT: "8081"
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
+      LOGIN_CODE_SECRET: ${LOGIN_CODE_SECRET:?Set a staging-only secret}
+      RESEND_API_KEY: ${RESEND_API_KEY:?Set a staging sending key}
+      EMAIL_FROM: ${EMAIL_FROM:?Set a verified sender}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:?Set the sender name}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+
+  product:
+    <<: *app
+    command: ["node", "apps/product/dist/main.js"]
+    depends_on:
+      auth:
+        condition: service_healthy
+    environment:
+      <<: *no-auth
+      NODE_ENV: production
+      PRODUCT_PORT: "8083"
+      JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+
+  order:
+    <<: *app
+    command: ["node", "apps/order/dist/main.js"]
+    depends_on:
+      auth:
+        condition: service_healthy
+    environment:
+      <<: *no-auth
+      NODE_ENV: production
+      ORDER_PORT: "8082"
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      STRIPE_SECRET_KEY: sk_test_disabled
+      STRIPE_WEBHOOK_SECRET: disabled
+      ALLOW_LIVE_PAYMENTS: "false"
+
+  web:
+    <<: *app
+    working_dir: /app/apps/web
+    command: ["node_modules/.bin/react-router-serve", "./staging.mjs"]
+    depends_on: [product, order]
+    environment:
+      <<: *no-auth
+      NODE_ENV: production
+      PORT: "3000"
+      HOST: 0.0.0.0
+      SESSION_SECRET: ${SESSION_SECRET:?Set a staging session secret}
+      STRIPE_PUBLISHABLE_KEY: pk_test_disabled
+      AUTH_API_URL: http://auth:8081
+      PRODUCT_API_URL: http://product:8083
+      ORDER_API_URL: http://order:8082
+      BROWSER_API_BASE: /api
+      STAGING_WEB_HOST: ${STAGING_WEB_HOST:?Set the public QA hostname without a scheme}
+
+  gateway:
+    build:
+      context: ./deployment/staging
+      dockerfile: gateway.Dockerfile
+    environment: *no-auth
+    depends_on: [web]
+    mem_limit: 128m
+    restart: unless-stopped
+
+volumes:
+  pgdata:
