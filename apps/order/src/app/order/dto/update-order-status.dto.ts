@@ -6,7 +6,7 @@ export class UpdateOrderStatusDto {
   @ApiProperty({
     enum: OrderStatus,
     description: "New order status",
-    example: OrderStatus.Confirmed,
+    example: OrderStatus.Shipped,
   })
   @IsEnum(OrderStatus, {
     message: `Status must be one of: ${Object.values(OrderStatus).join(", ")}`,

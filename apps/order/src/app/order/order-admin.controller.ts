@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseIntPipe,
   Patch,
@@ -17,6 +18,8 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import { JwtAuthGuard } from "@projectx/core";
+import { AppService } from "../app.service";
+import { AdminGuard } from "./admin.guard";
 import {
   AdminOrderCountsDto,
   AdminOrderDetailDto,
@@ -30,9 +33,12 @@ import { OrderService } from "./order.service";
 @ApiTags("orders/admin")
 @Controller("orders/admin")
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, AdminGuard)
 export class OrderAdminController {
-  constructor(private readonly orderService: OrderService) {}
+  constructor(
+    private readonly orderService: OrderService,
+    private readonly appService: AppService,
+  ) {}
 
   @Get("stats")
   @ApiOperation({ summary: "Get dashboard statistics for admin" })
@@ -101,26 +107,30 @@ export class OrderAdminController {
   }
 
   @Post(":id/cancel")
+  @HttpCode(202)
   @ApiOperation({ summary: "Cancel an order" })
   @ApiParam({ name: "id", description: "Order ID", type: Number })
   @ApiResponse({
-    status: 200,
-    description: "Order cancelled successfully",
+    status: 202,
+    description: "Cancellation requested",
     schema: {
       type: "object",
       properties: {
-        message: { type: "string", example: "Order cancelled successfully" },
+        message: { type: "string", example: "Cancellation requested" },
       },
     },
   })
   @ApiResponse({
     status: 400,
-    description: "Order cannot be cancelled (already Delivered or Cancelled)",
+    description: "Only pending orders can be cancelled",
   })
   @ApiResponse({ status: 404, description: "Order not found" })
   async cancelOrder(
     @Param("id", ParseIntPipe) id: number,
   ): Promise<{ message: string }> {
-    return this.orderService.cancelOrder(id);
+    const order = await this.orderService.getPendingOrder(id);
+    // The payment workflow resolves races with Stripe before persisting a final state.
+    await this.appService.cancelOrder({ id: order.userId }, order.referenceId);
+    return { message: "Cancellation requested" };
   }
 }

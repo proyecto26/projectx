@@ -6,6 +6,7 @@ import {
   PaymentRepositoryService,
   PrismaService,
 } from "@projectx/db";
+import { OrderStatus } from "@projectx/models";
 import { StripeService } from "@projectx/payment";
 
 import { OrderService } from "./order.service";
@@ -118,5 +119,37 @@ describe("OrderService", () => {
     it("should call createOrder method of OrderRepositoryService correctly", async () => {
       // Add a test case here if needed, or fix the existing one
     });
+  });
+
+  it("cannot confirm payments through the fulfillment endpoint", async () => {
+    await expect(
+      service.updateOrderStatus(1, OrderStatus.Confirmed),
+    ).rejects.toThrow("Invalid fulfillment status");
+  });
+  it("rejects stale shipping changes in the write condition", async () => {
+    const prisma = moduleRef.get(PrismaService);
+    const write = jest.fn().mockResolvedValue({ count: 0 });
+    prisma.order.updateMany = write;
+    prisma.order.findUnique = jest.fn().mockResolvedValue({ id: 1 });
+    await expect(
+      service.updateOrderStatus(1, OrderStatus.Shipped),
+    ).rejects.toThrow("not eligible");
+    expect(write).toHaveBeenCalledWith({
+      where: { id: 1, status: "Confirmed", payment: { status: "Completed" } },
+      data: { status: "Shipped" },
+    });
+  });
+  it("uses the purchase price even when the catalog changes", async () => {
+    const prisma = moduleRef.get(PrismaService);
+    prisma.order.findUnique = jest.fn().mockResolvedValue({
+      id: 1,
+      items: [
+        { priceAtPurchase: 10, quantity: 2, product: { estimatedPrice: 17 } },
+      ],
+      user: { email: "buyer@example.invalid" },
+    });
+    const detail = await service.getAdminOrderDetail(1);
+    expect(detail.subtotal).toBe(20);
+    expect(detail.items[0].price).toBe(10);
   });
 });

@@ -1,22 +1,28 @@
 import { createMock } from "@golevelup/ts-jest";
 import { Test, type TestingModule } from "@nestjs/testing";
+import { PrismaService } from "@projectx/db";
+import { AppService } from "../app.service";
 import { OrderService } from "./order.service";
 import { OrderAdminController } from "./order-admin.controller";
 
 describe("OrderAdminController", () => {
   let controller: OrderAdminController;
   let service: OrderService;
+  let app: AppService;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [OrderAdminController],
       providers: [
+        { provide: AppService, useValue: createMock<AppService>() },
+        { provide: PrismaService, useValue: createMock<PrismaService>() },
         { provide: OrderService, useValue: createMock<OrderService>() },
       ],
     }).compile();
 
     controller = module.get<OrderAdminController>(OrderAdminController);
     service = module.get(OrderService);
+    app = module.get(AppService);
   });
 
   it("should be defined", () => {
@@ -109,5 +115,18 @@ describe("OrderAdminController", () => {
       expect(result).toEqual(mockCounts);
       expect(service.getAdminOrderCounts).toHaveBeenCalled();
     });
+  });
+
+  it("sends cancellation to the workflow of the persisted buyer", async () => {
+    jest.spyOn(service, "getPendingOrder").mockResolvedValue({
+      status: "Pending",
+      referenceId: "ref-1",
+      userId: 8,
+      payment: { status: "Pending" },
+    });
+    const result = await controller.cancelOrder(2);
+    expect(service.getPendingOrder).toHaveBeenCalledWith(2);
+    expect(app.cancelOrder).toHaveBeenCalledWith({ id: 8 }, "ref-1");
+    expect(result.message).toEqual("Cancellation requested");
   });
 });
