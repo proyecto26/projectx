@@ -142,3 +142,15 @@
   --theme-color-dark-shade: #111113;
   --theme-color-dark-tint: #27272A;
 }
+
+html:has([data-mobile-search]:not([hidden])) {
+  overflow: hidden;
+}
+
+header:has([data-mobile-search]:not([hidden])) {
+  z-index: 50;
+}
+
+header:has([data-mobile-search]:not([hidden])) ~ :is(main, footer) {
+  filter: blur(7px);
+}
