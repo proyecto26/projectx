@@ -1,5 +1,6 @@
 import type { UserDto } from "@projectx/models";
 import type React from "react";
+import { useEffect } from "react";
 
 import {
   data,
@@ -36,6 +37,12 @@ export const meta: MetaFunction = () => [
 ];
 
 export const links: LinksFunction = () => [
+  {
+    rel: "manifest",
+    href: "/manifest.webmanifest",
+    crossOrigin: "use-credentials",
+  },
+  { rel: "apple-touch-icon", href: "/buyer-180.png" },
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
   {
     rel: "preconnect",
@@ -75,6 +82,17 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const data = useRouteLoaderData<typeof loader>("root");
+  useEffect(() => {
+    if (
+      import.meta.env.PROD &&
+      window.isSecureContext &&
+      "serviceWorker" in navigator
+    ) {
+      navigator.serviceWorker
+        .register("/buyer-sw.js")
+        .catch(() => console.warn("Offline recovery unavailable"));
+    }
+  }, []);
   const { theme, ENV } = data ?? {};
   return (
     <html lang="en" data-theme={theme}>
@@ -85,6 +103,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           name="color-scheme"
           content={theme === THEME.DARK ? "dark light" : "light dark"}
         />
+        <meta name="theme-color" content="#0f766e" />
         <Meta />
         <Links />
       </head>
