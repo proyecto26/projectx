@@ -1,5 +1,4 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
-import { MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/20/solid";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -7,12 +6,12 @@ import { useOnClickOutside } from "usehooks-ts";
 import { useAvatarUrl } from "../../hooks/useAvatarUrl";
 import { useScroll } from "../../hooks/useScroll";
 import { classnames, getCookie, saveCookie } from "../../utils";
-import { Button } from "../buttons/button/Button";
 import { ThemeButton } from "../buttons/theme/ThemeButton";
 import { ShoppingCartDrawer } from "../drawers";
 import { Search } from "../inputs/search/Search";
 import { MobileNavigation } from "../navigation/MobileNavigation";
 import type { NavigationSection } from "../navigation/Navigation";
+import { MobileSearch } from "./MobileSearch";
 
 export interface HeaderProps {
   logoImgSrc: string;
@@ -39,7 +38,7 @@ export function Header({
 }: HeaderProps) {
   const { isScrolled } = useScroll();
   const [isSearchFocused, setSearchFocused] = useState(false);
-  const [isMobileSearchFocused, setMobileSearchFocused] = useState(false);
+
   const [theme, setTheme] = useState("light");
   const avatarUrl = useAvatarUrl(email);
 
@@ -55,17 +54,12 @@ export function Header({
 
   const onCloseSearch = () => {
     setSearchFocused(false);
-    setMobileSearchFocused(false);
   };
   const headerRef = useRef<HTMLElement>(null);
   useOnClickOutside(headerRef, onCloseSearch);
   const openSearch = () => {
     setSearchFocused(true);
   };
-  const openMobileSearch = () => {
-    setMobileSearchFocused(true);
-  };
-
   return (
     <AnimatePresence initial={false}>
       <header
@@ -148,19 +142,7 @@ export function Header({
 
           {/* Desktop Navigation & Actions */}
           <div className="flex items-center justify-end gap-3 sm:gap-4 lg:flex-none">
-            {/* Mobile Search Toggle */}
-            {!isMobileSearchFocused && (
-              <Button
-                onClick={openMobileSearch}
-                type="button"
-                className="p-2 text-(--muted-foreground) hover:text-(--foreground) md:hidden"
-                variant="ghost"
-              >
-                <MagnifyingGlassIcon className="h-6 w-6" aria-hidden="true" />
-                <span className="sr-only">Open Search</span>
-              </Button>
-            )}
-
+            <MobileSearch compact placeholder={searchPlaceholder} />
             {/* Actions: Cart, Theme, User */}
             <div className="flex items-center gap-4">
               <div className="text-(--muted-foreground) hover:text-(--foreground)">
@@ -217,44 +199,10 @@ export function Header({
             </div>
           </div>
         </div>
-
-        {/* Mobile Search Expanded View */}
-        {isMobileSearchFocused && (
-          <motion.div
-            key="search"
-            initial="collapsed"
-            animate="open"
-            className="border-(--border) border-t bg-(--background) md:hidden"
-            variants={{
-              open: { opacity: 1, height: "auto" },
-              collapsed: { opacity: 0, height: 0 },
-            }}
-            transition={{ duration: 0.3, ease: "easeInOut" }}
-          >
-            <div className="flex items-center gap-4 p-4">
-              <Search
-                placeholder={searchPlaceholder}
-                autoFocus
-                className="flex-1"
-                onFocus={openMobileSearch}
-                onBlur={onCloseSearch}
-              />
-              <Button
-                onClick={onCloseSearch}
-                type="button"
-                className="rounded-full p-2 text-(--muted-foreground) hover:bg-(--muted)"
-                variant="ghost"
-              >
-                <XMarkIcon className="h-6 w-6" aria-hidden="true" />
-                <span className="sr-only">Close Search</span>
-              </Button>
-            </div>
-          </motion.div>
-        )}
       </header>
 
       {/* Backdrop for focused states */}
-      {(isSearchFocused || isMobileSearchFocused) && (
+      {isSearchFocused && (
         <motion.div
           key="backdrop"
           initial={{ opacity: 0 }}
