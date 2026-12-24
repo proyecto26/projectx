@@ -1,6 +1,6 @@
 # Marketplace buyer design
 
-Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 32 frames cover components, themes, desktop and phone catalogs, product detail and cart drawers at both widths. This proposal applies to the buyer storefront. Keep the seller and admin palettes independent.
+Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 99 top-level frames include five library boards, 50 phone screens and 44 desktop screens. The admin header uses the sidebar palette. Seller controls stay independent.
 
 ![Desktop catalog with category counts, visible search and eight seeded products](catalog.png)
 
@@ -28,7 +28,35 @@ Start with the 390 px catalog, filter sheet, detail, populated cart and empty ca
 
 ### Editing in Pencil
 
-Use the local library in frames 01, 03 and 04 on the Design system page. Edit the 22 reusable components there. The document contains 134 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 02 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
+Use the local library in frames 01, 03 and 04 on the Design system page. Frame 05 adds account, order and payment controls. Edit the 34 reusable components in the library. The document contains 525 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 02 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
+
+## Account and order review
+
+Start with the light and dark pair in each row. Continue horizontally across the tabs and alternate states. Review the same columns at both widths.
+
+| Row | Phone | Desktop | Review in this order |
+| --- | ---: | ---: | --- |
+| 04 Profile · y 3720 | 12 | 10 | Personal info, Address, Security, Search (phone only), Save error, Saved |
+| 05 Admin · y 4960 | 12 | 12 | Dashboard, Orders, Shipping, Cancellation, Delivered, Unavailable |
+| 06 Checkout · y 6200 | 10 | 10 | Secure checkout, Order confirmed, Order cancelled, Payment failed, Checking payment |
+
+| Personal info | Search dialog | Order filters |
+| --- | --- | --- |
+| ![Profile form](profile.png) | ![Search overlay in dark mode](profile-search.png) | ![Admin orders](orders.png) |
+
+![Desktop dashboard with four metrics and recent orders](dashboard-dark.png)
+
+| Confirmed | Cancelled | Failed |
+| --- | --- | --- |
+| ![Confirmed payment](confirmed.png) | ![Cancelled order](cancelled.png) | ![Failed payment](failed.png) |
+
+### Handoff for [#88](https://github.com/proyecto26/projectx/issues/88)
+
+- The compact mobile header nests the Home header. Search opens a dialog over the current form. Closing it should restore focus without losing edits. Desktop keeps the inline search. One saved address belongs to the account.
+- Order rows show a single next step for the selected status. The unavailable screen keeps a failed read distinct from an empty list.
+- The payment example uses one glass marble at $22 plus $10 shipping. Show a result only after checking the order. A pending response keeps the checking state. All names, identifiers and totals are illustrative. The payment fields represent the space reserved for Stripe.
+- In Pencil, inspect the three pages, resolve each reference against the library and compare each new frame with its siblings. The 66 new screens and library addition fit the grid without frame overlap. All 525 references resolved. The layout visitor flagged 33 nodes in masters and full-height overlays. Its bounds included a 50 px vertical offset. Checks against stored parent-relative coordinates and rendered samples showed no clipping there.
+- The previews are design exports. Browser behavior, saved data and test payments require the corresponding application checks.
 
 ## What changed
 
