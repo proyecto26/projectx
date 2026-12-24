@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import test from "node:test";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
 
 const buyer = { id: 1, email: "buyer@example.test" };
@@ -67,15 +67,12 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
     if (req.url === "/auth/login") return send(200);
     if (req.url === "/auth/verify-code")
       return send(200, { accessToken: "renewed", user: buyer });
+    const state = { orderId: 17, status: "Pending", clientSecret: "fixture" };
     if (req.url === `/order/status/${ref}`) {
       if (kind === "lookup 401" && !renewed) return send(401);
       if (kind === "lookup 503") return send(503);
       if (!scenario.exists) return send(404);
-      return send(200, {
-        orderId: 17,
-        status: "Pending",
-        clientSecret: "fixture",
-      });
+      return send(200, state);
     }
     if (req.url === "/order" && req.method === "POST") {
       let raw = "";
@@ -92,7 +89,9 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
     }
     if (req.url === `/order/stream/${ref}`) {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      res.write(": ready\n\n");
+      // The Order API sends an initial snapshot. A heartbeat alone would
+      // trigger fallback polling when a receipt reload closes the stream.
+      res.write(`data: ${JSON.stringify({ type: "state", state })}\n\n`);
       return;
     }
     if (req.url === "/order/summary/17") {
@@ -118,8 +117,11 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
   });
   const api = `http://127.0.0.1:${server.address().port}`;
   const origin = await startWeb(t, api);
-  const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  const engine = process.env.CHECKOUT_BROWSER ?? "chromium";
+  assert.ok(engine === "chromium" || engine === "webkit");
+  const browser = await (engine === "webkit" ? webkit : chromium).launch({
+    executablePath:
+      process.env[`PLAYWRIGHT_${engine.toUpperCase()}_EXECUTABLE_PATH`],
   });
   t.after(() => browser.close());
   const storage = createCookieSessionStorage({

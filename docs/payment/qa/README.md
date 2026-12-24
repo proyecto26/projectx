@@ -51,11 +51,12 @@ The recovery button submits a CSRF-protected form for the current checkout. It c
 
 ### Run the regression
 
-Run these commands at the repository root with workspace dependencies and Chromium available to Playwright. To use a separate local browser, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its executable.
+Run these commands at the repository root with workspace dependencies and the selected browsers available to Playwright. Finish the build before starting either test. To use a separate executable, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` or `PLAYWRIGHT_WEBKIT_EXECUTABLE_PATH`.
 
 ```sh
 pnpm turbo run build --filter=web... --force
 node --test apps/web/checkout-session.test.mjs
+CHECKOUT_BROWSER=webkit node --test apps/web/checkout-session.test.mjs
 ```
 
 I tested the compiled web routes, browser storage, session cookies and workflow client. The test starts local servers, supplies fixture responses for authentication and orders, and blocks external browser requests. The mock API accepts a test code. No email, charge or real order is created.
@@ -70,7 +71,9 @@ I tested the compiled web routes, browser storage, session cookies and workflow 
 | Missing order with empty cart | Checkout stays unavailable. No order starts. |
 | 503 during lookup or summary | A read failure stays distinct from a login failure. No order starts. |
 
-All 16 browser scenarios passed. The 401 cases also check that invalid CSRF submissions return 403 and the recovery form fits the viewport. The tests fail on uncaught page errors. Physical devices, real login delivery and external payment events remain separate checks under #69.
+All 16 scenarios passed in Chromium and again in WebKit. The 401 cases also check that invalid CSRF submissions return 403 and the recovery form fits the viewport. The tests fail on uncaught page errors. Physical devices, real login delivery and external payment events remain separate checks under #69.
+
+The first fixture kept the event stream open with a comment alone. In WebKit, reloading a receipt before the first event triggered a fallback status request during navigation. The fixture now sends the initial order state, matching `streamOrderStatus` in the Order service. I used the locally cached WebKit build 2158 with Playwright Core 1.57.0 for this additional run. The workspace driver could not open a page with that older browser. I left the project dependencies unchanged.
 
 I repeated the 16 cases on a disposable combined copy with the buyer header in #93, the admin changes in #91, and the storefront source and public assets from staging at `41e1ca6`. These screenshots show the combined layout. The standalone branch inherits the header from #92.
 
