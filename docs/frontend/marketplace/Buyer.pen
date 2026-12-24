@@ -3294,6 +3294,171 @@
               "content": "Keep order details and totals in the same reading order at both widths."
             }
           ]
+        },
+        {
+          "type": "frame",
+          "id": "bBSmp",
+          "x": 2240,
+          "y": 1950,
+          "name": "06 · Components / Checkout recovery",
+          "theme": {
+            "mode": "light"
+          },
+          "width": 910,
+          "height": 390,
+          "fill": "$--background",
+          "layout": "none",
+          "children": [
+            {
+              "type": "text",
+              "id": "E8P5p",
+              "x": 36,
+              "y": 34,
+              "name": "Checkout recovery",
+              "fill": "$--foreground",
+              "fontFamily": "$shop-type",
+              "fontSize": 26,
+              "fontWeight": "800",
+              "letterSpacing": -0.7,
+              "content": "Checkout recovery"
+            },
+            {
+              "type": "text",
+              "id": "iLXdY",
+              "x": 36,
+              "y": 82,
+              "name": "Recovery actions",
+              "fill": "$--muted-foreground",
+              "fontFamily": "$shop-type",
+              "fontSize": 15,
+              "fontWeight": "500",
+              "content": "Resume with the same account    /    Check order history before retrying a payment"
+            },
+            {
+              "type": "frame",
+              "id": "tcF4m",
+              "x": 36,
+              "y": 150,
+              "name": "Checkout / Session expired",
+              "width": 326,
+              "height": 196,
+              "reusable": true,
+              "layout": "none",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "BFncW",
+                  "x": 0,
+                  "y": 0,
+                  "name": "Heading",
+                  "fill": "$--foreground",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 24,
+                  "fontWeight": "700",
+                  "letterSpacing": -0.5,
+                  "lineHeight": 1.33,
+                  "content": "Your session expired"
+                },
+                {
+                  "type": "text",
+                  "id": "VWsCg",
+                  "x": 0,
+                  "y": 48,
+                  "name": "Recovery instructions",
+                  "width": 326,
+                  "fill": "$--foreground",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 16,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Sign in with the same account to return to this checkout.",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "id": "DMgFa",
+                  "type": "ref",
+                  "ref": "is4vt",
+                  "x": 0,
+                  "y": 112,
+                  "width": 168,
+                  "height": 44,
+                  "name": "Sign in to continue",
+                  "descendants": {
+                    "laQMb": {
+                      "width": 168,
+                      "y": 12,
+                      "content": "Sign in to continue"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "KyEg8",
+              "x": 468,
+              "y": 150,
+              "name": "Checkout / Unavailable",
+              "width": 326,
+              "height": 196,
+              "reusable": true,
+              "layout": "none",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "aDMdV",
+                  "x": 0,
+                  "y": 0,
+                  "name": "Heading",
+                  "fill": "$--foreground",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 24,
+                  "fontWeight": "700",
+                  "letterSpacing": -0.5,
+                  "lineHeight": 1.33,
+                  "content": "Checkout unavailable"
+                },
+                {
+                  "type": "text",
+                  "id": "JeQG2",
+                  "x": 0,
+                  "y": 48,
+                  "name": "Recovery instructions",
+                  "width": 326,
+                  "fill": "$--foreground",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 16,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "We couldn’t load your order. Check your order history before trying to pay again.",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "NWfsb",
+                  "x": 0,
+                  "y": 122,
+                  "name": "Review order history",
+                  "fill": "$--foreground",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 16,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Order history"
+                },
+                {
+                  "type": "rectangle",
+                  "id": "g0ibW9",
+                  "x": 0,
+                  "y": 143,
+                  "name": "Order history link underline",
+                  "width": 96,
+                  "height": 1,
+                  "fill": "$--foreground"
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -11641,6 +11806,150 @@
                   "width": 358
                 }
               }
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "FBDTD",
+          "x": 4780,
+          "y": 6200,
+          "name": "06 · Checkout / Session expired / Light",
+          "theme": {
+            "mode": "light"
+          },
+          "width": 390,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "pQyXQ",
+              "type": "ref",
+              "ref": "BOELa",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0
+            },
+            {
+              "id": "I9BDW6",
+              "type": "ref",
+              "ref": "tcF4m",
+              "name": "Checkout / Session expired",
+              "x": 32,
+              "y": 175
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "PUnRA",
+          "x": 5258,
+          "y": 6200,
+          "name": "06 · Checkout / Session expired / Dark",
+          "theme": {
+            "mode": "dark"
+          },
+          "width": 390,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "AQWjv",
+              "type": "ref",
+              "ref": "BOELa",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0,
+              "descendants": {
+                "BG9F5": {
+                  "name": "sun",
+                  "icon": "sun"
+                }
+              }
+            },
+            {
+              "id": "z0JMxc",
+              "type": "ref",
+              "ref": "tcF4m",
+              "name": "Checkout / Session expired",
+              "x": 32,
+              "y": 175
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "p52YLK",
+          "x": 5736,
+          "y": 6200,
+          "name": "06 · Checkout / Unavailable / Light",
+          "theme": {
+            "mode": "light"
+          },
+          "width": 390,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "YJhDu",
+              "type": "ref",
+              "ref": "BOELa",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0
+            },
+            {
+              "id": "kFamf",
+              "type": "ref",
+              "ref": "KyEg8",
+              "name": "Checkout / Unavailable",
+              "x": 32,
+              "y": 175
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "NYGkU",
+          "x": 6214,
+          "y": 6200,
+          "name": "06 · Checkout / Unavailable / Dark",
+          "theme": {
+            "mode": "dark"
+          },
+          "width": 390,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "Kz1TK",
+              "type": "ref",
+              "ref": "BOELa",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0,
+              "descendants": {
+                "BG9F5": {
+                  "name": "sun",
+                  "icon": "sun"
+                }
+              }
+            },
+            {
+              "id": "pjbyL",
+              "type": "ref",
+              "ref": "KyEg8",
+              "name": "Checkout / Unavailable",
+              "x": 32,
+              "y": 175
             }
           ]
         }
@@ -25706,6 +26015,230 @@
                 "v7Zh4": {
                   "content": "Order history",
                   "width": 358
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "e9pocg",
+          "x": 14480,
+          "y": 6200,
+          "name": "06 · Checkout / Session expired / Light",
+          "theme": {
+            "mode": "light"
+          },
+          "width": 1360,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "FpHHA",
+              "type": "ref",
+              "ref": "C2cCj",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0,
+              "descendants": {
+                "hV97P": {
+                  "fill": "$--foreground"
+                },
+                "vxG1x": {
+                  "enabled": false
+                },
+                "ZF1it": {
+                  "icon": "moon"
+                },
+                "tDdfw": {
+                  "content": "Profile"
+                }
+              }
+            },
+            {
+              "id": "qTV3N",
+              "type": "ref",
+              "ref": "tcF4m",
+              "name": "Checkout / Session expired",
+              "x": 440,
+              "y": 148,
+              "width": 480,
+              "descendants": {
+                "VWsCg": {
+                  "width": 480
+                },
+                "DMgFa": {
+                  "y": 88
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "T3THi",
+          "x": 15928,
+          "y": 6200,
+          "name": "06 · Checkout / Session expired / Dark",
+          "theme": {
+            "mode": "dark"
+          },
+          "width": 1360,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "fYFUm",
+              "type": "ref",
+              "ref": "C2cCj",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0,
+              "descendants": {
+                "hV97P": {
+                  "fill": "$--foreground"
+                },
+                "vxG1x": {
+                  "enabled": false
+                },
+                "ZF1it": {
+                  "icon": "sun"
+                },
+                "tDdfw": {
+                  "content": "Profile"
+                }
+              }
+            },
+            {
+              "id": "Jr2fI",
+              "type": "ref",
+              "ref": "tcF4m",
+              "name": "Checkout / Session expired",
+              "x": 440,
+              "y": 148,
+              "width": 480,
+              "descendants": {
+                "VWsCg": {
+                  "width": 480
+                },
+                "DMgFa": {
+                  "y": 88
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "B2fHtG",
+          "x": 17376,
+          "y": 6200,
+          "name": "06 · Checkout / Unavailable / Light",
+          "theme": {
+            "mode": "light"
+          },
+          "width": 1360,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "mxg6A",
+              "type": "ref",
+              "ref": "C2cCj",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0,
+              "descendants": {
+                "hV97P": {
+                  "fill": "$--foreground"
+                },
+                "vxG1x": {
+                  "enabled": false
+                },
+                "ZF1it": {
+                  "icon": "moon"
+                },
+                "tDdfw": {
+                  "content": "Profile"
+                }
+              }
+            },
+            {
+              "id": "ZYKaz",
+              "type": "ref",
+              "ref": "KyEg8",
+              "name": "Checkout / Unavailable",
+              "x": 440,
+              "y": 148,
+              "width": 480,
+              "descendants": {
+                "JeQG2": {
+                  "width": 480
+                },
+                "NWfsb": {
+                  "y": 122
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "eYRGL",
+          "x": 18824,
+          "y": 6200,
+          "name": "06 · Checkout / Unavailable / Dark",
+          "theme": {
+            "mode": "dark"
+          },
+          "width": 1360,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "AqIsm",
+              "type": "ref",
+              "ref": "C2cCj",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0,
+              "descendants": {
+                "hV97P": {
+                  "fill": "$--foreground"
+                },
+                "vxG1x": {
+                  "enabled": false
+                },
+                "ZF1it": {
+                  "icon": "sun"
+                },
+                "tDdfw": {
+                  "content": "Profile"
+                }
+              }
+            },
+            {
+              "id": "g59JiO",
+              "type": "ref",
+              "ref": "KyEg8",
+              "name": "Checkout / Unavailable",
+              "x": 440,
+              "y": 148,
+              "width": 480,
+              "descendants": {
+                "JeQG2": {
+                  "width": 480
+                },
+                "NWfsb": {
+                  "y": 122
                 }
               }
             }
