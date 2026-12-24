@@ -42,3 +42,36 @@ I reproduced the generic 503 screen before the fix. I tested the built checkout 
 Both Chromium runs passed. Each made one summary read and no order or payment writes. Neither layout overflowed. The Web, Order and database checks passed all 32 tasks including 69 Order tests.
 
 [Mobile recovery](checkout-unavailable-390.png) · [Desktop recovery](checkout-unavailable-1440.png)
+
+## Checkout session recovery · #70
+
+I reproduced the failure on #92 at `5691dca`. The browser still had a signed cookie, but a 401 from the status lookup sent the buyer to an unavailable screen with a history link that also required authentication.
+
+The recovery button submits a CSRF-protected form for the current checkout. It clears the expired cookie and requests a new login using the validated checkout UUID. The login handler reuses its existing relative return path. Recovery never calls a payment endpoint. The expired-session screen skips the cross-document transition to avoid a skipped animation when login replaces the document.
+
+### Run the regression
+
+Run these commands at the repository root with workspace dependencies and Chromium available to Playwright. To use a separate local browser, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its executable.
+
+```sh
+pnpm turbo run build --filter=web... --force
+node --test apps/web/checkout-session.test.mjs
+```
+
+I tested the compiled web routes, browser storage, session cookies and workflow client. The test starts local servers, supplies fixture responses for authentication and orders, and blocks external browser requests. The mock API accepts a test code. No email, charge or real order is created.
+
+| Scenario | Expected result at 390 × 844 and 1440 × 844 |
+| --- | --- |
+| Guest with a cart | Login returns to the same UUID. One creation succeeds. |
+| 401 during lookup | The cart remains available through login. Only the renewed session starts the order. |
+| 401 during order creation | The first attempt is rejected. The next attempt uses the same UUID and items. Exactly one creation succeeds. |
+| 401 during summary read | Login resumes the existing order without another creation request. |
+| Missing order with one item | One order starts and the receipt survives refresh. |
+| Missing order with empty cart | Checkout stays unavailable. No order starts. |
+| 503 during lookup or summary | A read failure stays distinct from a login failure. No order starts. |
+
+All 16 browser scenarios passed. The 401 cases also check that invalid CSRF submissions return 403 and the recovery form fits the viewport. The tests fail on uncaught page errors. Physical devices, real login delivery and external payment events remain separate checks under #69.
+
+I repeated the 16 cases on a disposable combined copy with the buyer header in #93, the admin changes in #91, and the storefront source and public assets from staging at `41e1ca6`. These screenshots show the combined layout. The standalone branch inherits the header from #92.
+
+[Mobile recovery with the buyer header](session-390.png) · [Desktop recovery with the buyer header](session-1440.png)
