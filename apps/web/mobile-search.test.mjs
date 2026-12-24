@@ -111,12 +111,12 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         name: "Open search",
         exact: true,
       });
+      const panel = page.locator("header [data-mobile-search]:visible");
+      const input = panel.getByRole("searchbox");
       if (width === 1440) {
         assert.equal(await open.count(), 0);
         assert.ok(await page.getByRole("searchbox").isVisible());
       } else {
-        const modal = page.getByRole("dialog");
-        const input = modal.getByRole("searchbox");
         await open.tap();
         await input.waitFor();
         assert.ok(await input.evaluate((el) => el === document.activeElement));
@@ -134,9 +134,9 @@ test("mobile search", { timeout: 90000 }, async (t) => {
           "none",
         );
         await input.fill("empty");
-        await modal.getByText("No matching products").waitFor();
+        await panel.getByText("No matching products").waitFor();
         await input.fill("golf");
-        await modal.getByRole("link", { name: "Golf ball" }).waitFor();
+        await panel.getByRole("link", { name: "Golf ball" }).waitFor();
         await input.press("Enter");
         await page.waitForURL(
           (url) => url.searchParams.get("search") === "golf",
@@ -147,21 +147,21 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         );
         await open.tap();
         await page.touchscreen.tap(50, 520);
-        await modal.waitFor({ state: "hidden" });
+        await panel.waitFor({ state: "hidden" });
         assert.ok(await open.evaluate((el) => el === document.activeElement));
         await open.tap();
-        await modal.getByRole("link", { name: "Golf ball" }).tap();
+        await panel.getByRole("link", { name: "Golf ball" }).tap();
         await page.waitForURL(`${origin}/product/1`);
         await open.tap();
         await input.waitFor();
         await page.touchscreen.tap(50, 520);
-        await modal.waitFor({ state: "hidden" });
+        await panel.waitFor({ state: "hidden" });
         await page.getByRole("button", { name: "Open shopping cart" }).tap();
         await page.getByRole("button", { name: "Close shopping cart" }).tap();
         await visit("/login");
         await open.tap();
-        await modal.getByRole("button", { name: "Close search" }).tap();
-        await modal.waitFor({ state: "hidden" });
+        await panel.getByRole("button", { name: "Close search" }).tap();
+        await panel.waitFor({ state: "hidden" });
         await page
           .context()
           .addCookies([{ name: "__auth", value: cookie, url: origin }]);
@@ -172,36 +172,72 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         await open.tap();
         await input.waitFor();
         await page.keyboard.press("Escape");
-        await modal.waitFor({ state: "hidden" });
-        await visit("/profile");
-        await page.evaluate(() => {
-          document.documentElement.dataset.theme = "dark";
-          window.scrollTo(0, 8);
-        });
-        const before = await page.evaluate(() => scrollY);
-        await open.tap();
-        assert.equal(
-          await page.evaluate(
-            () => getComputedStyle(document.documentElement).overflow,
-          ),
-          "hidden",
-        );
-        await input.fill("golf");
-        await modal.getByRole("link", { name: "Golf ball" }).waitFor();
-        assert.equal(
-          await page.evaluate(() => document.documentElement.scrollWidth),
-          width,
-        );
-        if (process.env.SEARCH_CAPTURE && width === 390)
-          await page.screenshot({ path: process.env.SEARCH_CAPTURE });
-        await page.keyboard.press("Escape");
-        await modal.waitFor({ state: "hidden" });
-        assert.equal(await page.evaluate(() => scrollY), before);
-        await open.tap();
-        await input.fill("golf");
-        await modal.getByRole("button", { name: "Search", exact: true }).tap();
-        await page.waitForURL(`${origin}/marketplace?search=golf`);
+        await panel.waitFor({ state: "hidden" });
       }
+      await page
+        .context()
+        .addCookies([{ name: "__auth", value: cookie, url: origin }]);
+      await visit("/profile");
+      await page.evaluate(
+        (theme) => {
+          document.documentElement.dataset.theme = theme;
+          window.scrollTo(0, 8);
+        },
+        width === 1440 ? "light" : "dark",
+      );
+      const before = await page.evaluate(() => scrollY);
+      if (width < 768) await open.tap();
+      else await open.click();
+      await input.waitFor();
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.ok(await input.evaluate((el) => document.activeElement === el));
+      const header = await page.locator("header").first().boundingBox();
+      const row = await panel.getByRole("search").boundingBox();
+      assert.ok(Math.abs(row.y - header.y - header.height) <= 1);
+      assert.equal(row.width, width);
+      assert.ok(
+        await page
+          .locator("main")
+          .evaluate(
+            (el) => el.inert && getComputedStyle(el).filter.includes("blur"),
+          ),
+      );
+      if (process.env.SEARCH_CAPTURE)
+        await page.screenshot({
+          path: process.env.SEARCH_CAPTURE.replace(".png", `-${width}.png`),
+        });
+      assert.equal(
+        await page.evaluate(
+          () => getComputedStyle(document.documentElement).overflow,
+        ),
+        "hidden",
+      );
+      await input.fill("golf");
+      await panel.getByRole("link", { name: "Golf ball" }).waitFor();
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        width,
+      );
+      if (process.env.SEARCH_CAPTURE && width === 390)
+        await page.screenshot({ path: process.env.SEARCH_CAPTURE });
+      await page.keyboard.press("Escape");
+      await panel.waitFor({ state: "hidden" });
+      assert.equal(await page.evaluate(() => scrollY), before);
+      assert.ok(await open.evaluate((el) => document.activeElement === el));
+      assert.ok(await page.locator("main").evaluate((el) => !el.inert));
+      await open.click();
+      if (width < 768) await page.touchscreen.tap(50, 520);
+      else await page.mouse.click(50, 520);
+      await panel.waitFor({ state: "hidden" });
+      assert.equal(await page.evaluate(() => scrollY), before);
+      await open.click();
+      await panel.getByRole("button", { name: "Close search" }).click();
+      await panel.waitFor({ state: "hidden" });
+      await open.click();
+      await input.fill("golf");
+      await panel.getByRole("button", { name: "Search", exact: true }).click();
+      await page.waitForURL(`${origin}/marketplace?search=golf`);
+
       assert.deepEqual(errors, []);
       await page.close();
     });
