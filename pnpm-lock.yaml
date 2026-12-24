@@ -720,6 +720,9 @@ importers:
       '@temporalio/client':
         specifier: 1.25.0
         version: 1.25.0(long@5.3.2)(protobufjs@8.8.1)
+      '@temporalio/worker':
+        specifier: 1.25.0
+        version: 1.25.0(@swc/helpers@0.5.17)(clean-css@4.2.4)(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.30)(protobufjs@8.8.1)(sharp@0.35.5(@types/node@25.0.9))(uglify-js@3.19.3)
       '@temporalio/workflow':
         specifier: 1.25.0
         version: 1.25.0(long@5.3.2)(protobufjs@8.8.1)
@@ -737,9 +740,6 @@ importers:
         specifier: ^12.0.12
         version: 12.0.12(chokidar@5.0.0)(prettier@3.9.10)(typescript@5.9.3)
       '@temporalio/testing':
-        specifier: 1.25.0
-        version: 1.25.0(@swc/helpers@0.5.17)(clean-css@4.2.4)(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.30)(protobufjs@8.8.1)(sharp@0.35.5(@types/node@25.0.9))(uglify-js@3.19.3)
-      '@temporalio/worker':
         specifier: 1.25.0
         version: 1.25.0(@swc/helpers@0.5.17)(clean-css@4.2.4)(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.30)(protobufjs@8.8.1)(sharp@0.35.5(@types/node@25.0.9))(uglify-js@3.19.3)
       '@types/node':
