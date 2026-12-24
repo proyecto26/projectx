@@ -1,6 +1,6 @@
 # Marketplace buyer design
 
-Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 108 top-level frames include six library boards, 54 phone screens and 48 desktop screens. The admin header uses the sidebar palette. Seller controls stay independent.
+Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 110 top-level frames include six library boards, 56 phone screens and 48 desktop screens. The admin header uses the sidebar palette. Seller controls stay independent.
 
 ![Desktop catalog with category counts, visible search and eight seeded products](catalog.png)
 
@@ -13,7 +13,7 @@ Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 108 to
 | Pencil page | What belongs here |
 | --- | --- |
 | 00 · Buyer / Design system | Shared components, semantic tokens and interaction states. Edit the source here. |
-| 10 · Buyer / Mobile | Start here. Review browse, filters, no matches, product, zoom, recovery and both drawer states. |
+| 10 · Buyer / Mobile | Start here. Review browse, filters, no matches, search suggestions, product, zoom, recovery and both drawer states. |
 | 20 · Buyer / Desktop | Compare the same journeys at 1360 px. Categories live in the rail. |
 
 Within each device page, use one row per route or overlay family. Keep 01 Catalog, 02 Product and 03 Cart at y = 0, 1240 and 2480. Append new rows at intervals of 1240 px. Name frames `NN · Page / Tab or state / Theme`. Each state gets a light and dark pair, left to right. Leave 88 px between frames. Reserve empty positions for device-specific states so the remaining columns align across pages. Add new device pages in increments of ten. Keep the originals in 00 and change only instance content on device pages.
@@ -26,9 +26,17 @@ Start with the 390 px catalog, filter sheet, detail, populated cart and empty ca
 | --- | --- |
 | ![Tools filter showing 14 products](filters-dark.png) | ![Return to catalog or retry](retry.png) |
 
+### Mobile search · [#98](https://github.com/proyecto26/projectx/issues/98)
+
+| Catalog · Light | Catalog · Dark |
+| --- | --- |
+| ![Suggested products](search-matches.png) | ![Suggested products in dark mode](search-matches-dark.png) |
+
+Use the focus and matches components in board 05. The catalog opens from its search field and Profile from its magnifier. Keep the navigation row sharp and blur the page below it. Focus the input immediately. Keep suggestions above the keyboard and let the panel scroll when space is tight. Submit with the search control or Enter. Close with ×, Escape or a tap outside and restore the trigger, scroll position and any unsaved edits.
+
 ### Editing in Pencil
 
-Use the local library in frames 01, 03 and 04 on the Design system page. Frame 05 adds account, order and payment controls. Frame 06 adds checkout recovery. Edit the 36 reusable components in the library. The document contains 542 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 02 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
+Use the local library in frames 01, 03 and 04 on the Design system page. Frame 05 adds account, order and payment controls. Frame 06 adds checkout recovery. Edit the 37 reusable components in the library. The document contains 560 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 02 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
 
 ## Account and order review
 
@@ -64,7 +72,7 @@ See [#94](https://github.com/proyecto26/projectx/pull/94) for browser tests and 
 - The compact mobile header nests the Home header. Search opens a dialog over the current form. Closing it should restore focus without losing edits. Desktop keeps the inline search. One saved address belongs to the account.
 - Order rows show a single next step for the selected status. The unavailable screen keeps a failed read distinct from an empty list.
 - The payment example uses one glass marble at $22 plus $10 shipping. Show a result only after checking the order. A pending response keeps the checking state. All names, identifiers and totals are illustrative. The payment fields represent the space reserved for Stripe.
-- In Pencil, inspect the three pages, resolve each reference against the library and compare each new frame with its siblings. The 108 top-level frames fit the grid without overlap. All 542 references resolved. In the earlier account and order pass, the layout visitor flagged 33 nodes in masters and full-height overlays. Its bounds included a 50 px vertical offset. Checks against stored parent-relative coordinates and rendered samples showed no clipping there.
+- In Pencil, inspect the three pages, resolve each reference against the library and compare each new frame with its siblings. The 110 top-level frames fit the grid without overlap. All 560 references resolved. In the earlier account and order pass, the layout visitor flagged 33 nodes in masters and full-height overlays. Its bounds included a 50 px vertical offset. Checks against stored parent-relative coordinates and rendered samples showed no clipping there.
 - The previews are design exports. Browser behavior, saved data and test payments require the corresponding application checks.
 
 ## What changed

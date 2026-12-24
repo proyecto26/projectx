@@ -2579,34 +2579,21 @@
               "id": "YTBAM",
               "x": 36,
               "y": 246,
-              "name": "Account / Search dialog",
-              "width": 358,
-              "height": 212,
+              "name": "Buyer / Mobile search / Focus",
+              "width": 390,
+              "height": 70,
               "stroke": "$--border",
               "strokeWidth": 1,
               "strokeAlignment": "inner",
               "fill": "$--background",
-              "cornerRadius": 16,
               "reusable": true,
               "layout": "none",
               "children": [
                 {
-                  "type": "text",
-                  "id": "TXbWj",
-                  "x": 20,
-                  "y": 20,
-                  "name": "Search products",
-                  "fill": "$--foreground",
-                  "fontFamily": "$shop-type",
-                  "fontSize": 20,
-                  "fontWeight": "800",
-                  "content": "Search products"
-                },
-                {
                   "type": "icon",
                   "id": "x0AqLp",
-                  "x": 314,
-                  "y": 22,
+                  "x": 342,
+                  "y": 25,
                   "name": "x",
                   "width": 20,
                   "height": 20,
@@ -2619,24 +2606,11 @@
                   "type": "ref",
                   "ref": "UKd6s",
                   "name": "Buyer / Search / Mobile",
-                  "x": 20,
-                  "y": 70,
-                  "width": 318
-                },
-                {
-                  "id": "TZqIp",
-                  "type": "ref",
-                  "ref": "is4vt",
-                  "name": "Search",
-                  "x": 20,
-                  "y": 144,
-                  "width": 318,
-                  "descendants": {
-                    "laQMb": {
-                      "content": "Search",
-                      "width": 318
-                    }
-                  }
+                  "x": 16,
+                  "y": 12,
+                  "width": 306,
+                  "stroke": "$--primary",
+                  "strokeWidth": 2
                 }
               ]
             },
@@ -3026,7 +3000,7 @@
               "fontFamily": "$shop-type",
               "fontSize": 15,
               "fontWeight": "500",
-              "content": "Open a focused dialog from the header. Escape closes it and returns focus to Search.",
+              "content": "Keep the header sharp. Blur the page below it. Close with ×, Escape or an outside tap and restore focus.",
               "textGrowth": "fixed-width"
             },
             {
@@ -3272,8 +3246,8 @@
             {
               "type": "text",
               "id": "IuHb9",
-              "x": 36,
-              "y": 536,
+              "x": 480,
+              "y": 466,
               "name": "Order table row",
               "fill": "$--foreground",
               "fontFamily": "$shop-type",
@@ -3284,14 +3258,127 @@
             {
               "type": "text",
               "id": "tavka",
-              "x": 36,
-              "y": 570,
+              "x": 480,
+              "y": 504,
               "name": "Keep order details and totals in the same reading order at both widths.",
+              "width": 365,
               "fill": "$--muted-foreground",
               "fontFamily": "$shop-type",
               "fontSize": 14,
               "fontWeight": "500",
-              "content": "Keep order details and totals in the same reading order at both widths."
+              "content": "Keep order details and totals in the same reading order at both widths.",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "frame",
+              "id": "u62CG",
+              "x": 36,
+              "y": 348,
+              "name": "Buyer / Mobile search / Matches",
+              "width": 390,
+              "height": 244,
+              "fill": "$--background",
+              "reusable": true,
+              "layout": "none",
+              "children": [
+                {
+                  "id": "ITJ4j",
+                  "type": "ref",
+                  "ref": "YTBAM",
+                  "name": "Query",
+                  "x": 0,
+                  "y": 0,
+                  "descendants": {
+                    "kniCO/hha1S": {
+                      "content": "Golf",
+                      "fill": "$--foreground"
+                    }
+                  }
+                },
+                {
+                  "type": "text",
+                  "id": "g6CEY",
+                  "x": 16,
+                  "y": 82,
+                  "name": "Suggested products",
+                  "fill": "$--muted-foreground",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 13,
+                  "fontWeight": "500",
+                  "content": "Suggested products"
+                },
+                {
+                  "type": "text",
+                  "id": "V9GES",
+                  "x": 52,
+                  "y": 115,
+                  "name": "Golf ball",
+                  "fill": "$--foreground",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 15,
+                  "fontWeight": "500",
+                  "content": "Golf ball"
+                },
+                {
+                  "type": "icon",
+                  "id": "sS5YQ",
+                  "x": 24,
+                  "y": 116,
+                  "name": "Result icon",
+                  "width": 16,
+                  "height": 16,
+                  "library": "lucide",
+                  "icon": "search",
+                  "fill": "$--muted-foreground"
+                },
+                {
+                  "type": "text",
+                  "id": "sycrz",
+                  "x": 52,
+                  "y": 159,
+                  "name": "Golf gloves",
+                  "fill": "$--foreground",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 15,
+                  "fontWeight": "500",
+                  "content": "Golf gloves"
+                },
+                {
+                  "type": "icon",
+                  "id": "d6tZhP",
+                  "x": 24,
+                  "y": 160,
+                  "name": "Result icon",
+                  "width": 16,
+                  "height": 16,
+                  "library": "lucide",
+                  "icon": "search",
+                  "fill": "$--muted-foreground"
+                },
+                {
+                  "type": "text",
+                  "id": "n20ibq",
+                  "x": 16,
+                  "y": 207,
+                  "name": "Search for “Golf”",
+                  "fill": "$--primary",
+                  "fontFamily": "$shop-type",
+                  "fontSize": 15,
+                  "fontWeight": "700",
+                  "content": "Search for “Golf”"
+                },
+                {
+                  "type": "frame",
+                  "id": "iVSzr",
+                  "x": 16,
+                  "y": 192,
+                  "name": "Action divider",
+                  "width": 358,
+                  "height": 1,
+                  "fill": "$--border",
+                  "layout": "none"
+                }
+              ]
             }
           ]
         },
@@ -6943,20 +7030,24 @@
               "type": "frame",
               "id": "KDeZh",
               "x": 0,
-              "y": 0,
+              "y": 66,
               "name": "Scrim",
               "width": 390,
-              "height": 900,
-              "fill": "#0A141C85",
+              "height": 834,
+              "effect": {
+                "type": "background_blur",
+                "radius": 10
+              },
+              "fill": "#090F1970",
               "layout": "none"
             },
             {
               "id": "t9XmXa",
               "type": "ref",
               "ref": "YTBAM",
-              "name": "Account / Search dialog",
-              "x": 16,
-              "y": 100
+              "name": "Mobile search / Focus",
+              "x": 0,
+              "y": 66
             }
           ]
         },
@@ -7194,20 +7285,24 @@
               "type": "frame",
               "id": "y4Uuwi",
               "x": 0,
-              "y": 0,
+              "y": 66,
               "name": "Scrim",
               "width": 390,
-              "height": 900,
-              "fill": "#0A141C85",
+              "height": 834,
+              "effect": {
+                "type": "background_blur",
+                "radius": 10
+              },
+              "fill": "#090F1970",
               "layout": "none"
             },
             {
               "id": "D4Rny",
               "type": "ref",
               "ref": "YTBAM",
-              "name": "Account / Search dialog",
-              "x": 16,
-              "y": 100
+              "name": "Mobile search / Focus",
+              "x": 0,
+              "y": 66
             }
           ]
         },
@@ -11950,6 +12045,422 @@
               "name": "Checkout / Unavailable",
               "x": 32,
               "y": 175
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "Ive2s",
+          "x": 2868,
+          "y": 0,
+          "name": "01 · Catalog / Search matches / Light",
+          "theme": {
+            "mode": "light"
+          },
+          "width": 390,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "M6sraf",
+              "type": "ref",
+              "ref": "BOELa",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0
+            },
+            {
+              "type": "text",
+              "id": "c09hw",
+              "x": 16,
+              "y": 143,
+              "name": "All products",
+              "fill": "$--foreground",
+              "fontFamily": "$shop-type",
+              "fontSize": 26,
+              "fontWeight": "800",
+              "letterSpacing": -0.9,
+              "content": "All products"
+            },
+            {
+              "type": "text",
+              "id": "utbjS",
+              "x": 300,
+              "y": 155,
+              "name": "117 items",
+              "fill": "$--muted-foreground",
+              "fontFamily": "$shop-type",
+              "fontSize": 14,
+              "fontWeight": "600",
+              "content": "117 items"
+            },
+            {
+              "id": "G1TVD",
+              "type": "ref",
+              "ref": "CqQzb",
+              "name": "Filters",
+              "x": 16,
+              "y": 196
+            },
+            {
+              "id": "bzDT0",
+              "type": "ref",
+              "ref": "tSpI8",
+              "name": "Recommended",
+              "x": 173,
+              "y": 196
+            },
+            {
+              "id": "VtlA5",
+              "type": "ref",
+              "ref": "hg1gz",
+              "name": "Cordless drill",
+              "x": 16,
+              "y": 262,
+              "descendants": {
+                "krdJX": {
+                  "fill": {
+                    "type": "image",
+                    "enabled": true,
+                    "url": "media/77.webp",
+                    "mode": "contain"
+                  }
+                },
+                "xMhw2": {
+                  "content": "Tools"
+                },
+                "erHJM": {
+                  "content": "Cordless drill"
+                },
+                "LlTle": {
+                  "content": "$30.00"
+                }
+              }
+            },
+            {
+              "id": "T5Yzgh",
+              "type": "ref",
+              "ref": "hg1gz",
+              "name": "Kettle",
+              "x": 202,
+              "y": 262,
+              "descendants": {
+                "krdJX": {
+                  "fill": {
+                    "type": "image",
+                    "enabled": true,
+                    "url": "media/81.webp",
+                    "mode": "contain"
+                  }
+                },
+                "xMhw2": {
+                  "content": "Kitchen & Home"
+                },
+                "erHJM": {
+                  "content": "Kettle"
+                },
+                "LlTle": {
+                  "content": "$18.00"
+                }
+              }
+            },
+            {
+              "id": "OgGKK",
+              "type": "ref",
+              "ref": "hg1gz",
+              "name": "Hard hat",
+              "x": 16,
+              "y": 556,
+              "descendants": {
+                "krdJX": {
+                  "fill": {
+                    "type": "image",
+                    "enabled": true,
+                    "url": "media/110.webp",
+                    "mode": "contain"
+                  }
+                },
+                "xMhw2": {
+                  "content": "Safety Gear"
+                },
+                "erHJM": {
+                  "content": "Hard hat"
+                },
+                "LlTle": {
+                  "content": "$28.00"
+                }
+              }
+            },
+            {
+              "id": "n8sTf",
+              "type": "ref",
+              "ref": "hg1gz",
+              "name": "Table tennis paddle",
+              "x": 202,
+              "y": 556,
+              "descendants": {
+                "krdJX": {
+                  "fill": {
+                    "type": "image",
+                    "enabled": true,
+                    "url": "media/115.webp",
+                    "mode": "contain"
+                  }
+                },
+                "xMhw2": {
+                  "content": "Games & Toys"
+                },
+                "erHJM": {
+                  "content": "Table tennis paddle"
+                },
+                "LlTle": {
+                  "content": "$10.00"
+                }
+              }
+            },
+            {
+              "id": "Caa2G",
+              "type": "ref",
+              "ref": "GyS0U",
+              "name": "Load more",
+              "x": 16,
+              "y": 847
+            },
+            {
+              "type": "frame",
+              "id": "d5N2ul",
+              "x": 0,
+              "y": 64,
+              "name": "Blurred page",
+              "width": 390,
+              "height": 852,
+              "effect": {
+                "type": "background_blur",
+                "radius": 10
+              },
+              "fill": "#090F1970",
+              "layout": "none"
+            },
+            {
+              "id": "V7eXWJ",
+              "type": "ref",
+              "ref": "u62CG",
+              "name": "Live results",
+              "x": 0,
+              "y": 64
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "VV1Ip",
+          "x": 3346,
+          "y": 0,
+          "name": "01 · Catalog / Search matches / Dark",
+          "theme": {
+            "mode": "dark"
+          },
+          "width": 390,
+          "height": 916,
+          "fill": "$--background",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "id": "gvuqU",
+              "type": "ref",
+              "ref": "BOELa",
+              "name": "Storefront header",
+              "x": 0,
+              "y": 0,
+              "descendants": {
+                "BG9F5": {
+                  "name": "sun",
+                  "icon": "sun"
+                }
+              }
+            },
+            {
+              "type": "text",
+              "id": "g3fpi",
+              "x": 16,
+              "y": 143,
+              "name": "All products",
+              "fill": "$--foreground",
+              "fontFamily": "$shop-type",
+              "fontSize": 26,
+              "fontWeight": "800",
+              "letterSpacing": -0.9,
+              "content": "All products"
+            },
+            {
+              "type": "text",
+              "id": "Zxb4k",
+              "x": 300,
+              "y": 155,
+              "name": "117 items",
+              "fill": "$--muted-foreground",
+              "fontFamily": "$shop-type",
+              "fontSize": 14,
+              "fontWeight": "600",
+              "content": "117 items"
+            },
+            {
+              "id": "OdikB",
+              "type": "ref",
+              "ref": "CqQzb",
+              "name": "Filters",
+              "x": 16,
+              "y": 196
+            },
+            {
+              "id": "E5mFy",
+              "type": "ref",
+              "ref": "tSpI8",
+              "name": "Recommended",
+              "x": 173,
+              "y": 196
+            },
+            {
+              "id": "BlxZl",
+              "type": "ref",
+              "ref": "hg1gz",
+              "name": "Cordless drill",
+              "x": 16,
+              "y": 262,
+              "descendants": {
+                "krdJX": {
+                  "fill": {
+                    "type": "image",
+                    "enabled": true,
+                    "url": "media/77.webp",
+                    "mode": "contain"
+                  }
+                },
+                "xMhw2": {
+                  "content": "Tools"
+                },
+                "erHJM": {
+                  "content": "Cordless drill"
+                },
+                "LlTle": {
+                  "content": "$30.00"
+                }
+              }
+            },
+            {
+              "id": "i9Xv8",
+              "type": "ref",
+              "ref": "hg1gz",
+              "name": "Kettle",
+              "x": 202,
+              "y": 262,
+              "descendants": {
+                "krdJX": {
+                  "fill": {
+                    "type": "image",
+                    "enabled": true,
+                    "url": "media/81.webp",
+                    "mode": "contain"
+                  }
+                },
+                "xMhw2": {
+                  "content": "Kitchen & Home"
+                },
+                "erHJM": {
+                  "content": "Kettle"
+                },
+                "LlTle": {
+                  "content": "$18.00"
+                }
+              }
+            },
+            {
+              "id": "Erl4t",
+              "type": "ref",
+              "ref": "hg1gz",
+              "name": "Hard hat",
+              "x": 16,
+              "y": 556,
+              "descendants": {
+                "krdJX": {
+                  "fill": {
+                    "type": "image",
+                    "enabled": true,
+                    "url": "media/110.webp",
+                    "mode": "contain"
+                  }
+                },
+                "xMhw2": {
+                  "content": "Safety Gear"
+                },
+                "erHJM": {
+                  "content": "Hard hat"
+                },
+                "LlTle": {
+                  "content": "$28.00"
+                }
+              }
+            },
+            {
+              "id": "H5DaEF",
+              "type": "ref",
+              "ref": "hg1gz",
+              "name": "Table tennis paddle",
+              "x": 202,
+              "y": 556,
+              "descendants": {
+                "krdJX": {
+                  "fill": {
+                    "type": "image",
+                    "enabled": true,
+                    "url": "media/115.webp",
+                    "mode": "contain"
+                  }
+                },
+                "xMhw2": {
+                  "content": "Games & Toys"
+                },
+                "erHJM": {
+                  "content": "Table tennis paddle"
+                },
+                "LlTle": {
+                  "content": "$10.00"
+                }
+              }
+            },
+            {
+              "id": "sSNhh",
+              "type": "ref",
+              "ref": "GyS0U",
+              "name": "Load more",
+              "x": 16,
+              "y": 847
+            },
+            {
+              "type": "frame",
+              "id": "g5M7M",
+              "x": 0,
+              "y": 64,
+              "name": "Blurred page",
+              "width": 390,
+              "height": 852,
+              "effect": {
+                "type": "background_blur",
+                "radius": 10
+              },
+              "fill": "#090F1970",
+              "layout": "none"
+            },
+            {
+              "id": "Cs7Qg",
+              "type": "ref",
+              "ref": "u62CG",
+              "name": "Live results",
+              "x": 0,
+              "y": 64
             }
           ]
         }
