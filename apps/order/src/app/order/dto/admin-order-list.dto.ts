@@ -1,6 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { OrderStatus } from "@projectx/models";
 import { Transform } from "class-transformer";
-import { IsInt, IsNumber, IsOptional, IsString, Min } from "class-validator";
+import {
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from "class-validator";
 
 export class AdminOrderListItemDto {
   @ApiProperty({ description: "Order ID" })
@@ -77,7 +87,7 @@ export class AdminOrderListQueryDto {
     default: "all",
   })
   @IsOptional()
-  @IsString()
+  @IsIn(["all", ...Object.values(OrderStatus)])
   status?: string;
 
   @ApiPropertyOptional({
@@ -85,13 +95,15 @@ export class AdminOrderListQueryDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   search?: string;
 
   @ApiPropertyOptional({ description: "Page number", default: 1, minimum: 1 })
   @IsOptional()
-  @Transform(({ value }) => (value ? Number.parseInt(value, 10) : undefined))
+  @Transform(({ value }) => (value ? Number(value) : undefined))
   @IsInt()
   @Min(1)
+  @Max(1000000)
   page?: number;
 
   @ApiPropertyOptional({
@@ -100,8 +112,9 @@ export class AdminOrderListQueryDto {
     minimum: 1,
   })
   @IsOptional()
-  @Transform(({ value }) => (value ? Number.parseInt(value, 10) : undefined))
+  @Transform(({ value }) => (value ? Number(value) : undefined))
   @IsInt()
   @Min(1)
+  @Max(100)
   limit?: number;
 }

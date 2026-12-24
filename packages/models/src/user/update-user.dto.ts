@@ -13,10 +13,11 @@ export class UpdateUserDto {
   @Transform(({ value }) => trimTransform(value))
   @Matches(/^\S*$/, { message: "Username cannot contain spaces." })
   @Matches(/^[a-z0-9._-]+$/, {
-    message: "Username must contain only lowercase letters, numbers, and dots.",
+    message:
+      "Username must contain only lowercase letters, digits, periods, underscores or hyphens.",
   })
   @NoProfanity()
-  username?: string;
+  username?: string | null;
 
   @ApiPropertyOptional({ description: "First name of the user" })
   @IsString()
@@ -59,12 +60,14 @@ export class UpdateUserDto {
   @IsString()
   @IsOptional()
   @Transform(({ value }) => trimTransform(value))
+  @MaxLength(100)
   city?: string;
 
   @ApiPropertyOptional({ description: "State of the user's address" })
   @IsString()
   @IsOptional()
   @Transform(({ value }) => trimTransform(value))
+  @MaxLength(100)
   state?: string;
 
   @ApiPropertyOptional({ description: "Postal code of the user's address" })
@@ -78,5 +81,6 @@ export class UpdateUserDto {
   @IsString()
   @IsOptional()
   @Transform(({ value }) => trimTransform(value))
+  @MaxLength(100)
   country?: string;
 }

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { ConflictException, Inject, Injectable, Logger } from "@nestjs/common";
 import type { AuthUser } from "@projectx/core";
 import { UserRepositoryService } from "@projectx/db";
 import type { UpdateUserDto } from "@projectx/models";
@@ -12,7 +12,7 @@ export class UserService {
   ) {}
 
   findOne(user: AuthUser) {
-    this.logger.log(`findOne(${user.id})`, user);
+    this.logger.log(`findOne(${user.id})`);
     return this.userService.findOneByEmail(user.email);
   }
 
@@ -20,8 +20,15 @@ export class UserService {
     return this.userService.getOrCreate(...params);
   }
 
-  updateProfile(userId: number, data: UpdateUserDto) {
+  async updateProfile(userId: number, data: UpdateUserDto) {
     this.logger.log(`updateProfile(${userId})`);
-    return this.userService.updateUser(userId, data);
+    try {
+      return await this.userService.updateUser(userId, data);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "P2002") {
+        throw new ConflictException("Username is already taken");
+      }
+      throw error;
+    }
   }
 }

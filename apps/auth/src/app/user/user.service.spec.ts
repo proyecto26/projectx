@@ -1,5 +1,5 @@
 import { createMock } from "@golevelup/ts-jest";
-import { Logger } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import { Test, type TestingModule } from "@nestjs/testing";
 import type { AuthUser } from "@projectx/core";
 import { UserRepositoryService } from "@projectx/db";
@@ -41,5 +41,18 @@ describe("UserService", () => {
         mockUser.email,
       );
     });
+  });
+
+  it("maps duplicate usernames to a conflict and propagates other exceptions", async () => {
+    const write = jest.spyOn(userRepositoryService, "updateUser");
+    write.mockRejectedValueOnce(Object.assign(new Error(), { code: "P2002" }));
+    await expect(
+      service.updateProfile(87, { username: "taken" }),
+    ).rejects.toThrow(ConflictException);
+    const failure = new Error("Unavailable");
+    write.mockRejectedValueOnce(failure);
+    await expect(service.updateProfile(87, { city: "Lima" })).rejects.toBe(
+      failure,
+    );
   });
 });

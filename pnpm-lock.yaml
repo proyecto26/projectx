@@ -711,6 +711,9 @@ importers:
       '@projectx/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@projectx/embeddings':
+        specifier: workspace:*
+        version: link:../../packages/embeddings
       '@temporalio/activity':
         specifier: 1.25.0
         version: 1.25.0(long@5.3.2)(protobufjs@8.8.1)

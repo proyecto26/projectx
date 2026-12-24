@@ -43,7 +43,7 @@ export class UserController {
   @HttpCode(HttpStatus.OK)
   async getProfile(@AuthenticatedUser() userDto: AuthUser) {
     const user = await this.userService.findOne(userDto);
-    if (!user) {
+    if (!user || user.id !== userDto.id) {
       throw new NotFoundException("User not found");
     }
     if (user.status !== UserStatus.Active) {
@@ -72,15 +72,7 @@ export class UserController {
     @AuthenticatedUser() userDto: AuthUser,
     @Body() updateUserDto: UpdateUserDto,
   ) {
-    const user = await this.userService.findOne(userDto);
-    if (!user) {
-      throw new NotFoundException("User not found");
-    }
-    if (user.status !== UserStatus.Active) {
-      throw new ForbiddenException(
-        `User is not active in the system, status: ${user.status}`,
-      );
-    }
+    const user = await this.getProfile(userDto);
     return this.userService.updateProfile(user.id, updateUserDto);
   }
 }

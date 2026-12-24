@@ -11,6 +11,12 @@ An activity calls `admitAsset` with a nonempty, stable admission key. Use a sour
 - After a new admission commits, call `signalWithStart` on `ingest-<assetId>` with the generation. The database sets `next_attempt_at` to 15 minutes after admission in the same transaction. A crash before signalling is recoverable by the five-minute repair scan.
 - The signal handler keeps the greatest requested generation. At each activity boundary, carry any newer generation into continue-as-new after handlers finish. Carry forward the generation returned by publication if replacement advanced it. Recheck the database fence before doing work, including after a late signal starts a new run. A deletion or superseded generation ends obsolete work.
 
+## Ingest one generation
+
+The `ingestAsset` workflow receives a fence and the `requestGeneration` signal from reconciliation. It checks dispatch eligibility before publication and again before interactive embedding. Signals coalesce to the greatest generation. A newer request starts a fresh run at the next activity boundary. A generation advanced by publication uses the same dispatch ID for embedding.
+
+The search worker must supply `stageAndHash(fence, dispatchId)`. This activity has a 15-minute schedule-to-close limit across three attempts. Return `{ kind: "stored", generation, profileId }` after storage commits, `{ kind: "skipped" }` for obsolete work or `{ kind: "failed" }` after recording an item failure. Keep URLs, keys and image bytes out of workflow history. Worker startup stays disabled until the activity and repair are wired.
+
 ## Embed stored images
 
 Start `runEmbeddingBatch` on the search queue with `{ items, profileId, lane }` for a new dispatch of stored assets. Pass 1 to 500 distinct asset IDs with their generations. The default lane is `bulk`. The `interactive` lane accepts a single asset. This workflow starts its own dispatch. Ingestion or repair that already counted a dispatch must keep its ID across stages.
@@ -31,7 +37,11 @@ Before publication, call `inspectStagedImage(bytes)` from `@projectx/embeddings/
 
 The result includes the displayed dimensions and up to three color names. A 64 × 64 preview preserves the aspect ratio. Each pixel votes for its closest palette color in RGB space, weighted by opacity. A color needs at least 10% of the visible weight. The palette order resolves ties.
 
-Set a 15-minute schedule-to-close cap on each publication activity, including retries. Reserve the immutable object key in PostgreSQL before copying, then call `markStored` with the returned generation and key. Keep storage I/O outside transactions. A timeout cannot guarantee that a remote copy stopped.
+Use `S3StagingStore.stage` to write a private download. Call `inspect` on the selected staging key and reserve the returned `object` in PostgreSQL. The local `copyTo` function checks the destination digest and extension, then requests a server-side copy conditional on the inspected ETag. A changed source fails the copy. Inspect again before retrying. Call `discard` only for staging keys that can be released. Keep the copy function and bytes inside the activity.
+
+Set a 15-minute schedule-to-close cap on each publication activity, including retries. Pass the inspected staging key to `publishObject(fence, object, stagingKey)` before copying. Call `markStored(currentFence, storageKey, stagingKey)` with the returned generation and the same staging key after copying. A new download can replace an expired staging key within a generation. If publication reports `content_changed`, reread the source and leave the new staging object alone. Omit the staging key only when there is no staging object. Keep storage I/O outside transactions. A timeout cannot guarantee that a remote copy stopped.
+
+Call `expireStaging(fence, stagingKey, dispatchId)` only when storage confirms that the selected private object is missing. A URL-backed asset can download again in the same dispatch. An upload with no origin becomes terminal with `staging_expired`. Reread the source after a lost response or a key change. A timeout or temporary storage failure keeps the key.
 
 The sweep pages through `assets/`. For objects older than one day by storage modification time, call `unreferencedObjects` after listing each page. Delete only returned keys. Skip deletion on database failure and accept already absent objects. A late copy after deletion has a new modification time and becomes eligible on a later sweep. Keys that lose their reference cannot be reused.
 
@@ -83,3 +93,17 @@ A committed deletion returns `deleted`. A retry after a lost response can return
 Read `ingestionSource(fence)` inside the activity. Keep the origin URL and bytes out of workflow history. For `download`, write the bytes to a fresh private `staging/<uuid>` key before calling `recordStaging(fence, key)`. Use the key returned by the transaction. If another download won, discard only the losing copy. After a lost response, read the source again before discarding any copy.
 
 A `staged` result takes precedence over the origin. Keep that copy until `markStored` commits. A reserved object key alone cannot prove the copy completed. A `stored` result can proceed to embedding and an `embedded` result ends the run. Stop obsolete work on a deleted or superseded generation. Deletion and restore both clear the staging reference. Restore fetches the origin again.
+
+### Publication inside the search activity
+
+Call `publishAsset` from the activity after dispatch admission. Supply the repository, the staging store, a bounded origin downloader and the active profile ID. Only return the resulting publication status to the workflow. The helper rereads the source up to three times per attempt when a key expires or changes. It leaves ambiguous writes for a fresh read on retry. A cleanup failure after commit leaves a private object for the staging lifecycle.
+
+Worker registration is still pending. Keep schedules off. The activity adapter must map provider and decoder failures to safe error codes before they cross the workflow boundary.
+
+Run `pnpm --filter @projectx/embeddings-app test:integration` with `S3_TEST_ENDPOINT` pointing to the local object store and its test credentials in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to check publication and resumption against PostgreSQL. The test supplies fixture bytes instead of issuing an HTTP request.
+
+### Origin downloads
+
+Use `createOriginDownloader` with an explicit list of trusted DNS hostnames. An empty list disables downloads. The first version accepts HTTPS on port 443, checks all IPv4 answers during socket lookup and connects using a checked address. It rejects literal addresses, credentials, redirects and compressed responses. IPv6-only origins are unsupported.
+
+The 30-second deadline covers lookup, connection and streaming. The downloader limits the declared and actual body to 20 MiB. Staging inspection validates the bytes before publication. Download errors contain fixed codes so signed query parameters stay out of workflow history.

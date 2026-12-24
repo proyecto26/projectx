@@ -1,3 +1,4 @@
 export * from "./deleteAsset.workflow";
+export * from "./ingestAsset.workflow";
 export * from "./reconcileProductAssets.workflow";
-export * from "./runEmbeddingBatch.workflow";
+export { runEmbeddingBatch } from "./runEmbeddingBatch.workflow";

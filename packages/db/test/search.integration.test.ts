@@ -442,6 +442,129 @@ describe("ingestion source", () => {
   });
 
   const otherKey = "staging/3669cc4f-9f2b-414d-88e3-df241d8d17c2";
+  it("recovers an expired download without clearing a newer staging key or spending another attempt", async () => {
+    const fence = await admit({ originUrl });
+    const dispatch = "expired/download/1";
+    await repo.beginAttempt([fence], dispatch, 1200);
+    await repo.recordStaging(fence, stagingKey);
+    const budget = () =>
+      sql("SELECT attempts, next_attempt_at FROM asset WHERE id=$1", [
+        fence.assetId,
+      ]);
+    const before = await budget();
+    expect(await repo.expireStaging(fence, stagingKey, dispatch)).toEqual({
+      ok: true,
+      value: "download",
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "download", originUrl },
+    });
+    await repo.recordStaging(fence, otherKey);
+    expect(await repo.expireStaging(fence, stagingKey, dispatch)).toEqual({
+      ok: false,
+      reason: "content_changed",
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "staged", stagingKey: otherKey },
+    });
+    expect(await budget()).toEqual(before);
+    await repo.deleteAsset(fence);
+    expect(await repo.expireStaging(fence, otherKey, dispatch)).toEqual({
+      ok: false,
+      reason: "deleted",
+    });
+  });
+
+  it("rejects late reservation and copy completion after staging rotates within one generation", async () => {
+    const fence = await admit({ originUrl });
+    const object = {
+      sha256: sha("old"),
+      ext: "png",
+      contentType: "image/png",
+      bytes: 125,
+    };
+    await repo.recordStaging(fence, stagingKey);
+    const changed = { ok: false, reason: "content_changed" };
+    expect(await repo.publishObject(fence, object)).toEqual(changed);
+    const reserved = await repo.publishObject(fence, object, stagingKey);
+    if (!reserved.ok) throw new Error(reserved.reason);
+    const destination = reserved.value.storageKey;
+    await repo.expireStaging(fence, stagingKey, "late-copy");
+    await repo.recordStaging(fence, otherKey);
+    expect(await repo.markStored(fence, destination)).toEqual(changed);
+    expect(await repo.markStored(fence, destination, stagingKey)).toEqual(
+      changed,
+    );
+    expect(await repo.publishObject(fence, object, stagingKey)).toEqual(
+      changed,
+    );
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: true,
+      value: { kind: "staged", stagingKey: otherKey },
+    });
+    const replacement = { ...object, sha256: sha("new") };
+    const next = await repo.publishObject(fence, replacement, otherKey);
+    if (!next.ok) throw new Error(next.reason);
+    expect(next.value.generation).toBe(fence.generation + 1);
+    // Recover a lost reservation response only for the same staging object.
+    expect(await repo.publishObject(fence, replacement, otherKey)).toEqual(
+      next,
+    );
+    expect(await repo.publishObject(fence, replacement, stagingKey)).toEqual({
+      ok: false,
+      reason: "stale",
+    });
+    const current = { ...fence, generation: next.value.generation };
+    expect(
+      await repo.markStored(current, next.value.storageKey, otherKey),
+    ).toEqual({ ok: true, value: null });
+    expect(
+      await repo.markStored(current, next.value.storageKey, otherKey),
+    ).toEqual({ ok: true, value: null });
+  });
+
+  it("marks a missing upload terminal and records the failed dispatch", async () => {
+    const upload = await repo.admitAsset({
+      source: "upload",
+      externalId: "expired-upload",
+      stagingKey,
+    });
+    if (upload.kind !== "admitted") throw new Error(upload.kind);
+    const { assetId, generation } = upload;
+    const fence = { assetId, generation };
+    const dispatch = "expired/upload/1";
+    await repo.beginAttempt([fence], dispatch, 900);
+    expect(await repo.expireStaging(fence, stagingKey, dispatch)).toEqual({
+      ok: true,
+      value: "expired",
+    });
+    expect(await repo.ingestionSource(fence)).toEqual({
+      ok: false,
+      reason: "terminal",
+    });
+    expect(await repo.expireStaging(fence, stagingKey, dispatch)).toEqual({
+      ok: false,
+      reason: "terminal",
+    });
+    expect(
+      await sql(
+        `SELECT a.error_code, a.next_attempt_at, a.staging_key, a.attempts, d.failed_at IS NOT NULL AS recorded
+      FROM asset a JOIN asset_dispatch d ON a.id=d.asset_id WHERE a.id=$1 AND d.dispatch_id=$2`,
+        [assetId, dispatch],
+      ),
+    ).toEqual([
+      {
+        error_code: "staging_expired",
+        next_attempt_at: null,
+        staging_key: null,
+        attempts: 1,
+        recorded: true,
+      },
+    ]);
+  });
+
   it("keeps one key across concurrent downloads, lost replies and publication retries", async () => {
     const fence = await admit({ originUrl });
     await repo.beginAttempt([fence], "source/run/1", 600);
@@ -467,16 +590,23 @@ describe("ingestion source", () => {
       value: { kind: "staged", stagingKey: winner.value },
     };
     expect(await repo.ingestionSource(fence)).toEqual(staged);
-    const publication = await repo.publishObject(fence, {
-      sha256: sha("source"),
-      ext: "png",
-      contentType: "image/png",
-      bytes: 125,
-    });
+    const publication = await repo.publishObject(
+      fence,
+      {
+        sha256: sha("source"),
+        ext: "png",
+        contentType: "image/png",
+        bytes: 125,
+      },
+      winner.value,
+    );
     if (!publication.ok) throw new Error(publication.reason);
     expect(await repo.ingestionSource(fence)).toEqual(staged);
     const { storageKey } = publication.value;
-    await repo.markStored(fence, storageKey);
+    await repo.markStored(fence, storageKey, winner.value);
+    expect(
+      await repo.expireStaging(fence, winner.value, "source/run/1"),
+    ).toEqual({ ok: false, reason: "stale" });
     expect(await repo.recordStaging(fence, otherKey)).toEqual({
       ok: false,
       reason: "stale",
