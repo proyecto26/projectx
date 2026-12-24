@@ -1,0 +1,58 @@
+.buyer {
+  --primary: #0f766e;
+  --primary-foreground: #fff;
+  --foreground: #1a1a1d;
+  --background: #fff;
+  --muted: #f3f5f4;
+  --muted-foreground: #535c5b;
+  --accent: #f0fdfa;
+  --input-border: #778481;
+  --media: #f3f5f4;
+  --feedback: 140ms;
+  --panel: 220ms;
+  --color-primary: var(--primary);
+  --color-primary-content: var(--primary-foreground);
+  font-family: Manrope, Inter, system-ui, sans-serif;
+  color: var(--foreground);
+  background: var(--background);
+}
+:is(html.dark, [data-theme="dark"]) .buyer {
+  --primary: #5eead4;
+  --primary-foreground: #042f2e;
+  --foreground: #fff;
+  --background: #0a0a0b;
+  --muted: #1c2020;
+  --muted-foreground: #b2bfbd;
+  --accent: #042f2e;
+  --input-border: #859996;
+  --media: #dde5e2;
+  color-scheme: dark;
+}
+.buyer :is(a, button, input, select, summary) {
+  transition-duration: var(--feedback);
+  transition-property: color, background-color, border-color, transform;
+}
+.buyer :focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+.buyer :is(button, select, summary):enabled, .buyer summary { cursor: pointer; }
+.buyer button:enabled:active { transform: scale(.97); }
+.buyer .buyer-action, .buyer .btn-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border: 0;
+  min-height: 44px;
+}
+.buyer .buyer-action:hover { text-decoration: underline; }
+.buyer button:disabled { cursor: not-allowed; }
+.buyer .buyer-action:disabled { background: var(--muted); color: var(--muted-foreground); }
+.buyer.buyer-panel { transition: transform var(--panel) ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .buyer, .buyer *, .buyer *::before, .buyer *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+  .buyer button:enabled:active { transform: none; }
+}

@@ -26,8 +26,9 @@ export function ShoppingCartDrawer() {
   return (
     <>
       <Button
+        aria-label="Open shopping cart"
         variant="ghost"
-        className="btn-circle relative"
+        className="btn-circle relative min-h-11 min-w-11"
         onClick={toggleDrawer}
       >
         <ShoppingCartIcon className="h-6 w-6" />
@@ -35,7 +36,7 @@ export function ShoppingCartDrawer() {
         <ClientOnly>
           {() =>
             totalItems > 0 && (
-              <span className="absolute -top-1 -right-1 flex aspect-square h-5 min-w-5 items-center justify-center rounded-full bg-[var(--primary)] p-0 font-bold text-[10px] text-white leading-none">
+              <span className="absolute -top-1 -right-1 flex aspect-square h-5 min-w-5 items-center justify-center rounded-full bg-[var(--primary)] p-0 font-bold text-(--primary-foreground) text-[10px] leading-none">
                 {totalItems}
               </span>
             )
