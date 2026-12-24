@@ -3,6 +3,8 @@ import { getEmailHtml } from "../common/mjml";
 
 export type LoginEmailData = {
   token: string;
+  expiresInMinutes: number;
+  year?: number;
   userName: string;
 };
 
@@ -23,10 +25,10 @@ export function getLoginEmailHtml<T extends LoginEmailData>(data: T): string {
           ${data.token}
         </mj-text>
         <mj-text font-size="${FONT_SIZES.sm}" align="center" color="${COLORS.textLight}">
-          This code will expire in 20 minutes.
+          This code will expire in ${data.expiresInMinutes} minutes.
         </mj-text>
       </mj-column>
     </mj-section>
   `;
-  return getEmailHtml(body);
+  return getEmailHtml(body, data.year);
 }

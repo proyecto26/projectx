@@ -169,7 +169,7 @@ async function generateService(
         {
           value: "email",
           label: "Email (@projectx/email)",
-          hint: "SendGrid integration",
+          hint: "Resend integration",
         },
         {
           value: "payment",

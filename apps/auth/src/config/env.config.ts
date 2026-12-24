@@ -7,6 +7,7 @@ import {
   IsString,
   Max,
   Min,
+  MinLength,
 } from "class-validator";
 
 export class EnvironmentVariables {
@@ -26,5 +27,9 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsNotEmpty()
-  SENDGRID_API_KEY!: string;
+  RESEND_API_KEY!: string;
+
+  @IsString()
+  @MinLength(32)
+  LOGIN_CODE_SECRET!: string;
 }

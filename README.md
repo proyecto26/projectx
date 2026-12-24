@@ -76,6 +76,8 @@ cd projectx
 cp .env.example .env
 ```
 
+Set `LOGIN_CODE_SECRET` in `.env` with the output of `openssl rand -hex 32`. For login emails, configure `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME` using the [transactional email setup](docs/architecture/README.md#transactional-email-rollout).
+
 2. **Start Development Environment:**
 ```bash
 # Build and start all services (db, temporal, backend services)
