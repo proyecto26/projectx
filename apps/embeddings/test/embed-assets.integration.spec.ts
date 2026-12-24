@@ -46,7 +46,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ActivitiesService } from "../../search/src/app/activities/activities.service";
 import { publishAsset } from "../../search/src/app/activities/publish-asset";
 import { createStageAndHash } from "../../search/src/app/activities/stage-and-hash";
-import { ingestAsset, runEmbeddingBatch } from "../../search/src/workflows";
+import {
+  ingestAsset,
+  repairAssets,
+  runEmbeddingBatch,
+} from "../../search/src/workflows";
 import { Limiter } from "../src/common/limiter";
 import {
   createEmbedAssets,
@@ -533,6 +537,8 @@ describe("batch workflow across the search and embedding workers", () => {
       workflowBundle,
       activities: {
         ...(stageAndHash ? { stageAndHash } : {}),
+        repairPage: service.repairPage.bind(service),
+        beginRepair: service.beginRepair.bind(service),
         beginEmbedding: service.beginEmbedding.bind(service),
         exhaustEmbedding: service.exhaustEmbedding.bind(service),
         embeddingOutcomes: service.embeddingOutcomes.bind(service),
@@ -549,9 +555,9 @@ describe("batch workflow across the search and embedding workers", () => {
     });
   }
 
-  it.skipIf(!process.env.S3_TEST_ENDPOINT)(
-    "publishes a staged image and embeds it on one dispatch without recording private inputs",
-    async () => {
+  it.skipIf(!process.env.S3_TEST_ENDPOINT).each([false, true])(
+    "publishes and embeds a staged image on one private dispatch (repair=%s)",
+    async (repair) => {
       const Bucket = process.env.S3_BUCKET ?? "projectx-assets";
       const options = {
         endpoint: process.env.S3_TEST_ENDPOINT,
@@ -596,7 +602,7 @@ describe("batch workflow across the search and embedding workers", () => {
             originHosts: [],
           }),
         );
-        const interactive = await imageWorker("interactive", {
+        const interactive = await imageWorker(repair ? "bulk" : "interactive", {
           blobs: store,
           permit: new PriorityPermit(),
           profileId,
@@ -606,11 +612,24 @@ describe("batch workflow across the search and embedding workers", () => {
         });
         await search.runUntil(() =>
           interactive.runUntil(async () => {
-            const handle = await env.client.workflow.start(ingestAsset, {
-              workflowId: `ingest-${assetId}`,
-              taskQueue: "search",
-              args: [fence],
-            });
+            if (repair) {
+              await sql(
+                "UPDATE asset SET next_attempt_at=now()-interval '1 minute' WHERE id=$1",
+                [assetId],
+              );
+              await env.client.workflow.execute(repairAssets, {
+                taskQueue: "search",
+                workflowId: randomUUID(),
+                args: [{ profileId }],
+              });
+            }
+            const handle = repair
+              ? env.client.workflow.getHandle(`ingest-${assetId}`)
+              : await env.client.workflow.start(ingestAsset, {
+                  workflowId: `ingest-${assetId}`,
+                  taskQueue: "search",
+                  args: [fence],
+                });
             await handle.result();
             expect(await state(assetId)).toMatchObject({
               status: "embedded",

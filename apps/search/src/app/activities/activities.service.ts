@@ -136,6 +136,20 @@ export class ActivitiesService {
     return { next: page.next, counts };
   }
 
+  repairPage(profileId: number, afterId: number) {
+    return this.assets.repairPage(profileId, afterId);
+  }
+
+  async beginRepair(fence: Fence, dispatchId: string, profileId: number) {
+    const { included } = await this.assets.beginAttempt(
+      [fence],
+      dispatchId,
+      900,
+      { profileId },
+    );
+    return included;
+  }
+
   async beginEmbedding(
     items: Fence[],
     dispatchId: string,

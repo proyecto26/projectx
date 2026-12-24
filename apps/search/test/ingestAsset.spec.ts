@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ingestAsset,
   type Publication,
+  repairAssets,
   requestGeneration,
 } from "../src/workflows";
 
@@ -66,6 +67,42 @@ describe("ingestAsset", () => {
     });
     await image.runUntil(() => search.runUntil(check));
   }
+
+  it("pages past active ingestions and rechecks a deferred fence before publication", async () => {
+    const activities = fixture();
+    const repairPage = vi.fn(async (_profile: number, cursor: number) =>
+      cursor === 0
+        ? { items: [fence], next: 42 }
+        : { items: [{ assetId: 43, generation: 1 }], next: null },
+    );
+    const beginRepair = vi.fn(async () => []);
+    await run({ ...activities, ...{ repairPage, beginRepair } }, async () => {
+      const active = await env.client.workflow.start(ingestAsset, {
+        taskQueue: "paused",
+        workflowId: "ingest-42",
+        args: [fence],
+      });
+      try {
+        await env.client.workflow.execute(repairAssets, {
+          taskQueue,
+          workflowId: "repair-pages",
+          args: [{ profileId: 7 }],
+        });
+        expect(repairPage.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+          [7, 0],
+          [7, 42],
+        ]);
+        expect(beginRepair).toHaveBeenCalledWith(
+          { assetId: 43, generation: 1 },
+          expect.any(String),
+          7,
+        );
+        expect(activities.stageAndHash).not.toHaveBeenCalled();
+      } finally {
+        await active.terminate();
+      }
+    });
+  });
 
   it("carries one dispatch through a lost response, replacement and interactive embedding, then replays", async () => {
     const a = fixture();
