@@ -207,6 +207,8 @@ export function Header({
               ) : (
                 <Link
                   to="/login"
+                  reloadDocument
+                  discover="none"
                   className="ml-2 inline-flex items-center justify-center rounded-lg bg-(--foreground) px-4 py-1.5 font-semibold text-(--background) text-sm transition-all hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
                 >
                   Log in
