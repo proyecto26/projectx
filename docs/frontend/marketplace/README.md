@@ -1,6 +1,6 @@
 # Marketplace buyer design
 
-Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 99 top-level frames include five library boards, 50 phone screens and 44 desktop screens. The admin header uses the sidebar palette. Seller controls stay independent.
+Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 108 top-level frames include six library boards, 54 phone screens and 48 desktop screens. The admin header uses the sidebar palette. Seller controls stay independent.
 
 ![Desktop catalog with category counts, visible search and eight seeded products](catalog.png)
 
@@ -28,7 +28,7 @@ Start with the 390 px catalog, filter sheet, detail, populated cart and empty ca
 
 ### Editing in Pencil
 
-Use the local library in frames 01, 03 and 04 on the Design system page. Frame 05 adds account, order and payment controls. Edit the 34 reusable components in the library. The document contains 525 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 02 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
+Use the local library in frames 01, 03 and 04 on the Design system page. Frame 05 adds account, order and payment controls. Frame 06 adds checkout recovery. Edit the 36 reusable components in the library. The document contains 542 references, including nested instances. Change product text and images through instance overrides. Switch the parent theme to test both palettes. Frame 02 documents the color and motion choices. These are fixed review sizes. Test intermediate widths in the browser.
 
 ## Account and order review
 
@@ -38,7 +38,7 @@ Start with the light and dark pair in each row. Continue horizontally across the
 | --- | ---: | ---: | --- |
 | 04 Profile · y 3720 | 12 | 10 | Personal info, Address, Security, Search (phone only), Save error, Saved |
 | 05 Admin · y 4960 | 12 | 12 | Dashboard, Orders, Shipping, Cancellation, Delivered, Unavailable |
-| 06 Checkout · y 6200 | 10 | 10 | Secure checkout, Order confirmed, Order cancelled, Payment failed, Checking payment |
+| 06 Checkout · y 6200 | 14 | 14 | Secure checkout, Order confirmed, Order cancelled, Payment failed, Checking payment, Session expired, Unavailable |
 
 | Personal info | Search dialog | Order filters |
 | --- | --- | --- |
@@ -50,12 +50,21 @@ Start with the light and dark pair in each row. Continue horizontally across the
 | --- | --- | --- |
 | ![Confirmed payment](confirmed.png) | ![Cancelled order](cancelled.png) | ![Failed payment](failed.png) |
 
+### Checkout recovery
+
+The last four columns of row 06 use the storefront search header. Compare the [expired session on mobile](checkout-expired.png) with the [unavailable checkout on desktop](checkout-unavailable-dark.png). Each state has both themes and sizes.
+
+- If authentication expires, keep the cart and return to the original checkout after sign-in with the same account.
+- If the order cannot be read, direct the buyer to order history. A failed read cannot establish whether a payment succeeded.
+
+See [#94](https://github.com/proyecto26/projectx/pull/94) for browser tests and the recovery action.
+
 ### Handoff for [#88](https://github.com/proyecto26/projectx/issues/88)
 
 - The compact mobile header nests the Home header. Search opens a dialog over the current form. Closing it should restore focus without losing edits. Desktop keeps the inline search. One saved address belongs to the account.
 - Order rows show a single next step for the selected status. The unavailable screen keeps a failed read distinct from an empty list.
 - The payment example uses one glass marble at $22 plus $10 shipping. Show a result only after checking the order. A pending response keeps the checking state. All names, identifiers and totals are illustrative. The payment fields represent the space reserved for Stripe.
-- In Pencil, inspect the three pages, resolve each reference against the library and compare each new frame with its siblings. The 66 new screens and library addition fit the grid without frame overlap. All 525 references resolved. The layout visitor flagged 33 nodes in masters and full-height overlays. Its bounds included a 50 px vertical offset. Checks against stored parent-relative coordinates and rendered samples showed no clipping there.
+- In Pencil, inspect the three pages, resolve each reference against the library and compare each new frame with its siblings. The 108 top-level frames fit the grid without overlap. All 542 references resolved. In the earlier account and order pass, the layout visitor flagged 33 nodes in masters and full-height overlays. Its bounds included a 50 px vertical offset. Checks against stored parent-relative coordinates and rendered samples showed no clipping there.
 - The previews are design exports. Browser behavior, saved data and test payments require the corresponding application checks.
 
 ## What changed
