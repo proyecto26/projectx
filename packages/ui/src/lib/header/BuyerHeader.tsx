@@ -9,7 +9,7 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
   const compact = useMatch("/profile");
   const dialog = useRef<HTMLDialogElement>(null);
   const [params] = useSearchParams();
-  const search = params.get("search") ?? "";
+  const search = useMatch("/marketplace") ? (params.get("search") ?? "") : "";
   function toggle() {
     const root = document.documentElement;
     const next = root.dataset.theme === "dark" ? "light" : "dark";
