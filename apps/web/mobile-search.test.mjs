@@ -94,6 +94,63 @@ test("mobile search", { timeout: 90000 }, async (t) => {
   const cookie = (await storage.commitSession(session))
     .split(";")[0]
     .slice("__auth=".length);
+  for (const width of [390, 1440]) {
+    await t.test(`shared storefront header at ${width}px`, async () => {
+      const page = await browser.newPage({
+        viewport: { width, height: 820 },
+        hasTouch: width < 768,
+        reducedMotion: "reduce",
+      });
+      page.setDefaultTimeout(4500);
+      const header = page.locator("header");
+      const readHeader = async (path) => {
+        await page.goto(origin + path, { waitUntil: "networkidle" });
+        assert.equal(await header.count(), 1, path);
+        const brand = header.getByRole("link", {
+          name: "ProjectX",
+          exact: true,
+        });
+        assert.equal(await brand.getAttribute("href"), "/marketplace");
+        return header.evaluate((el) => ({
+          height: el.offsetHeight,
+          controls: Array.from(el.querySelectorAll("a,button,input"))
+            .filter((item) => item.getClientRects().length)
+            .map(
+              (item) =>
+                item.getAttribute("aria-label") || item.textContent.trim(),
+            ),
+          background: getComputedStyle(el.parentElement).backgroundImage,
+        }));
+      };
+      const home = await readHeader("/marketplace");
+      assert.deepEqual(await readHeader("/login"), home);
+      if (process.env.HEADER_CAPTURE)
+        await page.screenshot({
+          path: `${process.env.HEADER_CAPTURE}-${width}.png`,
+        });
+      const email = page.locator('main input[type="email"]');
+      await email.fill("buyer@example.test");
+      if (width < 768) {
+        await header.getByRole("button", { name: "Open search" }).tap();
+        await header.getByRole("button", { name: "Close search" }).tap();
+      } else {
+        await header.getByRole("searchbox").fill("golf");
+      }
+      assert.equal(await email.inputValue(), "buyer@example.test");
+      for (const path of ["/terms", "/privacy", "/credits", "/missing-page"])
+        assert.deepEqual(await readHeader(path), home, path);
+      await page
+        .context()
+        .addCookies([{ name: "__auth", value: cookie, url: origin }]);
+      await readHeader("/order/1/confirmation");
+      assert.ok(
+        await header
+          .getByRole("button", { name: "Account", exact: true })
+          .isVisible(),
+      );
+      await page.close();
+    });
+  }
   for (const width of [320, 390, 1440]) {
     await t.test(`${width}px`, async () => {
       const page = await browser.newPage({
