@@ -1285,6 +1285,26 @@ describe("fencing", () => {
         });
       });
 
+      it("releases every unfinished dispatch when Temporal lost them", async () => {
+        const queued = await admit();
+        expect((await repair([queued])).included).toEqual([]);
+        await repo.beginAttempt([queued], dispatch(), 8 * 3600);
+        const { fence: done } = await embeddedAsset(vector(3));
+        const stopped = await admit();
+        await repo.markFailed(stopped, null, terminal);
+        const after = queued.assetId - 1;
+        expect((await repo.repairPage(profileId, after)).items).toEqual([]);
+
+        expect(await repo.releaseDispatches()).toBeGreaterThanOrEqual(1);
+        expect((await repo.repairPage(profileId, after)).items).toEqual([
+          queued,
+        ]);
+        expect((await repair([queued, done, stopped])).included).toEqual([
+          queued,
+        ]);
+        expect(await state(queued.assetId)).toMatchObject({ attempts: 2 });
+      });
+
       it("caps pages at 500 fences and ignores an unknown profile", async () => {
         const [{ start }] = await sql<{ start: number }>(`
           WITH batch AS (

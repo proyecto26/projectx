@@ -1109,6 +1109,27 @@ export class SearchRepositoryService {
   }
 
   /**
+   * Makes every unfinished asset due for repair now, for a Temporal server
+   * that lost its state: a queued bulk dispatch holds its deadline for hours
+   * and nothing would finish it. Work that is still active keeps its workflow
+   * ID, so repair skips it.
+   */
+  async releaseDispatches(): Promise<number> {
+    return this.transaction(
+      "releaseDispatches",
+      (tx) => tx.$executeRaw`
+        WITH pending AS (
+          SELECT id FROM asset
+          WHERE deleted_at IS NULL AND status <> 'embedded'
+            AND next_attempt_at > now()
+          ORDER BY id FOR UPDATE
+        )
+        UPDATE asset a SET next_attempt_at = now(), updated_at = now()
+        FROM pending WHERE a.id = pending.id`,
+    );
+  }
+
+  /**
    * A dispatcher gave up (its retry budget spent, or a non-retryable outcome):
    * the items it dispatched that are still pending become terminal with
    * `code`. Embedded items are untouched (success wins). Returns the fences
