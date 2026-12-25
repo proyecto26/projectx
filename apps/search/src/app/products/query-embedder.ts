@@ -1,7 +1,7 @@
 import { EMBEDDING_DIMS, type PrismaService } from "@projectx/db";
 
 import type { SemanticConfig } from "../../config";
-import { registeredProfile } from "../indexing/profile";
+import { NEW_CONNECTION, registeredProfile } from "../indexing/profile";
 
 /** A slow text query is worth less than a quick lexical answer */
 export const TEXT_TIMEOUT_MS = 1_000;
@@ -70,19 +70,20 @@ export class QueryEmbedder {
 
   private async request(
     url: URL,
-    init: RequestInit,
+    init: { headers?: Record<string, string>; body: string | FormData },
     timeoutMs: number,
     signal: AbortSignal,
   ): Promise<Record<string, unknown>> {
     try {
       const response = await fetch(url, {
         ...init,
+        headers: { ...init.headers, ...NEW_CONNECTION },
         method: "POST",
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       });
-      if (response.status === 422) throw new UnreadableImageError();
       if (!response.ok) {
         await response.body?.cancel();
+        if (response.status === 422) throw new UnreadableImageError();
         throw new QueryEmbeddingError(
           `${url.host} answered ${response.status}`,
         );
@@ -94,8 +95,11 @@ export class QueryEmbedder {
         error instanceof UnreadableImageError
       )
         throw error;
-      const reason = error instanceof Error ? error.name : "UnknownError";
-      throw new QueryEmbeddingError(`${url.host} failed: ${reason}`);
+      // fetch reports a network failure as a TypeError with its cause
+      const { name, cause } = Object(error);
+      throw new QueryEmbeddingError(
+        `${url.host} failed: ${cause?.code ?? name}`,
+      );
     }
   }
 

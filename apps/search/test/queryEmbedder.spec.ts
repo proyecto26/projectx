@@ -45,6 +45,8 @@ describe("query embedder", () => {
     const file = form.get("image") as File;
     expect(file.type).toBe("image/jpeg");
     expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+    // A kept connection breaks after an inference that blocked the service
+    expect([text?.connection, image?.connection]).toEqual(["close", "close"]);
   });
 
   it.each([
@@ -84,8 +86,8 @@ describe("query embedder", () => {
     await expect(waiting).rejects.toThrow(/failed: AbortError$/);
     await expect.poll(() => server?.abandoned()).toBe(2);
     server?.close();
-    await expect(embedder.text("secret", live)).rejects.toBeInstanceOf(
-      QueryEmbeddingError,
+    await expect(embedder.text("secret", live)).rejects.toThrow(
+      /failed: ECONNREFUSED$/,
     );
   });
 });

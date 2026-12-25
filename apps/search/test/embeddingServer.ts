@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { EMBEDDING_DIMS } from "@projectx/db";
 
-type Call = { path: string; type: string; body: Buffer };
+type Call = { path: string; type: string; connection: string; body: Buffer };
 type Answer = { status?: number; body: unknown };
 
 /** Unit vector with this cosine to `towards(1)` */
@@ -27,6 +27,7 @@ export async function embeddingServer(
     const call = {
       path: request.url ?? "",
       type: request.headers["content-type"] ?? "",
+      connection: request.headers.connection ?? "",
       body: Buffer.concat(chunks),
     };
     calls.push(call);
