@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import type { RequestOptions } from "node:https";
 import { Readable } from "node:stream";
 import { MAX_BLOB_BYTES } from "@projectx/embeddings/ingestion";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOriginDownloader } from "../src/app/activities/download-origin";
 
 const { get, lookup } = vi.hoisted(() => ({ get: vi.fn(), lookup: vi.fn() }));
@@ -95,14 +95,171 @@ it.each([
   await expect(download(url, signal)).rejects.toThrow("origin_denied");
   expect(connected).not.toHaveBeenCalled();
 });
-it("closes a redirect without a second request", async () => {
-  const { response } = setup();
-  response.statusCode = 302;
-  response.headers.location = url;
-  await expect(download(url, signal)).rejects.toThrow("fetch_failed");
-  expect(response.destroyed).toBe(true);
-  expect(get).toHaveBeenCalledTimes(1);
+
+describe("redirects", () => {
+  const start = "https://hub.test.co/a/photo";
+  const follow = createOriginDownloader(["hub.test.co", "*.cdn.test.co"]);
+
+  // Each location answers one request in order. The request after them gets the image.
+  function setupRedirects(
+    locations: (string | undefined)[],
+    addresses: Record<string, string> = {},
+  ) {
+    const { response: image } = setup();
+    const redirects = locations.map((location) =>
+      Object.assign(Readable.from([Buffer.from("redirect body")]), {
+        statusCode: 302,
+        complete: true,
+        headers: { location, "set-cookie": ["session=secret"] },
+      }),
+    );
+    const responses = [...redirects, image];
+    const connect = get.getMockImplementation();
+    get.mockImplementation((target, options, respond) => {
+      const response = responses[get.mock.calls.length - 1];
+      return connect?.(target, options, () => respond(response));
+    });
+    lookup.mockImplementation((host, _options, done) =>
+      done(null, [{ address: addresses[host] ?? "93.184.216.34", family: 4 }]),
+    );
+    return { redirects, image };
+  }
+  function requested() {
+    return get.mock.calls.map(([target]) => String(target));
+  }
+
+  it("follows relative and cross-host locations without forwarding headers", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const { redirects } = setupRedirects([
+      "../b/photo?x=1",
+      "//eu.cdn.test.co/photo",
+      "https://us.aws.cdn.test.co/photo",
+    ]);
+    expect(await follow(start, signal)).toEqual(Buffer.from("fixture"));
+    expect(requested()).toEqual([
+      start,
+      "https://hub.test.co/b/photo?x=1",
+      "https://eu.cdn.test.co/photo",
+      "https://us.aws.cdn.test.co/photo",
+    ]);
+    expect(lookup).toHaveBeenCalledTimes(4);
+    expect(redirects.every(({ destroyed }) => destroyed)).toBe(true);
+    for (const [, options] of get.mock.calls)
+      expect(options.headers).toEqual({ "accept-encoding": "identity" });
+    expect(timeout).toHaveBeenCalledTimes(1);
+    expect(new Set(get.mock.calls.map(([, { signal }]) => signal)).size).toBe(
+      1,
+    );
+  });
+  it.each([
+    ["a loop", [start, start, start, start]],
+    ["too many hops", ["/1", "/2", "/3", "/4"]],
+  ])("stops %s after three redirects", async (_name, locations) => {
+    const { redirects } = setupRedirects(locations);
+    await expect(follow(start, signal)).rejects.toThrow("fetch_failed");
+    expect(get).toHaveBeenCalledTimes(4);
+    expect(redirects.every(({ destroyed }) => destroyed)).toBe(true);
+  });
+  it("rejects a redirect without a location", async () => {
+    const { redirects } = setupRedirects([undefined]);
+    await expect(follow(start, signal)).rejects.toThrow("fetch_failed");
+    expect(redirects[0]?.destroyed).toBe(true);
+  });
+  it.each([
+    "http://hub.test.co/photo",
+    "https://other.test/photo",
+    "https://evilcdn.test.co/photo",
+    "https://user:pass@hub.test.co/photo",
+    "https://hub.test.co:8443/photo",
+    "https://169.254.169.254/latest/meta-data",
+    "https://[::1]/photo",
+    "https://",
+  ])("denies a redirect to %s before connecting", async (location) => {
+    const { redirects } = setupRedirects([location]);
+    await expect(follow(start, signal)).rejects.toThrow("origin_denied");
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(redirects[0]?.destroyed).toBe(true);
+  });
+  it("denies a private address on the second hop", async () => {
+    setupRedirects(["https://us.cdn.test.co/photo"], {
+      "us.cdn.test.co": "10.0.0.1",
+    });
+    await expect(follow(start, signal)).rejects.toThrow("origin_denied");
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    ["cancellation", "AbortError"],
+    ["the deadline", "fetch_timeout"],
+  ])("interrupts a pending second hop on %s", async (cause, expected) => {
+    const cancel = new AbortController();
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    const { redirects } = setupRedirects(["/stalled"]);
+    const connect = get.getMockImplementation();
+    get.mockImplementation((target, options, respond) => {
+      if (get.mock.calls.length === 1)
+        return connect?.(target, options, respond);
+      // Like node:https, a request only ends early through its own signal.
+      const req = new EventEmitter();
+      options.signal?.addEventListener("abort", () =>
+        req.emit("error", new Error("aborted")),
+      );
+      return req;
+    });
+    const result = follow(start, cancel.signal).catch((e: Error) => e);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    (cause === "cancellation" ? cancel : deadline).abort();
+    const error = await result;
+    expect(error).toBeInstanceOf(Error);
+    expect([(error as Error).name, (error as Error).message]).toContain(
+      expected,
+    );
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(redirects[0]?.destroyed).toBe(true);
+  });
+  it("applies the size limit after a redirect", async () => {
+    const { image } = setupRedirects(["/large"]);
+    image.headers["content-length"] = String(MAX_BLOB_BYTES + 1);
+    await expect(follow(start, signal)).rejects.toThrow("too_large");
+  });
 });
+
+describe("wildcard hosts", () => {
+  const wildcard = createOriginDownloader([" *.HF.co "]);
+  it.each([
+    "https://cdn.hf.co/x",
+    "https://us.aws.cdn.hf.co/x",
+  ])("allows %s", async (origin) => {
+    setup();
+    expect(await wildcard(origin, signal)).toEqual(Buffer.from("fixture"));
+  });
+  it.each([
+    "https://hf.co/x",
+    "https://evilhf.co/x",
+    "https://cdn.hf.co.evil.test/x",
+    "https://cdn.hf.co./x",
+    "https://.hf.co/x",
+    "https://eu..hf.co/x",
+  ])("denies %s", async (origin) => {
+    await expect(wildcard(origin, signal)).rejects.toThrow("origin_denied");
+    expect(get).not.toHaveBeenCalled();
+  });
+  it.each([
+    "*",
+    "*.",
+    "*.com",
+    "*.com.",
+    "*hf.co",
+    "*.*.co",
+    "cdn.*.co",
+    "**.hf.co",
+  ])("rejects the entry %s", (host) => {
+    expect(() => createOriginDownloader(["hub.test.co", host])).toThrow(
+      "Invalid origin host wildcard",
+    );
+  });
+});
+
 it.each([
   true,
   false,
