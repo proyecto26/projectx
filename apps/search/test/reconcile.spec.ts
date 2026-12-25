@@ -350,6 +350,11 @@ describe("reconcileProductAssets", () => {
       await tick("tick-3", true);
       await tick("tick-4", true);
       expect(scans.openWindow.mock.calls).toEqual([[false]]);
+      // The test server can't skip the wait of a retry, so only check it is set
+      const [started] = (await scan.fetchHistory()).events ?? [];
+      expect(
+        started?.workflowExecutionStartedEventAttributes?.retryPolicy,
+      ).toMatchObject({ maximumAttempts: 60, backoffCoefficient: 1 });
       first.resolve();
       await scan.result();
       // Both full requests ended in one scan

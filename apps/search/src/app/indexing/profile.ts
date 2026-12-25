@@ -1,6 +1,7 @@
 import { type PrismaService, searchTransaction } from "@projectx/db";
 
-const HEALTH_TIMEOUT_MS = 5_000;
+/** The service answers nothing during an inference, about 7 s with two cores */
+const HEALTH_TIMEOUT_MS = 25_000;
 
 /** `reason` is public in /health, the message goes to the log */
 export class IndexingNotReady extends Error {
@@ -50,11 +51,13 @@ export async function registeredProfile(
 export async function checkEmbeddingWorker(
   url: string,
   profileId: number,
+  signal?: AbortSignal,
 ): Promise<void> {
+  const timeout = AbortSignal.timeout(HEALTH_TIMEOUT_MS);
   let running: unknown;
   try {
     const response = await fetch(new URL("/health", url), {
-      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) throw new Error(`status ${response.status}`);
     running = ((await response.json()) as { profileId?: unknown } | null)

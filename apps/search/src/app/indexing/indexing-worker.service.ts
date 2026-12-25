@@ -174,9 +174,7 @@ export class IndexingWorkerService
     this.status = { status: "retrying", reason: "profile_unavailable" };
     const profileId = await registeredProfile(this.prisma, config.profileId);
     signal.throwIfAborted();
-    const checkWorker = () =>
-      checkEmbeddingWorker(config.embedImageUrl, profileId);
-    await checkWorker();
+    await checkEmbeddingWorker(config.embedImageUrl, profileId, signal);
     signal.throwIfAborted();
     this.status = { status: "retrying", reason: "temporal_unavailable" };
     const connection = await NativeConnection.connect({
@@ -202,7 +200,7 @@ export class IndexingWorkerService
           new S3StagingStore(config.storage),
           profileId,
           config.originHosts,
-          checkWorker,
+          () => checkEmbeddingWorker(config.embedImageUrl, profileId),
         ),
         maxConcurrentActivityTaskExecutions: MAX_ACTIVITIES,
         shutdownGraceTime: "30s",

@@ -249,7 +249,8 @@ services:
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:8086/health"]
       interval: 15s
-      timeout: 5s
+      # It answers nothing during an inference
+      timeout: 25s
       start_period: 2m
       retries: 5
     mem_limit: 2560m

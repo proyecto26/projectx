@@ -10,7 +10,7 @@ import {
 import type { ActivitiesService } from "../app/activities/activities.service";
 
 const { openThumbnailWindow } = proxyActivities<ActivitiesService>({
-  startToCloseTimeout: "30s",
+  startToCloseTimeout: "60s",
   retry: { maximumAttempts: 3 },
 });
 const { reconcileThumbnailPage } = proxyActivities<ActivitiesService>({

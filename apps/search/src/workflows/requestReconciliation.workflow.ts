@@ -30,6 +30,12 @@ export async function requestReconciliation({
         workflowId: RECONCILIATION_ID,
         args: [{ full }],
         parentClosePolicy: ParentClosePolicy.ABANDON,
+        // A failed run keeps its input, and with it a pending full scan
+        retry: {
+          initialInterval: "1m",
+          backoffCoefficient: 1,
+          maximumAttempts: 60,
+        },
       });
       return;
     } catch (error) {

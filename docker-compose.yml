@@ -507,7 +507,8 @@ services:
     healthcheck:
       test: [ "CMD-SHELL", "curl -sf http://localhost:${EMBED_IMAGE_PORT:-8086}/health || exit 1" ]
       interval: 10s
-      timeout: 5s
+      # It answers nothing during an inference
+      timeout: 25s
       retries: 6
       start_period: 2m
 
