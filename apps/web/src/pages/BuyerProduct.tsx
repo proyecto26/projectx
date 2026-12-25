@@ -40,6 +40,7 @@ export function Purchase({
   return (
     <BuyerAction
       name={product.name}
+      quantity={quantity}
       compact={compact}
       unavailable={unavailable}
       onAdd={() => {

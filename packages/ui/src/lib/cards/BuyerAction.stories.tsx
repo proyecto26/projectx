@@ -43,3 +43,4 @@ export const Failure: Story = {
     },
   },
 };
+export const Multiple: Story = { args: { quantity: 3 } };
