@@ -90,13 +90,14 @@ describe("AppService.createOrder with products that can't be sold", () => {
     });
   });
 
-  it("keeps the generic answer for other failures", async () => {
+  it("reports failed starts without exposing the dependency error", async () => {
     const update = jest.fn().mockRejectedValue(new Error("Temporal down"));
     const { service } = setup([], update);
 
-    const body = await badRequestBody(service.createOrder(user, order));
-
-    expect(body).toMatchObject({ message: "Error creating order" });
+    await expect(service.createOrder(user, order)).rejects.toMatchObject({
+      status: 503,
+      message: "Checkout unavailable",
+    });
   });
 });
 

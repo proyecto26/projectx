@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
@@ -109,13 +110,26 @@ export class AppService {
   }
 
   async createOrder(user: AuthUser, orderDto: CreateOrderDto) {
-    this.logger.log(`createOrder(${user.email}) - creating order`);
+    const reference = /^[a-f0-9-]{36}$/i.test(orderDto.referenceId)
+      ? orderDto.referenceId
+      : "unknown";
+    const unavailableCheckout = (stage: string) => {
+      this.logger.error(`createOrder(${reference}) unavailable at ${stage}`);
+      return new ServiceUnavailableException("Checkout unavailable");
+    };
     // Checked before starting anything, so a stale cart gets a clear answer
-    const unavailable = await this.orderRepository.findUnavailableProductIds(
-      orderDto.items.map((item) => item.productId),
-    );
+    const unavailable = await this.orderRepository
+      .findUnavailableProductIds(orderDto.items.map((item) => item.productId))
+      .catch(() => {
+        throw unavailableCheckout("catalog");
+      });
     if (unavailable.length > 0) {
       throw productUnavailable(unavailable);
+    }
+    if (
+      this.configService.get("payment.stripeSecretKey") === "sk_test_disabled"
+    ) {
+      throw unavailableCheckout("payment setup");
     }
     try {
       // Start workflow with order data
@@ -156,7 +170,7 @@ export class AppService {
     } catch (error) {
       if (error instanceof WorkflowExecutionAlreadyStartedError) {
         this.logger.warn(
-          `createOrder(${user.email}) - workflow already started`,
+          `createOrder(${reference}) - workflow already started`,
         );
         throw new HttpException(
           "Order already in progress",
@@ -168,13 +182,7 @@ export class AppService {
       if (productIds) {
         throw productUnavailable(productIds);
       }
-      this.logger.error(
-        `createOrder(${user.email}) - Error creating order`,
-        error,
-      );
-      throw new BadRequestException("Error creating order", {
-        cause: error,
-      });
+      throw unavailableCheckout("workflow start");
     }
   }
 

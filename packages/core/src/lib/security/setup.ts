@@ -1,17 +1,16 @@
-import type { INestApplication } from "@nestjs/common";
+import { ForbiddenException, type INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 
 export function setupAppSecurity(app: INestApplication): void {
   const configService = app.get(ConfigService);
-  const allowedOrigins = configService.get("app.allowedOrigins");
-
-  // Allow local development origins for development environment only
-  if (configService.get("app.environment") === "development") {
-    allowedOrigins.push("http://localhost");
-    allowedOrigins.push("http://127.0.0.1");
-  }
+  const allowedOrigins = new Set(
+    configService
+      .get<string[]>("app.allowedOrigins")
+      ?.map((value) => value.trim()),
+  );
+  const development = configService.get("app.environment") === "development";
 
   // Set security-related HTTP headers
   app.use(helmet());
@@ -24,14 +23,12 @@ export function setupAppSecurity(app: INestApplication): void {
     ) => {
       if (
         !origin ||
-        allowedOrigins.some((allowedOrigin: string) =>
-          origin.startsWith(allowedOrigin),
-        )
-      ) {
+        allowedOrigins.has(origin) ||
+        (development &&
+          /^http:[/][/](?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin))
+      )
         callback(null, true);
-      } else {
-        callback(new Error(`enableCors(${origin}) not allowed by CORS`));
-      }
+      else callback(new ForbiddenException("Origin not allowed"));
     },
     methods: "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS",
     allowedHeaders: [

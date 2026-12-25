@@ -121,6 +121,7 @@ services:
       TEMPORAL_NAMESPACE: default
       JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
       DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      ALLOWED_ORIGINS: https://${STAGING_WEB_HOST:?Set the public QA hostname without a scheme}
       STRIPE_SECRET_KEY: sk_test_disabled
       STRIPE_WEBHOOK_SECRET: disabled
       ALLOW_LIVE_PAYMENTS: "false"
