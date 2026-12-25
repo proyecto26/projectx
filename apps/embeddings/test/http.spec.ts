@@ -89,6 +89,28 @@ describe("POST /embed/image", () => {
     release();
   });
 
+  it("leaves the lane when the client goes away", async () => {
+    const permit = new PriorityPermit();
+    const release = await permit.acquire("bulk");
+    const controller = new ImageController(new FakeEmbedder(), permit, profile);
+    let close = () => {};
+    const waiting = controller.embedImage(
+      image(),
+      {},
+      {
+        writableFinished: false,
+        once: (_: "close", listener: () => void) => {
+          close = listener;
+        },
+      },
+    );
+    expect(permit.waiting("query")).toBe(1);
+    close();
+    await expect(waiting).rejects.toThrow("went away");
+    expect(permit.waiting("query")).toBe(0);
+    release();
+  });
+
   it("discards an inference that finished after the deadline", async () => {
     const slow = new FakeEmbedder({
       onImage: () => new Promise((r) => setTimeout(r, 60)),

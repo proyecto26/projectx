@@ -4,7 +4,11 @@ import { crc32 } from "node:zlib";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 
-import { inspectStagedImage, MAX_BLOB_BYTES } from "../src/ingestion";
+import {
+  inspectImageHeader,
+  inspectStagedImage,
+  MAX_BLOB_BYTES,
+} from "../src/ingestion";
 import { ImageDecodeError } from "../src/lib/embedder";
 import { assertDecodableSize, MAX_IMAGE_PIXELS } from "../src/lib/image-guard";
 
@@ -141,6 +145,16 @@ describe("inspectStagedImage", () => {
     await expect(inspectStagedImage(truncated)).rejects.toMatchObject({
       code: "decode_failed",
     });
+    // Nor does the header check decode it
+    await expect(inspectImageHeader(truncated)).resolves.toEqual({
+      contentType: "image/png",
+      ext: "png",
+      width: 8,
+      height: 5,
+    });
+    await expect(
+      inspectImageHeader(bytes.subarray(0, 20)),
+    ).rejects.toMatchObject({ code: "decode_failed" });
   });
 
   it("rejects unsupported content and images over the byte or pixel budget", async () => {
