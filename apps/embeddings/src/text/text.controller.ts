@@ -11,7 +11,11 @@ import {
 } from "@nestjs/common";
 import type { Embedder } from "@projectx/embeddings";
 
-import { type ClosableResponse, clientGone } from "../common/client-gone";
+import {
+  type ClosableResponse,
+  checkStillWanted,
+  clientGone,
+} from "../common/client-gone";
 import { Limiter, LimiterFullError } from "../common/limiter";
 import { ProfileService } from "../embedder/profile.service";
 import { EMBEDDER } from "../embedder/tokens";
@@ -58,10 +62,10 @@ export class TextController {
     const signal = AbortSignal.any([deadline, clientGone(response)]);
     let vectors: Float32Array[];
     try {
-      vectors = await this.serial.run(
-        () => this.embedder.embedQueries(texts),
-        signal,
-      );
+      vectors = await this.serial.run(async () => {
+        await checkStillWanted(signal);
+        return this.embedder.embedQueries(texts);
+      }, signal);
     } catch (error) {
       if (error instanceof LimiterFullError) {
         throw new ServiceUnavailableException(

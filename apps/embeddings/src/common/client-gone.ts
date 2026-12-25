@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises";
+
 /**
  * The part of the HTTP response it reads. The response, not the request: a
  * request emits "close" as soon as its body is read.
@@ -18,4 +20,14 @@ export function clientGone(response?: ClosableResponse): AbortSignal {
     if (!response.writableFinished) leave();
   });
   return gone.signal;
+}
+
+/**
+ * Call it before an inference that had to wait. The one before blocks the event
+ * loop, so a timeout or a closed connection is only known two turns after it.
+ */
+export async function checkStillWanted(signal: AbortSignal) {
+  await setImmediate();
+  await setImmediate();
+  signal.throwIfAborted();
 }

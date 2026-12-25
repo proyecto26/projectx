@@ -28,6 +28,12 @@ const image = (bytes = [1, 2, 3]) => ({
   size: bytes.length,
 });
 
+/** The real model blocks the event loop, so nothing else runs meanwhile */
+const block = (ms: number) => {
+  const end = performance.now() + ms;
+  while (performance.now() < end);
+};
+
 describe("POST /embed/text", () => {
   const controller = new TextController(new FakeEmbedder(), profile);
 
@@ -122,12 +128,6 @@ describe("POST /embed/image", () => {
     controller.deadlineMs = 20;
     await expect(controller.embedImage(image(), {})).resolves.toBeDefined();
   });
-
-  // The real model blocks the event loop, so nothing else runs meanwhile
-  const block = (ms: number) => {
-    const end = performance.now() + ms;
-    while (performance.now() < end);
-  };
 
   it("skips a query that timed out during the inference before it", async () => {
     let inferences = 0;
@@ -242,6 +242,25 @@ describe("POST /embed/text admission", () => {
     await expect(
       controller.embedText({ texts: ["late"] }),
     ).rejects.toBeInstanceOf(GatewayTimeoutException);
+  });
+
+  it("skips a query that timed out during the inference before it", async () => {
+    let inferences = 0;
+    const embedder = new FakeEmbedder();
+    const embedQueries = embedder.embedQueries.bind(embedder);
+    embedder.embedQueries = (texts) => {
+      inferences += 1;
+      block(80);
+      return embedQueries(texts);
+    };
+    const controller = new TextController(embedder, profile);
+    controller.deadlineMs = 40;
+    const first = controller.embedText({ texts: ["a"] }).catch(() => {});
+    await expect(controller.embedText({ texts: ["b"] })).rejects.toBeInstanceOf(
+      GatewayTimeoutException,
+    );
+    await first;
+    expect(inferences).toBe(1);
   });
 
   it("leaves the queue when the client goes away", async () => {

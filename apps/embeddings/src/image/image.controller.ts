@@ -1,4 +1,3 @@
-import { setImmediate } from "node:timers/promises";
 import {
   BadRequestException,
   Body,
@@ -21,7 +20,11 @@ import {
   type PriorityPermit,
 } from "@projectx/embeddings";
 
-import { type ClosableResponse, clientGone } from "../common/client-gone";
+import {
+  type ClosableResponse,
+  checkStillWanted,
+  clientGone,
+} from "../common/client-gone";
 import { ProfileService } from "../embedder/profile.service";
 import { EMBEDDER, PERMIT } from "../embedder/tokens";
 import { MAX_TEXT_BYTES } from "../text/text.controller";
@@ -89,14 +92,10 @@ export class ImageController {
     let release: () => void;
     try {
       release = await this.permit.acquire("query", signal);
-      // An inference blocks the event loop. What happened meanwhile, a timeout
-      // or a closed connection, is only known two turns after it.
-      await setImmediate();
-      await setImmediate();
-      if (signal.aborted) {
+      await checkStillWanted(signal).catch((error: unknown) => {
         release();
-        throw signal.reason;
-      }
+        throw error;
+      });
     } catch (error) {
       if (error instanceof PermitFullError) {
         throw new ServiceUnavailableException(
