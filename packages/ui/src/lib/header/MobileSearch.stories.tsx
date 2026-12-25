@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { withRouterProvider } from "../providers/router";
 import { MobileSearch } from "./MobileSearch";
-import { PhotoSearchContext } from "./PhotoSearchButton";
 
 const RoutedSearch = withRouterProvider(MobileSearch);
 const meta = {
@@ -37,15 +36,6 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const Catalog: Story = {};
 export const Profile: Story = { args: { compact: true } };
-export const Photo: Story = {
-  decorators: [
-    (Story) => (
-      <PhotoSearchContext value={() => {}}>
-        <Story />
-      </PhotoSearchContext>
-    ),
-  ],
-};
 export const Dark: Story = {
   decorators: [
     (Story) => (
