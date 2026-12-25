@@ -368,7 +368,8 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
   });
 
   await t.test("files that can't be searched aren't sent", async () => {
-    const { page, pick, results, button } = await visit("/marketplace");
+    const view = await visit("/marketplace");
+    const { page, pick, results, button } = view;
     await pick({ ...photo, name: "a.gif", mimeType: "image/gif" });
     await page
       .getByRole("alert")
@@ -376,10 +377,11 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
       .waitFor();
     assert.equal(await button("Try again").count(), 0);
     await pick(
-      { ...photo, buffer: Buffer.alloc(MAX_BYTES + 1) },
+      { ...photo, buffer: Buffer.concat([PNG, Buffer.alloc(MAX_BYTES)]) },
       "Change photo",
     );
     await page.getByRole("alert").getByText("up to 10 MB").waitFor();
+    assert.equal(await view.preview.count(), 0, "it may be too much to decode");
     assert.equal(images().length, 0);
     control.answer = refuse(422, "INVALID_IMAGE");
     await pick(photo, "Change photo");
@@ -455,6 +457,44 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     await page.waitForURL(/\/product\/7$/);
     await page.close();
   });
+
+  await t.test(
+    "a refusal replaces the similar products of a past visit",
+    async () => {
+      const { page, results } = await visit("/marketplace?similar=7");
+      await results(12);
+      await page.getByRole("link", { name: "Back to Result 7" }).click();
+      await page.waitForURL(/\/product\/7$/);
+      control.answer = refuse(409, "PRODUCT_NOT_INDEXED");
+      await page.goBack();
+      await page.getByText("isn’t ready to compare yet").waitFor();
+      assert.equal(await page.locator("article").count(), 0);
+      assert.equal(await page.getByText("Show more products").count(), 0);
+      await page.close();
+    },
+  );
+
+  await t.test(
+    "an open tab forgets the photo once the flag is off",
+    async (t) => {
+      const { page, pick, results, button, preview } =
+        await visit("/marketplace");
+      await pick();
+      await results(12);
+      await page.getByText("Showing the best 12 matches").waitFor();
+      const off = await startStack(t);
+      await page.route(/\.data/, async (route) => {
+        const url = route.request().url().replace(origin, off.origin);
+        await route.fulfill({ response: await route.fetch({ url }) });
+      });
+      await page.getByLabel("Sort loaded products").selectOption("asc");
+      await page.getByText("Image search is unavailable right now.").waitFor();
+      assert.equal(await page.locator("article").count(), 0);
+      assert.equal(await preview.count(), 0);
+      assert.equal(await button("Show more products").count(), 0);
+      await page.close();
+    },
+  );
 
   await t.test("a product that can't be compared says why", async () => {
     const { page, results, button } = await visit("/marketplace");

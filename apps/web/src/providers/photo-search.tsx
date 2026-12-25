@@ -47,6 +47,11 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
     [photo, queryClient],
   );
 
+  // Semantic search can be turned off while the tab is open
+  useEffect(() => {
+    if (!enabled) setPhoto(null);
+  }, [enabled]);
+
   function pick(file: File) {
     const id = String(Date.now());
     setPhoto({ id, file, url: URL.createObjectURL(file) });

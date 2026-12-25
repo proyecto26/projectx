@@ -221,6 +221,8 @@ function SimilarResults({
   return (
     <MarketplacePage
       {...list}
+      // The cache can still have what an earlier visit found
+      {...(!page && { products: [], more: false })}
       title={product ? `Similar to ${product.name}` : "Similar products"}
       subject={product && <ProductSubject id={similar} {...product} />}
       categories={categories}
@@ -260,7 +262,7 @@ function PhotoResults({
   const { location: next } = useNavigation();
   const semanticSearch = useSemanticSearch();
   const maxBytes = semanticSearch?.imageMaxBytes ?? 0;
-  const file = photo?.id === id ? photo.file : undefined;
+  const file = semanticSearch && photo?.id === id ? photo.file : undefined;
   // The server checks it again, after the upload this saves
   const refused =
     file && !PHOTO_TYPES.includes(file.type)
@@ -297,7 +299,9 @@ function PhotoResults({
       // The page can outlive its photo for a moment
       {...(!file && { products: [], more: false })}
       title="Results for your photo"
-      subject={semanticSearch && <PhotoSubject missing={missing} />}
+      subject={
+        semanticSearch && <PhotoSubject missing={missing} refused={!!refused} />
+      }
       waiting={missing}
       loadingText="Comparing your photo with the catalog. This can take 10 seconds or more…"
       categories={categories}

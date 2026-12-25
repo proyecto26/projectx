@@ -32,12 +32,22 @@ function Subject({
   );
 }
 
-export function PhotoSubject({ missing }: { missing: boolean }) {
+export function PhotoSubject({
+  missing,
+  refused,
+}: {
+  missing: boolean;
+  /** It isn't previewed, because it may be too large to decode */
+  refused: boolean;
+}) {
   const { photo, clear } = usePhoto();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   return (
-    <Subject image={missing ? undefined : photo?.url} alt="Your photo">
+    <Subject
+      image={missing || refused ? undefined : photo?.url}
+      alt="Your photo"
+    >
       <p>
         {missing
           ? "Your photo isn’t kept when you reload the page or remove it. Choose it again to search."
