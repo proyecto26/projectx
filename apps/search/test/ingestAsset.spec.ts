@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { Fence } from "@projectx/db";
+import { ApplicationFailure } from "@temporalio/activity";
 import { TestWorkflowEnvironment } from "@temporalio/testing";
 import {
   bundleWorkflowCode,
@@ -268,6 +269,30 @@ describe("ingestAsset", () => {
     });
   }, 60000);
 
+  it("leaves a publication or a claim that an outage ended to repair", async () => {
+    const a = fixture();
+    a.stageAndHash.mockRejectedValue(new Error("unavailable"));
+    const beginRepair = vi.fn(async () => {
+      throw ApplicationFailure.nonRetryable("other", "ProfileMismatch");
+    });
+    await run({ ...a, ...{ beginRepair } }, async () => {
+      for (const [workflowId, args] of [
+        ["storage-down", fence],
+        ["profile-changed", { ...fence, repairProfileId: 7 }],
+      ] as const)
+        await expect(
+          env.client.workflow.execute(ingestAsset, {
+            workflowId,
+            taskQueue,
+            args: [args],
+          }),
+        ).rejects.toThrow();
+      expect(a.stageAndHash).toHaveBeenCalledTimes(3);
+      expect(beginRepair).toHaveBeenCalledOnce();
+    });
+    expect(a.exhaustEmbedding).not.toHaveBeenCalled();
+  }, 60000);
+
   it("rejects invalid fences and limits retries to the original dispatch", async () => {
     const a = fixture();
     a.stageAndHash.mockRejectedValue(new Error("unavailable"));
@@ -282,11 +307,7 @@ describe("ingestAsset", () => {
         ).rejects.toThrow();
       expect(a.beginEmbedding).toHaveBeenCalledTimes(1);
       expect(a.stageAndHash).toHaveBeenCalledTimes(3);
-      expect(a.exhaustEmbedding).toHaveBeenCalledWith(
-        [fence],
-        a.stageAndHash.mock.calls[0]?.[1],
-        "dispatch_failed",
-      );
+      expect(a.exhaustEmbedding).not.toHaveBeenCalled();
       expect(a.embedAssets).not.toHaveBeenCalled();
     });
   }, 60000);
