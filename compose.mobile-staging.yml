@@ -9,6 +9,15 @@ x-no-auth: &no-auth
   EMAIL_FROM: "unused"
   EMAIL_FROM_NAME: "unused"
   STAGING_DB_PASSWORD: "unused"
+  STAGING_STORAGE_SECRET: "unused"
+  SEARCH_CURSOR_SECRET: "unused"
+
+x-storage: &storage
+  <<: *no-auth
+  S3_ENDPOINT: http://storage:9000
+  S3_REGION: us-east-1
+  S3_BUCKET: projectx-assets
+  S3_FORCE_PATH_STYLE: "true"
 
 x-app: &app
   build:
@@ -62,6 +71,8 @@ services:
     environment:
       SESSION_SECRET: "unused"
       STAGING_DB_PASSWORD: "unused"
+      STAGING_STORAGE_SECRET: "unused"
+      SEARCH_CURSOR_SECRET: "unused"
       NODE_ENV: production
       AUTH_PORT: "8081"
       TEMPORAL_HOST: temporal:7233
@@ -125,8 +136,157 @@ services:
       AUTH_API_URL: http://auth:8081
       PRODUCT_API_URL: http://product:8083
       ORDER_API_URL: http://order:8082
+      SEARCH_API_URL: http://search:8084
       BROWSER_API_BASE: /api
       STAGING_WEB_HOST: ${STAGING_WEB_HOST:?Set the public QA hostname without a scheme}
+
+  # Object store for the indexed images, staging only and never published.
+  storage:
+    image: rustfs/rustfs:1.0.5
+    environment:
+      <<: *no-auth
+      RUSTFS_ACCESS_KEY: projectx
+      RUSTFS_SECRET_KEY: ${STAGING_STORAGE_SECRET:?Set a random hex storage secret}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+    volumes:
+      - storage_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    cpus: 0.5
+    restart: unless-stopped
+
+  # Creates the bucket and its expiry rules, then exits.
+  storage-setup:
+    build:
+      context: ./deployment
+      dockerfile: staging/storage-setup.Dockerfile
+    depends_on:
+      storage:
+        condition: service_healthy
+    environment:
+      <<: *storage
+      AWS_ACCESS_KEY_ID: projectx
+      AWS_SECRET_ACCESS_KEY: ${STAGING_STORAGE_SECRET:?Missing storage secret}
+    mem_limit: 256m
+    restart: "no"
+
+  # Downloads the pinned model files (about 300 MB, once), then exits. The only
+  # writer of the cache.
+  model-fetch:
+    <<: *app
+    command: ["node", "packages/embeddings/scripts/models.cjs", "fetch"]
+    environment:
+      <<: *no-auth
+      MODEL_CACHE_DIR: /models
+    volumes:
+      - model_cache:/models
+    restart: "no"
+
+  # Query embeddings. The semantic search release uses it.
+  embed-text:
+    <<: *app
+    command: ["node", "apps/embeddings/dist/main.js"]
+    depends_on:
+      auth:
+        condition: service_healthy
+      model-fetch:
+        condition: service_completed_successfully
+    environment:
+      <<: *no-auth
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      EMBED_ROLE: text
+      EMBED_TEXT_PORT: "8085"
+      EMBED_THREADS_TEXT: "1"
+      MODEL_CACHE_DIR: /models
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+    volumes:
+      - model_cache:/models:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8085/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 2m
+      retries: 5
+    mem_limit: 1536m
+    cpus: 1
+    restart: unless-stopped
+
+  # Runs the embedding workers. It exits when one dies, so it always restarts.
+  embed-image:
+    <<: *app
+    command: ["node", "apps/embeddings/dist/main.js"]
+    depends_on:
+      auth:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+      model-fetch:
+        condition: service_completed_successfully
+      storage-setup:
+        condition: service_completed_successfully
+    environment:
+      <<: *storage
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=1024
+      EMBED_ROLE: image
+      EMBED_IMAGE_PORT: "8086"
+      EMBED_THREADS_IMAGE: "2"
+      MODEL_CACHE_DIR: /models
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      S3_ACCESS_KEY_ID: projectx
+      S3_SECRET_ACCESS_KEY: ${STAGING_STORAGE_SECRET:?Missing storage secret}
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+    volumes:
+      - model_cache:/models:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8086/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 2m
+      retries: 5
+    mem_limit: 2560m
+    cpus: 2
+    stop_grace_period: 1m
+    restart: unless-stopped
+
+  # Text search and the indexing worker. Search only waits for the migrations.
+  # The storefront doesn't depend on it: browsing works while it is down.
+  search:
+    <<: *app
+    command: ["node", "apps/search/dist/main.js"]
+    depends_on:
+      auth:
+        condition: service_healthy
+    environment:
+      <<: *storage
+      NODE_ENV: production
+      SEARCH_PORT: "8084"
+      SEARCH_CURSOR_SECRET: ${SEARCH_CURSOR_SECRET:?Set a random hex cursor secret}
+      SEARCH_PROFILE_ID: ${SEARCH_PROFILE_ID:-}
+      SEARCH_ORIGIN_HOSTS: huggingface.co,*.hf.co
+      EMBED_IMAGE_URL: http://embed-image:8086
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      S3_ACCESS_KEY_ID: projectx
+      S3_SECRET_ACCESS_KEY: ${STAGING_STORAGE_SECRET:?Missing storage secret}
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8084/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    cpus: 1
+    stop_grace_period: 1m
+    restart: unless-stopped
 
   gateway:
     build:
@@ -139,3 +299,5 @@ services:
 
 volumes:
   pgdata:
+  storage_data:
+  model_cache:
