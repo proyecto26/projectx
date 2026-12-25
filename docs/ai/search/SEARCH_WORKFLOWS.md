@@ -1,6 +1,12 @@
 # Search workflow design
 
-Step 4.1 of [visual search](VISUAL_SEARCH.md). This is the contract for the upcoming worker. The database already enforces asset generations and dispatch accounting. The database package exposes the reconciliation cursor and retry records through `ThumbnailReconciliationService`. The reconciliation workflow and its Nest activities live in `apps/search`. Worker startup and schedule registration remain disabled until ingestion and repair are available.
+Step 4.1 of [visual search](VISUAL_SEARCH.md). This is the contract for the search worker. The database already enforces asset generations and dispatch accounting. The database package exposes the reconciliation cursor and retry records through `ThumbnailReconciliationService`. The reconciliation workflow and its Nest activities live in `apps/search`. The worker starts separately from HTTP services.
+
+## Run the search worker
+
+Build with `pnpm turbo run build --filter=@projectx/search...`. Supply `DATABASE_URL`, `TEMPORAL_HOST`, `S3_BUCKET`, `S3_REGION` and `SEARCH_PROFILE_ID` in the process environment. Use the profile ID registered by the running embedding workers. Startup checks that the row exists. Set `TEMPORAL_NAMESPACE` if it differs from `default`. Match the embedding workers' `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` and credentials (`S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` together or the default credential chain). Configure `SEARCH_ORIGIN_HOSTS` with comma-separated HTTPS hostnames before processing URL-backed assets. An empty list denies all origins and rejected items are terminal.
+
+Run `pnpm --filter @projectx/search start:worker` with both embedding queues available. Check that the search queue has a poller and test a single `repairAssets` execution before enabling periodic work. Run `pnpm --filter @projectx/search schedule:repair` once to create `search-repair-assets` every five minutes. Overlapping ticks are skipped. Creation fails if the ID already exists. Pause the schedule in Temporal before changing profiles or stopping the workers. Update the schedule input to match the new profile before resuming. Worker startup never creates schedules.
 
 ## Admit once per source revision
 
@@ -48,6 +54,8 @@ The sweep pages through `assets/`. For objects older than one day by storage mod
 ## Find and claim repairs
 
 Every five minutes, start a new scan with `SearchRepositoryService.repairPage(profileId)` using the single maintained profile. Follow `next` as the exclusive asset ID until it is null. Each read returns at most 500 fences across all sources, including assets without product links. It finds due work and embedded assets missing a vector for the current generation. Each scan starts at the beginning to catch items that became due behind the cursor.
+
+Run `repairAssets({ profileId })` on the search queue. Each page continues as new at the exclusive cursor. Groups of up to ten child workflows use the same `ingest-<assetId>` IDs as interactive work. An active ingestion keeps ownership. A failed child leaves other repairs running. The child calls `beginRepair` before publication and sends stored assets to `embeddings-bulk`. A newer generation signalled during repair resumes as interactive work.
 
 Keep the page of fences for retries. Call `beginAttempt(items, dispatchId, deferSeconds, { profileId })` before scheduling repair. The transaction checks eligibility again after locking the assets. A fresh dispatch skips deferred items (`not_due`). Replaying the same dispatch can recover a lost response without spending another attempt. A missing vector returns the asset to `stored` with its existing budget. Schedule only `included` items and reuse the dispatch ID across stages. Ordinary ingestion omits the fourth argument.
 
@@ -98,9 +106,9 @@ A `staged` result takes precedence over the origin. Keep that copy until `markSt
 
 Call `publishAsset` from the activity after dispatch admission. Supply the repository, the staging store, a bounded origin downloader and the active profile ID. Only return the resulting publication status to the workflow. The helper rereads the source up to three times per attempt when a key expires or changes. It leaves ambiguous writes for a fresh read on retry. A cleanup failure after commit leaves a private object for the staging lifecycle.
 
-Worker registration is still pending. Keep schedules off. The activity adapter must map provider and decoder failures to safe error codes before they cross the workflow boundary.
+Register `createStageAndHash({ repository, store, profileId, originHosts })` as `stageAndHash` on the search queue. It sends a heartbeat every ten seconds with a 45-second heartbeat timeout. The activity records rejected origins, oversized files and decoder failures as terminal item failures. Fetch and storage failures keep their staging copy and get a repair deadline. A retry in the same dispatch observes the recorded failure. A failed write to the repository still reaches Temporal as a sanitized infrastructure failure. Cancellation stops work without recording an item failure. Worker shutdown permits retry.
 
-Run `pnpm --filter @projectx/embeddings-app test:integration` with `S3_TEST_ENDPOINT` pointing to the local object store and its test credentials in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to check publication and resumption against PostgreSQL. The test supplies fixture bytes instead of issuing an HTTP request.
+Run `pnpm --filter @projectx/embeddings-app test:integration` with `S3_TEST_ENDPOINT` pointing to the local object store and its test credentials in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to check publication and resumption against PostgreSQL. The tests use fixture bytes. The Temporal test starts from a staged image, uses the real publication activity and a fake embedder, checks the dispatch ID on both queues and replays history.
 
 ### Origin downloads
 

@@ -22,7 +22,6 @@ import {
   type Fence,
   PrismaService,
   SearchRepositoryService,
-  ThumbnailReconciliationService,
 } from "@projectx/db";
 import {
   BlobReadError,
@@ -42,10 +41,14 @@ import { bundleWorkflowCode, DefaultLogger, Worker } from "@temporalio/worker";
 import { load } from "dotenv-mono";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-import { ActivitiesService } from "../../search/src/app/activities/activities.service";
 import { publishAsset } from "../../search/src/app/activities/publish-asset";
-import { runEmbeddingBatch } from "../../search/src/workflows";
+import { searchActivities } from "../../search/src/worker";
+
+import {
+  ingestAsset,
+  repairAssets,
+  runEmbeddingBatch,
+} from "../../search/src/workflows";
 import { Limiter } from "../src/common/limiter";
 import {
   createEmbedAssets,
@@ -521,22 +524,43 @@ describe("batch workflow across the search and embedding workers", () => {
     await env?.teardown();
   });
 
-  function searchWorker() {
-    const service = new ActivitiesService(
-      new ThumbnailReconciliationService(prisma),
-      repo,
-    );
+  function searchWorker(
+    store = new S3StagingStore({
+      bucket: "unused",
+      region: "us-east-1",
+      forcePathStyle: true,
+    }),
+  ) {
     return Worker.create({
       connection: env.nativeConnection,
       taskQueue: "search",
       workflowBundle,
-      activities: {
-        beginEmbedding: service.beginEmbedding.bind(service),
-        exhaustEmbedding: service.exhaustEmbedding.bind(service),
-        embeddingOutcomes: service.embeddingOutcomes.bind(service),
-      },
+      activities: searchActivities(prisma, store, profileId, []),
     });
   }
+
+  it("rejects stale repair profiles before scanning or claiming an asset", () => {
+    const activities = searchActivities(
+      prisma,
+      new S3StagingStore({
+        bucket: "unused",
+        region: "us-east-1",
+        forcePathStyle: true,
+      }),
+      profileId,
+      [],
+    );
+    expect(() => activities.repairPage(profileId + 1, 0)).toThrow(
+      "Unexpected repair profile",
+    );
+    expect(() =>
+      activities.beginRepair(
+        { assetId: 1, generation: 1 },
+        randomUUID(),
+        profileId + 1,
+      ),
+    ).toThrow("Unexpected repair profile");
+  });
 
   function imageWorker(lane: "bulk" | "interactive", deps: EmbedAssetsDeps) {
     return Worker.create({
@@ -546,6 +570,135 @@ describe("batch workflow across the search and embedding workers", () => {
       activities: { embedAssets: createEmbedAssets(deps) },
     });
   }
+
+  it.skipIf(!process.env.S3_TEST_ENDPOINT).each([false, true])(
+    "publishes and embeds a staged image on one private dispatch (repair=%s)",
+    async (repair) => {
+      const Bucket = process.env.S3_BUCKET ?? "projectx-assets";
+      const options = {
+        endpoint: process.env.S3_TEST_ENDPOINT,
+        region: process.env.S3_REGION ?? "us-east-1",
+        forcePathStyle: true,
+      };
+      const client = new S3Client({
+        ...options,
+        credentials: {
+          accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "",
+          secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
+        },
+      });
+      const store = new S3StagingStore({ ...options, client, bucket: Bucket });
+      const bytes = Buffer.concat([
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "base64",
+        ),
+        Buffer.from(randomUUID()),
+      ]);
+      const stagingKey = await store.stage(bytes);
+      const originUrl = `https://example.test/private?token=${randomUUID()}`;
+      let destination: string | undefined;
+      try {
+        const admission = await repo.admitAsset({
+          source: "contract",
+          externalId: randomUUID(),
+          stagingKey,
+          originUrl,
+        });
+        if (admission.kind !== "admitted") throw new Error(admission.kind);
+        const { assetId, generation } = admission;
+        const fence = { assetId, generation };
+        destination = `assets/${assetId}-${generation}-${createHash("sha256").update(bytes).digest("hex")}.png`;
+        const publishedKey = destination;
+        const search = await searchWorker(store);
+        const interactive = await imageWorker(repair ? "bulk" : "interactive", {
+          blobs: store,
+          permit: new PriorityPermit(),
+          profileId,
+          repository: repo,
+          fetches: new Limiter(2),
+          embedder,
+        });
+        await search.runUntil(() =>
+          interactive.runUntil(async () => {
+            if (repair) {
+              await sql(
+                "UPDATE asset SET next_attempt_at=now()-interval '1 minute' WHERE id=$1",
+                [assetId],
+              );
+              await env.client.workflow.execute(repairAssets, {
+                taskQueue: "search",
+                workflowId: randomUUID(),
+                args: [{ profileId }],
+              });
+            }
+            const handle = repair
+              ? env.client.workflow.getHandle(`ingest-${assetId}`)
+              : await env.client.workflow.start(ingestAsset, {
+                  workflowId: `ingest-${assetId}`,
+                  taskQueue: "search",
+                  args: [fence],
+                });
+            await handle.result();
+            expect(await state(assetId)).toMatchObject({
+              status: "embedded",
+              embeddings: 1,
+              due: false,
+            });
+            expect(
+              await sql("SELECT attempts FROM asset WHERE id=$1", [assetId]),
+            ).toEqual([{ attempts: 1 }]);
+            expect(await store.get(publishedKey)).toEqual(
+              new Uint8Array(bytes),
+            );
+            await expect(store.inspect(stagingKey)).rejects.toMatchObject({
+              kind: "object_missing",
+            });
+            const history = await handle.fetchHistory();
+            const payloads = (history.events ?? [])
+              .flatMap((e) => [
+                ...(e.activityTaskScheduledEventAttributes?.input?.payloads ??
+                  []),
+                ...(e.activityTaskCompletedEventAttributes?.result?.payloads ??
+                  []),
+              ])
+              .map((p) => Buffer.from(p.data ?? []).toString());
+            const recorded = payloads.join("");
+            const inputs = (activity: string) =>
+              (history.events ?? [])
+                .map((event) => event.activityTaskScheduledEventAttributes)
+                .find((task) => task?.activityType?.name === activity)
+                ?.input?.payloads?.map((payload) =>
+                  JSON.parse(Buffer.from(payload.data ?? []).toString()),
+                );
+            const dispatchId = inputs("stageAndHash")?.[1];
+            expect(dispatchId).toEqual(expect.any(String));
+            expect(inputs("embedAssets")?.[0]).toMatchObject({
+              dispatchId,
+              profileId,
+              items: [fence],
+            });
+            for (const value of [
+              originUrl,
+              stagingKey,
+              publishedKey,
+              bytes.toString("base64"),
+            ])
+              expect(recorded).not.toContain(value);
+            await Worker.runReplayHistory({ workflowBundle }, history);
+          }),
+        );
+      } finally {
+        await store.discard(stagingKey);
+        if (destination)
+          await client.send(
+            new DeleteObjectCommand({ Bucket, Key: destination }),
+          );
+        client.destroy();
+      }
+    },
+    60000,
+  );
 
   it("gives an interactive arrival the next inference during a batch of 500", async () => {
     const blobs = new MemoryBlobReader();

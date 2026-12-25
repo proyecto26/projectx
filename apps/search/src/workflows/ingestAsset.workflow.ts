@@ -10,6 +10,7 @@ import {
   setHandler,
 } from "@temporalio/workflow";
 import type { ActivitiesService } from "../app/activities/activities.service";
+import type { createStageAndHash } from "../app/activities/stage-and-hash";
 import {
   currentDispatchId,
   embedInDispatch,
@@ -22,16 +23,16 @@ export type Publication =
   | { kind: "stored"; generation: number; profileId: number }
   | { kind: "skipped" | "failed" };
 
-const { beginEmbedding, exhaustEmbedding } = proxyActivities<ActivitiesService>(
-  {
+const { beginEmbedding, beginRepair, exhaustEmbedding } =
+  proxyActivities<ActivitiesService>({
     startToCloseTimeout: "60s",
     retry: { maximumAttempts: 3 },
-  },
-);
+  });
 const { stageAndHash } = proxyActivities<{
-  stageAndHash(fence: Fence, dispatchId: string): Promise<Publication>;
+  stageAndHash: ReturnType<typeof createStageAndHash>;
 }>({
   startToCloseTimeout: "5m",
+  heartbeatTimeout: "45s",
   scheduleToCloseTimeout: "15m",
   retry: { maximumAttempts: 3 },
 });
@@ -41,8 +42,14 @@ function validId(n: number) {
 }
 
 /** Reconciliation starts ingest-<assetId> with the same fence and signal. */
-export async function ingestAsset(input: Fence): Promise<void> {
-  if (!validId(input?.assetId) || !validId(input.generation))
+export async function ingestAsset(
+  input: Fence & { repairProfileId?: number },
+): Promise<void> {
+  if (
+    !validId(input?.assetId) ||
+    !validId(input.generation) ||
+    (input.repairProfileId !== undefined && !validId(input.repairProfileId))
+  )
     throw ApplicationFailure.nonRetryable(
       "Invalid asset fence",
       "InvalidFence",
@@ -70,7 +77,10 @@ export async function ingestAsset(input: Fence): Promise<void> {
   // The embedding loop owns exhaustion once publication hands off the work.
   let publishing = true;
   try {
-    const included = await beginEmbedding([fence], dispatchId, 900);
+    const included =
+      input.repairProfileId !== undefined
+        ? await beginRepair(fence, dispatchId, input.repairProfileId)
+        : await beginEmbedding([fence], dispatchId, 900);
     if (superseded()) return next();
     if (!included.length) return;
 
@@ -94,7 +104,7 @@ export async function ingestAsset(input: Fence): Promise<void> {
         {
           items: [{ assetId, generation }],
           profileId: publication.profileId,
-          lane: "interactive",
+          lane: input.repairProfileId !== undefined ? "bulk" : "interactive",
         },
         dispatchId,
         superseded,

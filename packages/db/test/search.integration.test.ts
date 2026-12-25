@@ -477,6 +477,58 @@ describe("ingestion source", () => {
     });
   });
 
+  it("keeps publication failures scoped to the staging key and dispatch", async () => {
+    const fence = await admit({ originUrl });
+    const id = "publication/retry";
+    await repo.recordStaging(fence, stagingKey);
+    await repo.beginAttempt([fence], id, 900);
+    const failure = {
+      code: "fetch_timeout",
+      message: "fetch_timeout",
+      retryable: true,
+    } as const;
+    expect(await repo.markFailed(fence, null, failure, id, otherKey)).toEqual({
+      ok: false,
+      reason: "content_changed",
+    });
+    expect(
+      await repo.markFailed(fence, null, failure, id, stagingKey),
+    ).toMatchObject({ ok: true, value: { nextAttemptAt: expect.any(Date) } });
+    expect(await repo.ingestionSource(fence, id)).toEqual({
+      ok: true,
+      value: { kind: "failed" },
+    });
+    expect(await repo.ingestionSource(fence, "next")).toEqual({
+      ok: true,
+      value: { kind: "staged", stagingKey },
+    });
+    await sql(
+      "UPDATE asset SET next_attempt_at=now()-interval '1 minute' WHERE id=$1",
+      [fence.assetId],
+    );
+    expect(
+      (await repo.repairPage(profileId, fence.assetId - 1)).items,
+    ).toContainEqual(fence);
+    expect(
+      (await repo.beginAttempt([fence], "next", 900, { profileId })).included,
+    ).toEqual([fence]);
+    await repo.markFailed(
+      fence,
+      null,
+      { code: "decode_failed", message: "decode_failed", retryable: false },
+      "next",
+      stagingKey,
+    );
+    expect(
+      await sql(
+        "SELECT staging_key,error_code,next_attempt_at FROM asset WHERE id=$1",
+        [fence.assetId],
+      ),
+    ).toEqual([
+      { staging_key: null, error_code: "decode_failed", next_attempt_at: null },
+    ]);
+  });
+
   it("rejects late reservation and copy completion after staging rotates within one generation", async () => {
     const fence = await admit({ originUrl });
     const object = {
