@@ -7,13 +7,18 @@ const env = {
   DATABASE_URL: "postgres://localhost/test",
   TEMPORAL_HOST: "localhost:7233",
   EMBED_IMAGE_URL: "http://embed-image:8086",
+  SEARCH_ORIGIN_HOSTS: "huggingface.co",
   S3_BUCKET: "assets",
   S3_REGION: "us-east-1",
 };
 describe("search worker configuration", () => {
-  it("defaults to an empty origin allowlist and a discovered profile", () => {
+  it("needs origin hosts and discovers the profile", () => {
     const config = searchConfig(env);
-    expect(config.originHosts).toEqual([]);
+    expect(config.originHosts).toEqual(["huggingface.co"]);
+    for (const SEARCH_ORIGIN_HOSTS of [undefined, "", " , "])
+      expect(() => searchConfig({ ...env, SEARCH_ORIGIN_HOSTS })).toThrow(
+        "Missing SEARCH_ORIGIN_HOSTS",
+      );
     expect(config.profileId).toBeUndefined();
     // Compose passes an unset variable as an empty string
     expect(searchConfig({ ...env, SEARCH_PROFILE_ID: "" }).profileId).toBe(

@@ -77,6 +77,7 @@ beforeEach(() => {
   vi.stubEnv("TEMPORAL_HOST", "localhost:7233");
   vi.stubEnv("SEARCH_PROFILE_ID", "");
   vi.stubEnv("EMBED_IMAGE_URL", "http://embed-image:8086");
+  vi.stubEnv("SEARCH_ORIGIN_HOSTS", "huggingface.co");
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ profileId: 7 })),

@@ -24,10 +24,13 @@ export function searchConfig(env: NodeJS.ProcessEnv) {
   const embedImageUrl = required("EMBED_IMAGE_URL");
   if (!URL.canParse(embedImageUrl))
     throw new ConfigurationError("Invalid EMBED_IMAGE_URL");
-  const originHosts = (env.SEARCH_ORIGIN_HOSTS ?? "")
+  // Required, because a denied origin is a terminal failure of the asset
+  const originHosts = required("SEARCH_ORIGIN_HOSTS")
     .split(",")
     .map((h) => h.trim())
     .filter(Boolean);
+  if (!originHosts.length)
+    throw new ConfigurationError("Missing SEARCH_ORIGIN_HOSTS");
   // Retrying never fixes a bad wildcard, so report it as configuration
   hostMatcher(originHosts);
   return {

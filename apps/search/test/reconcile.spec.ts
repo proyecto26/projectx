@@ -314,6 +314,52 @@ describe("reconcileProductAssets", () => {
     });
   }, 60000);
 
+  it("keeps a full request when the scan it was signalled to fails", async () => {
+    const { scans, activities } = fixture();
+    const taskQueue = "reconcile-failed-full";
+    scans.current.mockResolvedValue(null);
+    scans.openWindow.mockImplementation(async (full) => {
+      if (!full) throw new Error("embedding service unavailable");
+      return { ...window, full };
+    });
+    const worker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue,
+      workflowBundle,
+      activities,
+    });
+    await worker.runUntil(async () => {
+      const handle = await env.client.workflow.signalWithStart(
+        reconcileProductAssets,
+        {
+          taskQueue,
+          workflowId: "failed-full-request",
+          args: [{ full: false }],
+          signal: requestFullScan,
+          signalArgs: [],
+          retry: { initialInterval: "1m", maximumAttempts: 60 },
+        },
+      );
+      expect(await handle.result()).toMatchObject({ unchanged: 1 });
+      expect(scans.openWindow.mock.calls).toEqual([
+        [false],
+        [false],
+        [false],
+        [true],
+      ]);
+      const [started] =
+        (
+          await env.client.workflow
+            .getHandle("failed-full-request")
+            .fetchHistory()
+        ).events ?? [];
+      // The full scan is retried like the scan it replaces
+      expect(
+        started?.workflowExecutionStartedEventAttributes?.retryPolicy,
+      ).toMatchObject({ maximumAttempts: 60 });
+    });
+  }, 60000);
+
   it("keeps one scan, hands it a full request and starts one when it is idle", async () => {
     const { scans, activities } = fixture();
     const taskQueue = "reconcile-ticks";

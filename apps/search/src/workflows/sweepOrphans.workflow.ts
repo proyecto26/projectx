@@ -13,7 +13,10 @@ const { sweepPage } = proxyActivities<{
   retry: { maximumAttempts: 3 },
 });
 
-/** Daily removal of published objects without an asset. Returns the count. */
+/**
+ * Daily removal of published objects without an asset. Returns the count,
+ * without those a page deleted before it failed and was retried.
+ */
 export async function sweepOrphans(
   input: { after: string | null; deleted: number } = {
     after: null,
