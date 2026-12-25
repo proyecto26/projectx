@@ -29,8 +29,11 @@ function eligible({
   colors,
   minPrice,
   maxPrice,
+  excludeProductId,
 }: SearchFilters) {
   const predicates = [Prisma.sql`p.status = 'Available'`];
+  if (excludeProductId !== undefined)
+    predicates.push(Prisma.sql`p.id <> ${excludeProductId}`);
   if (categories?.length)
     predicates.push(Prisma.sql`p.category = ANY(${categories}::text[])`);
   if (licenses?.length)
@@ -49,6 +52,25 @@ function eligible({
   return Prisma.join(predicates, " AND ");
 }
 
+/** The link of a product to its current, searchable thumbnail */
+const CURRENT_THUMBNAIL = Prisma.sql`
+  pa.role = 'thumbnail' AND pa.source_image_url = p.image_url
+  AND e.ingest_generation = a.ingest_generation
+  AND a.status = 'embedded' AND a.deleted_at IS NULL`;
+
+/** One row for an existing product, with a null embedding until it is indexed */
+export function productEmbedding(productId: number, profileId: number) {
+  return Prisma.sql`
+    SELECT (
+      SELECT e.embedding::text
+      FROM product_asset pa
+      JOIN asset a ON a.id = pa.asset_id
+      JOIN asset_embedding e ON e.asset_id = a.id AND e.profile_id = ${profileId}
+      WHERE pa.product_id = p.id AND ${CURRENT_THUMBNAIL}
+    ) AS embedding
+    FROM product p WHERE p.id = ${productId}`;
+}
+
 // uq_product_asset_thumbnail and (asset_id, profile_id) give at most one score per product.
 export function vectorProducts(
   vector: string,
@@ -64,10 +86,7 @@ export function vectorProducts(
       JOIN product_asset pa ON pa.product_id = p.id
       JOIN asset a ON a.id = pa.asset_id
       JOIN asset_embedding e ON e.asset_id = a.id AND e.profile_id = ${profileId}
-      WHERE ${eligible(filters)}
-        AND pa.role = 'thumbnail' AND pa.source_image_url = p.image_url
-        AND e.ingest_generation = a.ingest_generation
-        AND a.status = 'embedded' AND a.deleted_at IS NULL
+      WHERE ${eligible(filters)} AND ${CURRENT_THUMBNAIL}
     ) candidates
     WHERE similarity >= ${filters.minSimilarity ?? -1}
     ORDER BY similarity DESC, "productId"

@@ -2400,6 +2400,47 @@ describe("queries", () => {
     expect(after.map((h) => h.productId)).toEqual([kettle]);
   });
 
+  it("ranks by the stored embedding of a product, in its profile", async () => {
+    const twin = async (name: string, noise: number) => {
+      const id = await product(name, { category: "Twins" });
+      const { fence } = await embeddedAsset(vector(400, noise), `twin-${id}`);
+      const url = await imageUrlOf(id);
+      expect((await repo.attachThumbnail(id, fence, url)).ok).toBe(true);
+      return id;
+    };
+    const first = await twin("Bell", 0);
+    const second = await twin("Gong", 0.02);
+    const stored = await repo.productEmbedding(first, profileId);
+    if (!stored?.embedding) throw new Error("Expected an embedding");
+    expect(stored.embedding).toHaveLength(EMBEDDING_DIMS);
+
+    // The exclusion comes before the limit, and halfvec text loses nothing
+    const search = {
+      categories: ["Twins"],
+      vector: { profileId, embedding: stored.embedding },
+    };
+    const [itself] = await repo.searchProducts({ ...search, limit: 1 });
+    expect(itself.productId).toBe(first);
+    expect(itself.similarity).toBeCloseTo(1, 6);
+    expect(
+      await repo.searchProducts({
+        ...search,
+        excludeProductId: first,
+        limit: 1,
+      }),
+    ).toMatchObject([{ productId: second, vectorRank: 1 }]);
+
+    const none = { embedding: null };
+    expect(await repo.productEmbedding(first, profileId + 1)).toEqual(none);
+    const pending = await product("Chime");
+    expect(await repo.productEmbedding(pending, profileId)).toEqual(none);
+    await sql("UPDATE product SET image_url = 'changed' WHERE id = $1", [
+      first,
+    ]);
+    expect(await repo.productEmbedding(first, profileId)).toEqual(none);
+    expect(await repo.productEmbedding(2147483647, profileId)).toBeNull();
+  });
+
   it("finds products by text with trigram KNN", async () => {
     await product("Cordless impact driver");
     const hits = await repo.searchProductsByText("cordless driver", {
