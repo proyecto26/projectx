@@ -21,8 +21,8 @@ const testUrl = new URL(configuredUrl);
 testUrl.pathname = `${testUrl.pathname}_search_api_test`;
 const testName = testUrl.pathname.slice(1);
 // PostgreSQL cuts longer names, and could drop the configured database
-if (Buffer.byteLength(testName) > 63)
-  throw new Error(`${testName} is too long for a database name`);
+if (!/^[\w-]{1,63}$/.test(testName))
+  throw new Error(`${testName} can't name the test database`);
 
 let app: INestApplication;
 let url: string;
@@ -50,7 +50,6 @@ const sessionCount = async () =>
 beforeAll(async () => {
   const admin = new URL(configuredUrl);
   admin.pathname = "/postgres";
-  admin.search = "";
   const adminClient = new Client({ connectionString: admin.toString() });
   await adminClient.connect();
   await adminClient.query(`DROP DATABASE IF EXISTS "${testName}" WITH (FORCE)`);
