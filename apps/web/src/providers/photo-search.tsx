@@ -8,7 +8,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useRevalidator } from "react-router";
 import { PRODUCT_SEARCH_QUERY_KEY } from "@/hooks/useProductSearch";
 import { useSemanticSearch } from "@/hooks/useSemanticSearch";
 
@@ -36,6 +36,7 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
   const [photo, setPhoto] = useState<Photo | null>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { revalidate } = useRevalidator();
   const { pathname, search } = useLocation();
 
   useEffect(
@@ -49,6 +50,16 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
     },
     [photo, queryClient],
   );
+
+  // Another tab can have signed out meanwhile
+  useEffect(() => {
+    if (!photo) return;
+    const check = () => {
+      if (document.visibilityState === "visible") void revalidate();
+    };
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, [photo, revalidate]);
 
   // Semantic search can be turned off while the tab is open
   useEffect(() => {

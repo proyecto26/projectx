@@ -525,9 +525,8 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     },
   );
 
-  await t.test("signing out forgets the photo", async () => {
-    const { page, pick, results, button, preview } =
-      await visit("/marketplace");
+  /** Signs the browser of `page` in */
+  async function signIn(page) {
     const storage = createCookieSessionStorage({
       cookie: { name: "__auth", secrets: ["test-secret"] },
     });
@@ -540,6 +539,46 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     await page
       .context()
       .addCookies([{ name: "__auth", value, url: origin, httpOnly: true }]);
+  }
+
+  await t.test("signing out in another tab forgets the photo", async () => {
+    const { page, pick, results, preview } = await visit("/marketplace");
+    await signIn(page);
+    await page.goto(`${origin}/marketplace`, { waitUntil: "networkidle" });
+    await pick();
+    await results(12);
+    await preview.waitFor();
+    // It shares the cookies, like another tab
+    await page.context().request.get(`${origin}/logout`);
+    // Headless tabs are always visible, so only the event is missing
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await page.getByText("Your photo isn’t kept").waitFor();
+    assert.equal(await preview.count(), 0);
+    assert.equal(await page.locator("article").count(), 0);
+    await page.close();
+  });
+
+  await t.test("a login page of a proxy doesn't get the photo", async () => {
+    const { page, pick } = await visit("/marketplace");
+    await page.route(/\/photo-search/, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<h1>Log in</h1>" }),
+    );
+    const uploads = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") uploads.push(request.url());
+    });
+    await pick();
+    await page.getByText("Image search is unavailable right now.").waitFor();
+    assert.deepEqual(uploads, []);
+    await page.close();
+  });
+
+  await t.test("signing out forgets the photo", async () => {
+    const { page, pick, results, button, preview } =
+      await visit("/marketplace");
+    await signIn(page);
     await page.goto(`${origin}/marketplace`, { waitUntil: "networkidle" });
     await pick();
     await results(12);
@@ -596,6 +635,16 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
       await page.getByText("isn’t ready to compare yet").waitFor();
       assert.equal(await page.locator("article").count(), 0);
       assert.equal(await button("Show more products").count(), 0);
+
+      // Nor does it come back while it is asked for again
+      const { asked, answer, release } = hold();
+      control.answer = answer;
+      await button("Try again").click();
+      await asked;
+      await page.getByText("Loading products").waitFor();
+      assert.equal(await page.locator("article").count(), 0);
+      release();
+      await results(3);
       await page.close();
     },
   );
