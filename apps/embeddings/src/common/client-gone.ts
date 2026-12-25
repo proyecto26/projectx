@@ -3,6 +3,7 @@
  * request emits "close" as soon as its body is read.
  */
 export type ClosableResponse = {
+  readonly destroyed: boolean;
   readonly writableFinished: boolean;
   once(event: "close", listener: () => void): unknown;
 };
@@ -10,9 +11,11 @@ export type ClosableResponse = {
 /** Aborts when the client leaves before its answer */
 export function clientGone(response?: ClosableResponse): AbortSignal {
   const gone = new AbortController();
+  const leave = () => gone.abort(new Error("The client went away"));
+  // Its "close" is already over when the client left during an inference
+  if (response?.destroyed) leave();
   response?.once("close", () => {
-    if (!response.writableFinished)
-      gone.abort(new Error("The client went away"));
+    if (!response.writableFinished) leave();
   });
   return gone.signal;
 }

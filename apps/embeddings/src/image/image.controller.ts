@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import {
   BadRequestException,
   Body,
@@ -40,7 +41,8 @@ export type EmbedImageResponse = {
 /**
  * Image queries: the `query` lane of the shared permit, so a query waits for
  * at most the bulk or interactive inference in flight. A client that goes away
- * leaves the lane.
+ * leaves the lane. The deadline is for the wait: an image that got its turn is
+ * answered, because discarding a finished inference helps nobody.
  */
 @Controller()
 export class ImageController {
@@ -87,6 +89,14 @@ export class ImageController {
     let release: () => void;
     try {
       release = await this.permit.acquire("query", signal);
+      // An inference blocks the event loop. What happened meanwhile, a timeout
+      // or a closed connection, is only known two turns after it.
+      await setImmediate();
+      await setImmediate();
+      if (signal.aborted) {
+        release();
+        throw signal.reason;
+      }
     } catch (error) {
       if (error instanceof PermitFullError) {
         throw new ServiceUnavailableException(
@@ -115,9 +125,6 @@ export class ImageController {
     } finally {
       release();
     }
-    // An inference that outlived the deadline finishes, but its result is late
-    if (deadline.aborted)
-      throw new GatewayTimeoutException("The image query timed out");
     if (!vector) throw new Error("The embedder returned no vector");
     return {
       vector: Array.from(vector),
