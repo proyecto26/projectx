@@ -30,9 +30,10 @@ function fakeWorker() {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
-async function setup() {
+async function setup(bulkWindow?: string) {
   const connection = { close: vi.fn(async () => {}) };
   const interactive = fakeWorker();
   const bulk = fakeWorker();
@@ -45,6 +46,7 @@ async function setup() {
   const service = new WorkersService(
     {
       temporal: { address: "localhost:7233", namespace: "default" },
+      bulkWindow,
     } as EmbedConfig,
     {} as Embedder,
     {} as PriorityPermit,
@@ -70,6 +72,24 @@ describe("WorkersService", () => {
     await service.beforeApplicationShutdown();
     expect(interactive.shutdown).toHaveBeenCalledOnce();
     expect(connection.close).toHaveBeenCalledOnce();
+  });
+
+  it("starts the bulk worker again after a failed start at its window", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-25T00:59:30Z") });
+    const { service } = await setup("01:00-03:00");
+    expect(service.status().bulk.status).toBe("PAUSED");
+    vi.mocked(Worker.create)
+      .mockReset()
+      .mockRejectedValueOnce(new Error("Temporal is away"))
+      .mockResolvedValueOnce(fakeWorker() as unknown as Worker);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(service.status().bulk).toEqual({
+      status: "STOPPED",
+      error: "Error: Temporal is away",
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(service.status().bulk).toEqual({ status: "RUNNING" });
+    await service.beforeApplicationShutdown();
   });
 
   it("does not report a normal shutdown as a death", async () => {

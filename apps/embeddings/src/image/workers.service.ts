@@ -179,6 +179,11 @@ export class WorkersService
       activities: { embedAssets },
       maxConcurrentActivityTaskExecutions: slot.maxActivities,
       shutdownGraceTime: SHUTDOWN_GRACE,
+    }).catch((error: unknown) => {
+      // The next window check starts it again
+      slot.status = "STOPPED";
+      slot.error = String(error);
+      throw error;
     });
     slot.worker = worker;
     slot.status = "RUNNING";
