@@ -50,11 +50,19 @@ export const useProductSearch = ({
     if (!firstPage) return;
     const queryKey = [PRODUCT_SEARCH_QUERY_KEY, search, category];
     const cached = queryClient.getQueryData<InfiniteData<SearchPage>>(queryKey);
-    if (cached?.pages[0]?.degraded !== firstPage.degraded)
-      queryClient.setQueryData(queryKey, {
-        pages: [firstPage],
-        pageParams: [{}],
-      });
+    if (cached?.pages[0]?.degraded === firstPage.degraded) return;
+    let replaced = false;
+    // A page still on its way would bring the old list back
+    void queryClient.cancelQueries({ queryKey, exact: true }).then(() => {
+      if (!replaced)
+        queryClient.setQueryData(queryKey, {
+          pages: [firstPage],
+          pageParams: [{}],
+        });
+    });
+    return () => {
+      replaced = true;
+    };
   }, [queryClient, firstPage, search, category]);
 
   const shown = JSON.stringify([search, category]);

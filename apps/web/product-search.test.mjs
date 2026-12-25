@@ -322,6 +322,38 @@ test("search results page", { timeout: 90000 }, async (t) => {
     await page.close();
   });
 
+  await t.test(
+    "a late page doesn't undo the switch to the fallback",
+    async () => {
+      const { page, more, names } = await visit("/marketplace?search=golf");
+      const asked = Promise.withResolvers();
+      let late;
+      control.answer = (body, res) => {
+        if (!body.cursor) return down(body, res);
+        late = res;
+        asked.resolve();
+        return true;
+      };
+      await more.click();
+      await asked.promise;
+      await page.getByRole("searchbox").press("Enter");
+      await page.getByText("Search is limited right now").waitFor();
+      json(late, {
+        products: range(13, 24),
+        cursor: "24",
+        totalEstimate: 30,
+        totalIsCapped: false,
+        degraded: false,
+      });
+      await page.waitForTimeout(500);
+      assert.deepEqual(
+        await names(),
+        range(201, 212).map(({ name }) => name),
+      );
+      await page.close();
+    },
+  );
+
   await t.test("results don't need the categories", async () => {
     const { page, results } = await visit("/marketplace");
     control.categoriesDown = true;
