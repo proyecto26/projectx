@@ -174,6 +174,27 @@ describe("indexing worker", () => {
     expect(service.status.status).toBe("stopped");
   });
 
+  it("leaves database connections for HTTP", async () => {
+    const { service } = setup();
+    service.onApplicationBootstrap();
+    await vi.waitFor(() => expect(service.status.status).toBe("running"));
+    expect(Worker.create).toHaveBeenCalledWith(
+      expect.objectContaining({ maxConcurrentActivityTaskExecutions: 5 }),
+    );
+    await service.beforeApplicationShutdown();
+  });
+
+  it("doesn't hold the shutdown for a worker that never stops", async () => {
+    const { service, worker } = setup();
+    worker.shutdown.mockImplementation(() => {});
+    service.onApplicationBootstrap();
+    await vi.waitFor(() => expect(service.status.status).toBe("running"));
+    const stopped = service.beforeApplicationShutdown();
+    await vi.advanceTimersByTimeAsync(40_000);
+    await stopped;
+    expect(worker.shutdown).toHaveBeenCalledOnce();
+  });
+
   it("reports a worker that died", async () => {
     const { service, worker } = setup();
     service.onApplicationBootstrap();

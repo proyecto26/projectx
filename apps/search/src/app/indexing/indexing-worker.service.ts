@@ -24,6 +24,10 @@ type IndexingConfig = ReturnType<typeof searchConfig>;
 
 const MAX_RETRY_MS = 60_000;
 const NAMESPACE_TIMEOUT_MS = 10_000;
+/** Longer than `shutdownGraceTime`, which only asks the activities to stop */
+const SHUTDOWN_TIMEOUT_MS = 40_000;
+/** They share the 10 database connections of Prisma with the HTTP requests */
+const MAX_ACTIVITIES = 5;
 
 /**
  * Runs the `search` queue next to the HTTP API. It starts in the background
@@ -64,7 +68,16 @@ export class IndexingWorkerService
     this.stopping.abort();
     // The Temporal runtime also handles the signal and may be ahead
     if (this.worker?.getState() === "RUNNING") this.worker.shutdown();
-    await this.lifecycle;
+    // A stuck activity or startup must not keep HTTP from draining
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        this.logger.warn("The search worker didn't stop in time");
+        resolve();
+      }, SHUTDOWN_TIMEOUT_MS);
+    });
+    await Promise.race([this.lifecycle, timeout]);
+    clearTimeout(timer);
   }
 
   private async run(config: IndexingConfig) {
@@ -142,7 +155,7 @@ export class IndexingWorkerService
           config.profileId,
           config.originHosts,
         ),
-        maxConcurrentActivityTaskExecutions: 10,
+        maxConcurrentActivityTaskExecutions: MAX_ACTIVITIES,
         shutdownGraceTime: "30s",
       });
       return { connection, worker };
