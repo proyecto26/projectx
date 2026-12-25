@@ -31,6 +31,15 @@ function sniff(bytes: Buffer) {
   throw new StagedImageError("unsupported_image");
 }
 
+/** sharp reads an animated PNG as a still one. Its acTL chunk precedes the pixels. */
+function isAnimatedPng(bytes: Buffer) {
+  for (let at = 8; at + 8 <= bytes.length; at += 12 + bytes.readUInt32BE(at)) {
+    const type = bytes.toString("latin1", at + 4, at + 8);
+    if (type === "acTL" || type === "IDAT") return type === "acTL";
+  }
+  return false;
+}
+
 const palette = [
   ["black", 0, 0, 0],
   ["gray", 128, 128, 128],
@@ -87,7 +96,11 @@ export async function inspectImageHeader(bytes: Buffer) {
     .catch(() => {
       throw new StagedImageError("decode_failed");
     });
-  if (metadata.format !== format || (metadata.pages ?? 1) > 1)
+  if (
+    metadata.format !== format ||
+    (metadata.pages ?? 1) > 1 ||
+    (format === "png" && isAnimatedPng(bytes))
+  )
     throw new StagedImageError("unsupported_image");
   const { width, height } = metadata.autoOrient;
   if (width * height > MAX_IMAGE_PIXELS)
