@@ -1,4 +1,5 @@
 import { PhotoSearchContext } from "@projectx/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -8,6 +9,7 @@ import {
   useState,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { PRODUCT_SEARCH_QUERY_KEY } from "@/hooks/useProductSearch";
 import { useSemanticSearch } from "@/hooks/useSemanticSearch";
 
 type Photo = {
@@ -29,14 +31,20 @@ export const usePhoto = () => use(PhotoContext);
 export function PhotoSearchProvider({ children }: { children: ReactNode }) {
   const enabled = !!useSemanticSearch();
   const [photo, setPhoto] = useState<Photo | null>(null);
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
 
   useEffect(
     () => () => {
-      if (photo) URL.revokeObjectURL(photo.url);
+      if (!photo) return;
+      URL.revokeObjectURL(photo.url);
+      // Its lists hold the file, to send it again
+      queryClient.removeQueries({
+        queryKey: [PRODUCT_SEARCH_QUERY_KEY, photo.id],
+      });
     },
-    [photo],
+    [photo, queryClient],
   );
 
   function pick(file: File) {

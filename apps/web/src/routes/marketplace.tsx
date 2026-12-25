@@ -257,7 +257,7 @@ function PhotoResults({
   category,
 }: LoaderDataOf<"photo">) {
   const { photo } = usePhoto();
-  const navigating = useNavigation().state !== "idle";
+  const { location: next } = useNavigation();
   const semanticSearch = useSemanticSearch();
   const maxBytes = semanticSearch?.imageMaxBytes ?? 0;
   const file = photo?.id === id ? photo.file : undefined;
@@ -288,18 +288,20 @@ function PhotoResults({
   });
   const failure = refused ?? status;
   // A photo just picked arrives before its page
-  const missing = !file && !(photo && navigating);
+  const arriving =
+    !!photo && new URLSearchParams(next?.search).get("photo") === photo.id;
+  const missing = !file && !arriving;
   return (
     <MarketplacePage
       {...list}
-      // The cache can still have what a photo found before it was removed
-      {...(missing && { products: [], more: false })}
+      // The page can outlive its photo for a moment
+      {...(!file && { products: [], more: false })}
       title="Results for your photo"
       subject={semanticSearch && <PhotoSubject missing={missing} />}
       waiting={missing}
       loadingText="Comparing your photo with the catalog. This can take 10 seconds or more…"
       categories={categories}
-      failed={!semanticSearch || !!refused || (!missing && list.failed)}
+      failed={!semanticSearch || !!refused || (!!file && list.failed)}
       failure={photoFailure(failure, maxBytes)}
       loading={!!file && !refused && list.loading}
       retry={

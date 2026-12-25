@@ -301,6 +301,37 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     await page.close();
   });
 
+  await t.test("a replaced photo takes its results with it", async () => {
+    const { page, pick, preview } = await visit("/product/7");
+    const best = page.getByText("Showing the best 12 matches");
+    const asksAgain = page.getByText("Your photo isn’t kept");
+    await pick();
+    await best.waitFor();
+    const first = page.url();
+    await pick({ ...photo, name: "other.png" }, "Change photo");
+    await page.waitForURL((url) => url.href !== first);
+    await best.waitFor();
+    await page.goBack();
+    await asksAgain.waitFor();
+
+    // Also while another page loads
+    const asked = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    await page.route(/\.data/, async (route) => {
+      asked.resolve();
+      await released.promise;
+      await route.continue();
+    });
+    await page.evaluate(() => history.back());
+    await asked.promise;
+    assert.ok(await asksAgain.isVisible());
+    assert.equal(await page.locator("article").count(), 0);
+    assert.equal(await preview.count(), 0);
+    released.resolve();
+    await page.getByRole("heading", { name: "Result 7" }).waitFor();
+    await page.close();
+  });
+
   await t.test("pages, sorts and survives an expired list", async () => {
     const { page, pick, results, button } = await visit("/marketplace");
     await pick();

@@ -256,6 +256,35 @@ test("search results page", { timeout: 90000 }, async (t) => {
     await page.close();
   });
 
+  await t.test("turning semantic search off replaces its lists", async () => {
+    const { page, names } = await visit("/marketplace");
+    const field = page.getByRole("searchbox");
+    const search = async (text) => {
+      await field.fill(text);
+      await field.press("Enter");
+      await page.getByRole("heading", { name: text }).waitFor();
+    };
+    control.mode = "hybrid";
+    await search("golf");
+    await search("tennis");
+    control.mode = null;
+    control.answer = (_body, res) => {
+      json(res, {
+        products: range(5, 5),
+        cursor: null,
+        totalEstimate: 1,
+        totalIsCapped: false,
+        degraded: false,
+        mode: "lexical",
+      });
+      return true;
+    };
+    await search("golf");
+    await page.getByText("1 item", { exact: true }).waitFor();
+    assert.deepEqual(await names(), ["Result 5"]);
+    await page.close();
+  });
+
   await t.test(
     "an outage replaces a list that was already degraded",
     async () => {

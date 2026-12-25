@@ -7,7 +7,8 @@ import axios, { isAxiosError } from "axios";
 import { useEffect, useRef } from "react";
 import type { SearchPage, SearchPageParam } from "@/types/catalog";
 
-const PRODUCT_SEARCH_QUERY_KEY = "product-search";
+/** The ID of the photo comes next, so its lists can be removed with it */
+export const PRODUCT_SEARCH_QUERY_KEY = "product-search";
 
 export const statusOf = (error: unknown) =>
   isAxiosError(error) ? error.response?.status : undefined;
@@ -32,9 +33,10 @@ export const useProductSearch = ({
   upload?: ((signal: AbortSignal) => Promise<SearchPage>) | null;
 }) => {
   const queryClient = useQueryClient();
+  const { photo } = params;
   const shown = JSON.stringify(params);
   const query = useInfiniteQuery({
-    queryKey: [PRODUCT_SEARCH_QUERY_KEY, shown],
+    queryKey: [PRODUCT_SEARCH_QUERY_KEY, photo, shown],
     queryFn: async ({ pageParam, signal }) => {
       if (upload && !("cursor" in pageParam)) return upload(signal);
       const { data } = await axios.get<SearchPage>("/catalog-search", {
@@ -58,17 +60,16 @@ export const useProductSearch = ({
     }),
   });
 
-  // The cache keeps the pages of an earlier visit, but the loader knows which
-  // backend answers now: a cursor is useless while the search service is down
+  // The cache keeps the pages of an earlier visit, but the loader knows what
+  // answers now: a cursor is useless while the search service is down, or once
+  // semantic search is off
   useEffect(() => {
     if (!firstPage) return;
-    const queryKey = [PRODUCT_SEARCH_QUERY_KEY, shown];
+    const queryKey = [PRODUCT_SEARCH_QUERY_KEY, photo, shown];
     const cached = queryClient.getQueryData<InfiniteData<SearchPage>>(queryKey);
     const [shownPage] = cached?.pages ?? [];
-    if (
-      shownPage?.degraded === firstPage.degraded &&
-      shownPage.fallback === firstPage.fallback
-    )
+    const kind = ["mode", "degraded", "fallback"] as const;
+    if (shownPage && kind.every((key) => shownPage[key] === firstPage[key]))
       return;
     let replaced = false;
     // A page still on its way would bring the old list back
@@ -82,7 +83,7 @@ export const useProductSearch = ({
     return () => {
       replaced = true;
     };
-  }, [queryClient, firstPage, shown]);
+  }, [queryClient, firstPage, photo, shown]);
 
   const current = useRef(shown);
   useEffect(() => {
