@@ -1285,13 +1285,18 @@ describe("fencing", () => {
         });
       });
 
-      it("releases every unfinished dispatch when Temporal lost them", async () => {
+      it("releases queued dispatches when Temporal lost them, not failure backoffs", async () => {
         const queued = await admit();
         expect((await repair([queued])).included).toEqual([]);
         await repo.beginAttempt([queued], dispatch(), 8 * 3600);
         const { fence: done } = await embeddedAsset(vector(3));
         const stopped = await admit();
         await repo.markFailed(stopped, null, terminal);
+        // The fourth failed download waits 16 minutes for its last attempt
+        const failing = await admit();
+        for (let i = 0; i < 4; i++)
+          await repo.beginAttempt([failing], dispatch(), 900);
+        await repo.markFailed(failing, null, retryable);
         const after = queued.assetId - 1;
         expect((await repo.repairPage(profileId, after)).items).toEqual([]);
 
@@ -1648,6 +1653,21 @@ describe("fencing", () => {
         due: false,
       });
       expect((await state(embedded.assetId)).status).toBe("embedded");
+    });
+
+    it("a profile mismatch stays within reach of repair", async () => {
+      const fence = await admit();
+      const id = dispatch();
+      await repo.beginAttempt([fence], id, 8 * 3600);
+      expect(
+        await repo.exhaustAttempts([fence], id, "profile_mismatch"),
+      ).toEqual([fence]);
+      const [row] = await sql<{ status: string; soon: boolean }>(
+        `SELECT status::text AS status, next_attempt_at BETWEEN now()
+           AND now() + interval '15 minutes' AS soon FROM asset WHERE id = $1`,
+        [fence.assetId],
+      );
+      expect(row).toEqual({ status: "failed", soon: true });
     });
 
     it("only the latest dispatch of a generation can give up on an item", async () => {

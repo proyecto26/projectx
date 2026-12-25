@@ -1109,10 +1109,11 @@ export class SearchRepositoryService {
   }
 
   /**
-   * Makes every unfinished asset due for repair now, for a Temporal server
-   * that lost its state: a queued bulk dispatch holds its deadline for hours
-   * and nothing would finish it. Work that is still active keeps its workflow
-   * ID, so repair skips it.
+   * Makes the assets that queued work holds due for repair now, for a Temporal
+   * server that lost its state: a bulk dispatch defers repair for hours and
+   * nothing would finish it. Shorter deadlines stay, because they may be the
+   * backoff of a failure, and releasing those would spend the attempts early.
+   * Work that is still active keeps its workflow ID, so repair skips it.
    */
   async releaseDispatches(): Promise<number> {
     return this.transaction(
@@ -1121,7 +1122,8 @@ export class SearchRepositoryService {
         WITH pending AS (
           SELECT id FROM asset
           WHERE deleted_at IS NULL AND status <> 'embedded'
-            AND next_attempt_at > now()
+            -- The longest backoff of markFailed
+            AND next_attempt_at > now() + make_interval(mins => power(2, ${MAX_ATTEMPTS}::int)::int)
           ORDER BY id FOR UPDATE
         )
         UPDATE asset a SET next_attempt_at = now(), updated_at = now()
@@ -1132,8 +1134,9 @@ export class SearchRepositoryService {
   /**
    * A dispatcher gave up (its retry budget spent, or a non-retryable outcome):
    * the items it dispatched that are still pending become terminal with
-   * `code`. Embedded items are untouched (success wins). Returns the fences
-   * that were terminalized.
+   * `code`. A profile mismatch says nothing about the item, so repair still
+   * retries it once the workers run the right profile. Embedded items are
+   * untouched (success wins). Returns the fences that failed.
    */
   async exhaustAttempts(
     fences: readonly Fence[],
@@ -1165,7 +1168,9 @@ export class SearchRepositoryService {
         await tx.$executeRaw`
           UPDATE asset SET status = 'failed', error_code = ${code},
             error = ${`Dispatch ${dispatchId} gave up`.slice(0, 2000)},
-            next_attempt_at = NULL, updated_at = now()
+            next_attempt_at = CASE WHEN ${code === "profile_mismatch"}
+              THEN now() + ${REPAIR_AFTER}::interval END,
+            updated_at = now()
           WHERE id = ANY(${pending.map((f) => f.assetId)}::int[])`;
       }
       return pending;
