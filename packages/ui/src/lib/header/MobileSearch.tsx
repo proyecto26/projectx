@@ -2,11 +2,14 @@ import { Search, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Form, Link, useMatch, useSearchParams } from "react-router";
+import { PhotoSearchButton } from "./PhotoSearchButton";
 
 type Match = { id: number; name: string };
 
 async function catalogMatches(params: URLSearchParams, signal: AbortSignal) {
-  const response = await fetch(`/catalog-page?${params}`, { signal });
+  const response = await fetch(`/catalog-search?suggest=1&${params}`, {
+    signal,
+  });
   if (!response.ok) throw new Error("Search unavailable");
   const { products }: { products: Match[] } = await response.json();
   return products.slice(0, 4);
@@ -158,6 +161,7 @@ export function MobileSearch({
                   placeholder={placeholder}
                   className="h-11 min-w-0 flex-1 border-0 bg-transparent pr-3 text-base placeholder:text-(--muted-foreground) focus:shadow-none! focus:outline-none! focus:ring-0!"
                 />
+                <PhotoSearchButton onPick={dismiss} />
               </div>
               <button
                 type="button"

@@ -15,7 +15,12 @@ import {
 } from "@temporalio/worker";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ActivitiesService } from "../src/app/activities/activities.service";
-import { reconcileProductAssets, requestFullScan } from "../src/workflows";
+import {
+  RECONCILIATION_ID,
+  reconcileProductAssets,
+  requestFullScan,
+  requestReconciliation,
+} from "../src/workflows";
 
 const window = {
   watermark: null,
@@ -213,6 +218,14 @@ describe("reconcileProductAssets", () => {
             "requestGeneration",
         ),
       ).toHaveLength(1);
+      const input =
+        events[0]?.workflowExecutionStartedEventAttributes?.input?.payloads?.[0]
+          ?.data;
+      expect(JSON.parse(Buffer.from(input ?? []).toString("utf8"))).toEqual({
+        assetId: 17,
+        generation: 4,
+        lane: "bulk",
+      });
       await ingest.terminate();
       const history = await handle.fetchHistory();
       for (const event of history.events ?? []) {
@@ -298,6 +311,104 @@ describe("reconcileProductAssets", () => {
         null,
       );
       expect(scans.finishPage).toHaveBeenCalledTimes(102);
+    });
+  }, 60000);
+
+  it("keeps a full request when the scan it was signalled to fails", async () => {
+    const { scans, activities } = fixture();
+    const taskQueue = "reconcile-failed-full";
+    scans.current.mockResolvedValue(null);
+    scans.openWindow.mockImplementation(async (full) => {
+      if (!full) throw new Error("embedding service unavailable");
+      return { ...window, full };
+    });
+    const worker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue,
+      workflowBundle,
+      activities,
+    });
+    await worker.runUntil(async () => {
+      const handle = await env.client.workflow.signalWithStart(
+        reconcileProductAssets,
+        {
+          taskQueue,
+          workflowId: "failed-full-request",
+          args: [{ full: false }],
+          signal: requestFullScan,
+          signalArgs: [],
+          retry: { initialInterval: "1m", maximumAttempts: 60 },
+        },
+      );
+      expect(await handle.result()).toMatchObject({ unchanged: 1 });
+      expect(scans.openWindow.mock.calls).toEqual([
+        [false],
+        [false],
+        [false],
+        [true],
+      ]);
+      const [started] =
+        (
+          await env.client.workflow
+            .getHandle("failed-full-request")
+            .fetchHistory()
+        ).events ?? [];
+      // The full scan is retried like the scan it replaces
+      expect(
+        started?.workflowExecutionStartedEventAttributes?.retryPolicy,
+      ).toMatchObject({ maximumAttempts: 60 });
+    });
+  }, 60000);
+
+  it("keeps one scan, hands it a full request and starts one when it is idle", async () => {
+    const { scans, activities } = fixture();
+    const taskQueue = "reconcile-ticks";
+    const first = Promise.withResolvers<void>();
+    scans.current.mockResolvedValue(null);
+    scans.page.mockImplementationOnce(async () => {
+      await first.promise;
+      return page;
+    });
+    const worker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue,
+      workflowBundle,
+      activities,
+    });
+    await worker.runUntil(async () => {
+      const tick = async (workflowId: string, full: boolean) => {
+        const handle = await env.client.workflow.start(requestReconciliation, {
+          taskQueue,
+          workflowId,
+          args: [{ full }],
+        });
+        await handle.result();
+        await Worker.runReplayHistory(
+          { workflowBundle },
+          await handle.fetchHistory(),
+          workflowId,
+        );
+      };
+      const scan = env.client.workflow.getHandle(RECONCILIATION_ID);
+      await tick("tick-1", false);
+      await vi.waitFor(() => expect(scans.page).toHaveBeenCalledTimes(1));
+      await tick("tick-2", false);
+      await tick("tick-3", true);
+      await tick("tick-4", true);
+      expect(scans.openWindow.mock.calls).toEqual([[false]]);
+      // The test server can't skip the wait of a retry, so only check it is set
+      const [started] = (await scan.fetchHistory()).events ?? [];
+      expect(
+        started?.workflowExecutionStartedEventAttributes?.retryPolicy,
+      ).toMatchObject({ maximumAttempts: 60, backoffCoefficient: 1 });
+      first.resolve();
+      await scan.result();
+      // Both full requests ended in one scan
+      expect(scans.openWindow.mock.calls).toEqual([[false], [true]]);
+
+      await tick("tick-5", true);
+      await scan.result();
+      expect(scans.openWindow.mock.calls).toEqual([[false], [true], [true]]);
     });
   }, 60000);
 });

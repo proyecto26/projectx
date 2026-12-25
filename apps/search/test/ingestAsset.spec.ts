@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { Fence } from "@projectx/db";
+import { ApplicationFailure } from "@temporalio/activity";
 import { TestWorkflowEnvironment } from "@temporalio/testing";
 import {
   bundleWorkflowCode,
@@ -52,6 +53,7 @@ describe("ingestAsset", () => {
   async function run(
     { embedAssets, ...activities }: ReturnType<typeof fixture>,
     check: () => Promise<void>,
+    lane = "interactive",
   ) {
     const connection = env.nativeConnection;
     const search = await Worker.create({
@@ -62,7 +64,7 @@ describe("ingestAsset", () => {
     });
     const image = await Worker.create({
       connection,
-      taskQueue: "embeddings-interactive",
+      taskQueue: `embeddings-${lane}`,
       activities: { embedAssets },
     });
     await image.runUntil(() => search.runUntil(check));
@@ -144,6 +146,38 @@ describe("ingestAsset", () => {
       expect(Number(stage?.scheduleToCloseTimeout?.seconds)).toBe(900);
       await Worker.runReplayHistory({ workflowBundle }, history);
     });
+  }, 60000);
+
+  it("keeps reconciled work in the bulk queue, also in the run of a newer request", async () => {
+    const workflowId = "bulk";
+    const a = fixture();
+    a.stageAndHash.mockImplementationOnce(async () => {
+      await env.client.workflow
+        .getHandle(workflowId)
+        .signal(requestGeneration, 2);
+      return { kind: "stored", generation: 1, profileId: 7 };
+    });
+    await run(
+      a,
+      async () => {
+        const handle = await env.client.workflow.start(ingestAsset, {
+          workflowId,
+          taskQueue,
+          args: [{ ...fence, lane: "bulk" }],
+        });
+        await handle.result();
+        expect(a.embedAssets).toHaveBeenCalledOnce();
+        expect(a.embedAssets).toHaveBeenCalledWith(
+          expect.objectContaining({ items: [{ ...fence, generation: 2 }] }),
+        );
+        await Worker.runReplayHistory(
+          { workflowBundle },
+          await handle.fetchHistory(),
+          workflowId,
+        );
+      },
+      "bulk",
+    );
   }, 60000);
 
   it("keeps the highest signal during publication and rechecks the fence in the new run", async () => {
@@ -235,6 +269,30 @@ describe("ingestAsset", () => {
     });
   }, 60000);
 
+  it("leaves a publication or a claim that an outage ended to repair", async () => {
+    const a = fixture();
+    a.stageAndHash.mockRejectedValue(new Error("unavailable"));
+    const beginRepair = vi.fn(async () => {
+      throw ApplicationFailure.nonRetryable("other", "ProfileMismatch");
+    });
+    await run({ ...a, ...{ beginRepair } }, async () => {
+      for (const [workflowId, args] of [
+        ["storage-down", fence],
+        ["profile-changed", { ...fence, repairProfileId: 7 }],
+      ] as const)
+        await expect(
+          env.client.workflow.execute(ingestAsset, {
+            workflowId,
+            taskQueue,
+            args: [args],
+          }),
+        ).rejects.toThrow();
+      expect(a.stageAndHash).toHaveBeenCalledTimes(3);
+      expect(beginRepair).toHaveBeenCalledOnce();
+    });
+    expect(a.exhaustEmbedding).not.toHaveBeenCalled();
+  }, 60000);
+
   it("rejects invalid fences and limits retries to the original dispatch", async () => {
     const a = fixture();
     a.stageAndHash.mockRejectedValue(new Error("unavailable"));
@@ -249,11 +307,7 @@ describe("ingestAsset", () => {
         ).rejects.toThrow();
       expect(a.beginEmbedding).toHaveBeenCalledTimes(1);
       expect(a.stageAndHash).toHaveBeenCalledTimes(3);
-      expect(a.exhaustEmbedding).toHaveBeenCalledWith(
-        [fence],
-        a.stageAndHash.mock.calls[0]?.[1],
-        "dispatch_failed",
-      );
+      expect(a.exhaustEmbedding).not.toHaveBeenCalled();
       expect(a.embedAssets).not.toHaveBeenCalled();
     });
   }, 60000);

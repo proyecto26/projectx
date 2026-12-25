@@ -1,36 +1,73 @@
 import type { ProductDto } from "@projectx/models";
 import { SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { Link, useNavigation, useSearchParams } from "react-router";
+import { type ReactNode, useEffect, useRef } from "react";
+import {
+  Link,
+  useLocation,
+  useNavigation,
+  useSearchParams,
+} from "react-router";
 import { BuyerProduct } from "./BuyerProduct";
 
-type CatalogProps = {
+export type CatalogProps = {
+  /** The search or the category by default */
+  title?: string;
+  /** What the products are compared with, for searches by photo or product */
+  subject?: ReactNode;
+  /** Nothing was searched, and `subject` says what to do */
+  waiting?: boolean;
+  loadingText?: string;
   products: ProductDto[];
   categories: string[];
   failed: boolean;
+  failure?: string;
   loading: boolean;
-  retry: () => void;
+  /** Without it, trying again wouldn't help */
+  retry?: () => void;
   more: boolean;
+  /** The last "show more" failed; what was loaded is still good */
+  moreFailed: boolean;
   loadingMore: boolean;
   loadMore: () => void;
   total: number;
+  /** More products than `total` may match */
+  totalIsCapped?: boolean;
+  /** Products are ordered by likeness, and `total` doesn't count matches */
+  ranked?: boolean;
+  /** Search answered without its ranking */
+  degraded?: boolean;
 };
 
+/** A list this short came in one page, and its total says it all */
+const PAGE_SIZE = 12;
+
 export function MarketplacePage({
+  title,
+  subject,
+  waiting,
+  loadingText = "Loading products…",
   products,
   categories,
   failed,
+  failure = "Couldn’t load products.",
   loading,
   retry,
   more,
+  moreFailed,
   loadingMore,
   loadMore,
   total,
+  totalIsCapped,
+  ranked,
+  degraded,
 }: CatalogProps) {
   const [params, setParams] = useSearchParams();
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const progress = useRef<HTMLOutputElement>(null);
+  const askedForMore = useRef(false);
   const category = params.get("category") || "";
-  const query = params.get("search");
+  const query = params.get("search")?.trim();
   const sort = params.get("sort") || "";
   const navigation = useNavigation();
   const pending = loading || navigation.location?.pathname === "/marketplace";
@@ -42,6 +79,20 @@ export function MarketplacePage({
     wide.addEventListener("change", dismiss);
     return () => wide.removeEventListener("change", dismiss);
   }, []);
+  // The button leaves with the last page, and would take the focus with it
+  useEffect(() => {
+    if (more || !askedForMore.current) return;
+    askedForMore.current = false;
+    if (document.activeElement === document.body)
+      progress.current?.focus({ preventScroll: true });
+  }, [more]);
+  const { key: visit, state } = useLocation();
+  const focusResults = state?.focusResults === true;
+  // Picking or removing a photo leaves its button behind
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per visit
+  useEffect(() => {
+    if (focusResults) heading.current?.focus({ preventScroll: true });
+  }, [visit, focusResults]);
   function change(key: string, value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -54,6 +105,7 @@ export function MarketplacePage({
       (a, b) =>
         (a.estimatedPrice - b.estimatedPrice) * (sort === "asc" ? 1 : -1),
     );
+  const count = `${total}${totalIsCapped ? "+" : ""}`;
   const filters = (
     <div className="grid gap-1">
       {["", ...categories.filter(Boolean)].map((name) => (
@@ -76,14 +128,23 @@ export function MarketplacePage({
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3 md:mb-6">
         <div className="flex w-full min-w-0 items-baseline justify-between gap-3 md:w-auto md:flex-1 md:justify-start">
-          <h1 className="font-extrabold text-2xl tracking-tight [overflow-wrap:anywhere] md:text-3xl">
-            {query ? "Results for “" + query + "”" : category || "All products"}
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="font-extrabold text-2xl tracking-tight outline-none! [overflow-wrap:anywhere] md:text-3xl"
+          >
+            {title ??
+              (query
+                ? "Results for “" + query + "”"
+                : category || "All products")}
           </h1>
-          {!failed && !pending && (
-            <span className="shrink-0 text-(--muted-foreground) text-sm">
-              {total} {total === 1 ? "item" : "items"}
-            </span>
-          )}
+          <output className="shrink-0 text-(--muted-foreground) text-sm">
+            {!failed &&
+              !pending &&
+              !waiting &&
+              !ranked &&
+              `${count} ${total === 1 ? "item" : "items"}`}
+          </output>
         </div>
         <button
           type="button"
@@ -124,6 +185,7 @@ export function MarketplacePage({
         </div>
         {filters}
       </dialog>
+      {subject}
       <div className="grid gap-8 lg:grid-cols-[210px_minmax(0,1fr)]">
         <aside className="hidden lg:block">
           <h2 className="mb-3 font-bold">Categories</h2>
@@ -131,24 +193,55 @@ export function MarketplacePage({
         </aside>
         <section aria-label="Products" aria-busy={pending} className="min-w-0">
           {pending ? (
-            <output>Loading products…</output>
+            <output>{loadingText}</output>
           ) : (
             <>
               {failed && (
                 <div role="alert" className="mb-4">
-                  Couldn’t load products.{" "}
+                  {failure}{" "}
+                  {retry && (
+                    <button
+                      type="button"
+                      className="min-h-11 font-bold underline"
+                      onClick={retry}
+                    >
+                      Try again
+                    </button>
+                  )}
+                </div>
+              )}
+              {degraded && !failed && (
+                <div className="mb-4 flex flex-wrap items-center gap-x-3 rounded-lg bg-(--muted) px-3 py-1 text-sm">
+                  <output>
+                    Search is limited right now, so some matches may be missing.
+                  </output>
                   <button
                     type="button"
                     className="min-h-11 font-bold underline"
-                    onClick={retry}
+                    aria-disabled={loadingMore}
+                    onClick={() => {
+                      if (loadingMore) return;
+                      // This notice goes away when search is back
+                      heading.current?.focus({ preventScroll: true });
+                      retry?.();
+                    }}
                   >
-                    Try again
+                    {loadingMore ? "Searching…" : "Try again"}
                   </button>
                 </div>
               )}
-              {!failed && !visible.length && (
+              {!failed && !waiting && !visible.length && !more && (
                 <div className="py-16 text-center">
                   <h2 className="mb-4 font-bold text-xl">No products found</h2>
+                  {(query || subject) && category && (
+                    <button
+                      type="button"
+                      className="mx-auto mb-2 block min-h-11 text-(--primary) underline"
+                      onClick={() => change("category", "")}
+                    >
+                      Search all categories
+                    </button>
+                  )}
                   <Link
                     to="/marketplace"
                     className="text-(--primary) underline"
@@ -167,16 +260,36 @@ export function MarketplacePage({
                   <BuyerProduct key={product.id} product={product} />
                 ))}
               </div>
-              {more && (
-                <button
-                  className="mx-auto mt-8 block min-h-11 rounded-xl border border-(--primary) px-8 font-semibold text-(--primary)"
-                  type="button"
-                  disabled={loadingMore}
-                  onClick={loadMore}
-                >
-                  {loadingMore ? "Loading…" : "Show more products"}
-                </button>
-              )}
+              <div className="mt-8 text-center text-sm">
+                <output ref={progress} tabIndex={-1}>
+                  {more && !ranked
+                    ? `Showing ${visible.length} of ${count} products`
+                    : (more || visible.length > PAGE_SIZE) &&
+                      (more || totalIsCapped
+                        ? `Showing the best ${visible.length} matches`
+                        : `Showing all ${visible.length} products`)}
+                </output>
+                {moreFailed && <p role="alert">Couldn’t load more products.</p>}
+                {more && (
+                  <button
+                    className="mx-auto mt-3 block min-h-11 rounded-xl border border-(--primary) px-8 font-semibold text-(--primary) text-base"
+                    type="button"
+                    // Not `disabled`, which would drop the keyboard focus
+                    aria-disabled={loadingMore}
+                    onClick={() => {
+                      if (loadingMore) return;
+                      askedForMore.current = true;
+                      loadMore();
+                    }}
+                  >
+                    {loadingMore
+                      ? "Loading…"
+                      : moreFailed
+                        ? "Try again"
+                        : "Show more products"}
+                  </button>
+                )}
+              </div>
             </>
           )}
         </section>

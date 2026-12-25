@@ -65,3 +65,32 @@ it("does not publish without a version or to a different content key", async () 
   }
   expect(send).toHaveBeenCalledTimes(2);
 });
+it("pages through its own published objects and deletes nothing else", async () => {
+  const { store, send } = setup();
+  const LastModified = new Date("2026-12-01T00:00:00Z");
+  const published = `assets/1-1-${"0".repeat(64)}.png`;
+  const Contents = [
+    { Key: published, LastModified },
+    { Key: "assets/readme.txt", LastModified },
+  ];
+  send
+    .mockResolvedValueOnce({ Contents, IsTruncated: true })
+    .mockResolvedValueOnce({ IsTruncated: false })
+    .mockResolvedValueOnce({});
+  await expect(store.listPublished(null)).resolves.toEqual({
+    objects: [{ key: published, modifiedAt: LastModified }],
+    next: "assets/readme.txt",
+  });
+  await expect(store.listPublished("assets/readme.txt")).resolves.toEqual({
+    objects: [],
+    next: null,
+  });
+  expect(send.mock.calls[1]?.[0].input).toMatchObject({
+    Prefix: "assets/",
+    StartAfter: "assets/readme.txt",
+  });
+  for (const other of [key, "assets/readme.txt", "assets/"])
+    await expect(store.deletePublished(other)).rejects.toThrow("Invalid");
+  await store.deletePublished(published);
+  expect(send).toHaveBeenCalledTimes(3);
+});

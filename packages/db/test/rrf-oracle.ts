@@ -7,6 +7,7 @@ export async function exactProducts(pool: Pool, options: ProductSearchOptions) {
   const { rows } = await pool.query<{
     id: number;
     category: string | null;
+    price: number;
     license: string | null;
     colors: string[];
     fts: number | null;
@@ -23,9 +24,9 @@ export async function exactProducts(pool: Pool, options: ProductSearchOptions) {
         websearch_to_tsquery('product_search', $1) AS query
       FROM product p WHERE p.status = 'Available'
     )
-    SELECT d.id, d.category, d.license, a.colors,
+    SELECT d.id, d.category, d.estimated_price::float8 AS price, d.license, a.colors,
       CASE WHEN document @@ query THEN ts_rank_cd(document, query)::float8 END AS fts,
-      1 - ((d.name || ' ' || coalesce(d.description,'')) <-> $1) AS trigram,
+      1 - ((d.name || ' ' || coalesce(d.description,'')) <->>> $1) AS trigram,
       a.id AS "assetId", a.ingest_generation AS generation, a.storage_key AS "storageKey",
       1 - (e.embedding <=> $2::halfvec(768)) AS cosine
     FROM documents d
@@ -43,19 +44,29 @@ export async function exactProducts(pool: Pool, options: ProductSearchOptions) {
     (row) =>
       (!options.categories?.length ||
         options.categories.some((c) => c === row.category)) &&
+      row.price >= (options.minPrice ?? 0) &&
+      row.price <= (options.maxPrice ?? Number.POSITIVE_INFINITY) &&
       (!options.licenses?.length ||
         options.licenses.some((l) => l === row.license)) &&
       (!options.colors?.length ||
         options.colors.some((c) => row.colors?.includes(c))),
   );
   const source = eligible.some((r) => r.fts !== null) ? "fts" : "trigram";
+  const minTrigram = Math.max(
+    Math.max(...eligible.map((r) => r.trigram)) / 2,
+    options.vector ? 0.25 : 0,
+  );
   const vectors = eligible
     .filter(
       (r) => r.cosine !== null && r.cosine >= (options.minSimilarity ?? -1),
     )
     .sort((a, b) => Number(b.cosine) - Number(a.cosine) || a.id - b.id);
   const words = eligible
-    .filter((r) => (source === "fts" ? r.fts !== null : r.trigram > 0))
+    .filter((r) =>
+      source === "fts"
+        ? r.fts !== null
+        : r.trigram > 0 && r.trigram >= minTrigram,
+    )
     .sort((a, b) => Number(b[source]) - Number(a[source]) || a.id - b.id);
 
   function rank(cap: number) {

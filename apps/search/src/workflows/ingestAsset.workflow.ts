@@ -23,11 +23,10 @@ export type Publication =
   | { kind: "stored"; generation: number; profileId: number }
   | { kind: "skipped" | "failed" };
 
-const { beginEmbedding, beginRepair, exhaustEmbedding } =
-  proxyActivities<ActivitiesService>({
-    startToCloseTimeout: "60s",
-    retry: { maximumAttempts: 3 },
-  });
+const { beginEmbedding, beginRepair } = proxyActivities<ActivitiesService>({
+  startToCloseTimeout: "60s",
+  retry: { maximumAttempts: 3 },
+});
 const { stageAndHash } = proxyActivities<{
   stageAndHash: ReturnType<typeof createStageAndHash>;
 }>({
@@ -43,7 +42,11 @@ function validId(n: number) {
 
 /** Reconciliation starts ingest-<assetId> with the same fence and signal. */
 export async function ingestAsset(
-  input: Fence & { repairProfileId?: number },
+  input: Fence & {
+    repairProfileId?: number;
+    /** Background work waits in the bulk queue, behind interactive requests */
+    lane?: "bulk";
+  },
 ): Promise<void> {
   if (
     !validId(input?.assetId) ||
@@ -69,13 +72,15 @@ export async function ingestAsset(
     return requested > generation;
   };
   const next = () =>
-    continueAsNew<typeof ingestAsset>({ assetId, generation: requested });
+    continueAsNew<typeof ingestAsset>({
+      assetId,
+      generation: requested,
+      ...(input.lane && { lane: input.lane }),
+    });
   if (superseded()) return next();
 
   const fence = { assetId, generation };
   const dispatchId = currentDispatchId();
-  // The embedding loop owns exhaustion once publication hands off the work.
-  let publishing = true;
   try {
     const included =
       input.repairProfileId !== undefined
@@ -99,12 +104,14 @@ export async function ingestAsset(
         );
       generation = publication.generation;
       if (superseded()) return next();
-      publishing = false;
       await embedInDispatch(
         {
           items: [{ assetId, generation }],
           profileId: publication.profileId,
-          lane: input.repairProfileId !== undefined ? "bulk" : "interactive",
+          lane:
+            input.repairProfileId !== undefined
+              ? "bulk"
+              : (input.lane ?? "interactive"),
         },
         dispatchId,
         superseded,
@@ -117,10 +124,9 @@ export async function ingestAsset(
     )
       throw error;
     if (superseded()) return next();
-    if (publishing) {
-      await exhaustEmbedding([fence], dispatchId, "dispatch_failed");
-      if (superseded()) return next();
-    }
+    // A publication that failed here met an outage or a restart, because
+    // stageAndHash records the failures of the image itself. The asset keeps
+    // its deadline, so repair retries it until its attempts run out.
     throw error;
   }
   if (superseded()) return next();

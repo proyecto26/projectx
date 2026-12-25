@@ -4,7 +4,11 @@ import { crc32 } from "node:zlib";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 
-import { inspectStagedImage, MAX_BLOB_BYTES } from "../src/ingestion";
+import {
+  inspectImageHeader,
+  inspectStagedImage,
+  MAX_BLOB_BYTES,
+} from "../src/ingestion";
 import { ImageDecodeError } from "../src/lib/embedder";
 import { assertDecodableSize, MAX_IMAGE_PIXELS } from "../src/lib/image-guard";
 
@@ -134,6 +138,25 @@ describe("inspectStagedImage", () => {
     });
   });
 
+  it("rejects an animated PNG, which sharp reads as a still one", async () => {
+    const still = await image().png().toBuffer();
+    const chunk = Buffer.alloc(20);
+    chunk.writeUInt32BE(8);
+    chunk.write("acTL", 4, "latin1");
+    chunk.writeUInt32BE(2, 8);
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, 16)), 16);
+    // After the signature and the 25 bytes of the header chunk
+    const bytes = Buffer.concat([
+      still.subarray(0, 33),
+      chunk,
+      still.subarray(33),
+    ]);
+    expect((await sharp(bytes).metadata()).pages).toBeUndefined();
+    await expect(inspectImageHeader(bytes)).rejects.toMatchObject({
+      code: "unsupported_image",
+    });
+  });
+
   it("rejects a readable header without decodable pixels", async () => {
     const bytes = await image().png().toBuffer();
     const truncated = bytes.subarray(0, bytes.length - 20);
@@ -141,6 +164,16 @@ describe("inspectStagedImage", () => {
     await expect(inspectStagedImage(truncated)).rejects.toMatchObject({
       code: "decode_failed",
     });
+    // Nor does the header check decode it
+    await expect(inspectImageHeader(truncated)).resolves.toEqual({
+      contentType: "image/png",
+      ext: "png",
+      width: 8,
+      height: 5,
+    });
+    await expect(
+      inspectImageHeader(bytes.subarray(0, 20)),
+    ).rejects.toMatchObject({ code: "decode_failed" });
   });
 
   it("rejects unsupported content and images over the byte or pixel budget", async () => {

@@ -10,13 +10,16 @@ import {
 import { saveCookie } from "../../utils";
 import { ShoppingCartDrawer } from "../drawers";
 import { MobileSearch } from "./MobileSearch";
+import { PhotoSearchButton } from "./PhotoSearchButton";
 
 export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
   const { pathname } = useLocation();
   const compact = useMatch("/profile");
 
   const [params] = useSearchParams();
-  const search = useMatch("/marketplace") ? (params.get("search") ?? "") : "";
+  const catalog = useMatch("/marketplace");
+  const search = catalog ? (params.get("search") ?? "") : "";
+  const category = catalog && params.get("category");
   function toggle() {
     const root = document.documentElement;
     const next = root.dataset.theme === "dark" ? "light" : "dark";
@@ -46,6 +49,9 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
             action="/marketplace"
             className="relative mx-auto hidden max-w-xl flex-1 md:block"
           >
+            {category && (
+              <input type="hidden" name="category" value={category} />
+            )}
             <Search
               size={19}
               aria-hidden
@@ -58,8 +64,9 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
               name="search"
               aria-label="Search products"
               placeholder="Search products"
-              className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground)"
+              className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground) has-[~button]:pr-12"
             />
+            <PhotoSearchButton className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)" />
           </Form>
         )}
         <MobileSearch key={pathname} compact={!!compact} desktop={!!compact} />

@@ -1,51 +1,15 @@
 // Build web first, then run node --test apps/web/mobile-search.test.mjs.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { createInterface } from "node:readline";
 import test from "node:test";
 import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
+import { startWeb } from "./start-web.mjs";
 
 const buyer = { id: 1, email: "buyer@example.test" };
 const secret = randomUUID();
-
-async function startWeb(t, api) {
-  const web = spawn(
-    process.execPath,
-    ["node_modules/@react-router/serve/bin.cjs", "build/server/index.js"],
-    {
-      cwd: import.meta.dirname,
-      stdio: ["ignore", "pipe", "inherit"],
-      env: {
-        HOST: "127.0.0.1",
-        NODE_ENV: "development",
-        ENVIRONMENT: "development",
-        SESSION_SECRET: secret,
-        AUTH_API_URL: api,
-        ORDER_API_URL: api,
-        PRODUCT_API_URL: api,
-        STRIPE_PUBLISHABLE_KEY: "pk_test_disabled",
-      },
-    },
-  );
-  t.after(() => {
-    web.kill();
-  });
-  const lines = createInterface({ input: web.stdout });
-  for await (const line of lines) {
-    const port = line.match(
-      /\[react-router-serve\] http:\/\/localhost:(\d+)/,
-    )?.[1];
-    if (port) {
-      web.stdout.resume();
-      return `http://127.0.0.1:${port}`;
-    }
-  }
-  throw new Error("Could not start the built web app");
-}
 
 test("mobile search", { timeout: 90000 }, async (t) => {
   const golf = {
@@ -78,7 +42,13 @@ test("mobile search", { timeout: 90000 }, async (t) => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const origin = await startWeb(t, `http://127.0.0.1:${server.address().port}`);
+  const origin = await startWeb(
+    t,
+    `http://127.0.0.1:${server.address().port}`,
+    {
+      SESSION_SECRET: secret,
+    },
+  );
   const engine = process.env.SEARCH_BROWSER ?? "chromium";
   const browser = await (engine === "webkit" ? webkit : chromium).launch({
     executablePath:
@@ -94,6 +64,63 @@ test("mobile search", { timeout: 90000 }, async (t) => {
   const cookie = (await storage.commitSession(session))
     .split(";")[0]
     .slice("__auth=".length);
+  for (const width of [390, 1440]) {
+    await t.test(`shared storefront header at ${width}px`, async () => {
+      const page = await browser.newPage({
+        viewport: { width, height: 820 },
+        hasTouch: width < 768,
+        reducedMotion: "reduce",
+      });
+      page.setDefaultTimeout(4500);
+      const header = page.locator("header");
+      const readHeader = async (path) => {
+        await page.goto(origin + path, { waitUntil: "networkidle" });
+        assert.equal(await header.count(), 1, path);
+        const brand = header.getByRole("link", {
+          name: "ProjectX",
+          exact: true,
+        });
+        assert.equal(await brand.getAttribute("href"), "/marketplace");
+        return header.evaluate((el) => ({
+          height: el.offsetHeight,
+          controls: Array.from(el.querySelectorAll("a,button,input"))
+            .filter((item) => item.getClientRects().length)
+            .map(
+              (item) =>
+                item.getAttribute("aria-label") || item.textContent.trim(),
+            ),
+          background: getComputedStyle(el.parentElement).backgroundImage,
+        }));
+      };
+      const home = await readHeader("/marketplace");
+      assert.deepEqual(await readHeader("/login"), home);
+      if (process.env.HEADER_CAPTURE)
+        await page.screenshot({
+          path: `${process.env.HEADER_CAPTURE}-${width}.png`,
+        });
+      const email = page.locator('main input[type="email"]');
+      await email.fill("buyer@example.test");
+      if (width < 768) {
+        await header.getByRole("button", { name: "Open search" }).tap();
+        await header.getByRole("button", { name: "Close search" }).tap();
+      } else {
+        await header.getByRole("searchbox").fill("golf");
+      }
+      assert.equal(await email.inputValue(), "buyer@example.test");
+      for (const path of ["/terms", "/privacy", "/credits", "/missing-page"])
+        assert.deepEqual(await readHeader(path), home, path);
+      await page
+        .context()
+        .addCookies([{ name: "__auth", value: cookie, url: origin }]);
+      await readHeader("/order/1/confirmation");
+      assert.ok(
+        await header
+          .getByRole("button", { name: "Account", exact: true })
+          .isVisible(),
+      );
+      await page.close();
+    });
+  }
   for (const width of [320, 390, 1440]) {
     await t.test(`${width}px`, async () => {
       const page = await browser.newPage({

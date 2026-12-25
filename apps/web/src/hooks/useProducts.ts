@@ -1,40 +1,31 @@
 import type { ProductDto } from "@projectx/models";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import axios from "axios";
+import type { CatalogPage } from "@/types/catalog";
 
 const PRODUCTS_QUERY_KEY = "products";
 const MAX_RETRY_ATTEMPTS = 3;
 
-type ProductsResponse = {
-  products: ProductDto[];
-  total: number;
-};
-
 export const useProducts = ({
   initialData = [] as ProductDto[],
   category,
-  search,
-
   total,
   enabled = true,
 }: {
   initialData?: ProductDto[];
   category?: string;
-  search?: string;
-
   total?: number;
   enabled?: boolean;
 }) => {
-  return useInfiniteQuery<ProductsResponse>({
-    queryKey: [PRODUCTS_QUERY_KEY, category, search],
+  return useInfiniteQuery<CatalogPage>({
+    queryKey: [PRODUCTS_QUERY_KEY, category],
     queryFn: async ({ pageParam = 1 }) => {
       const params = new URLSearchParams();
       params.set("page", String(pageParam));
 
       if (category) params.set("category", category);
-      if (search) params.set("search", search);
 
-      const response = await axios.get<ProductsResponse>(
+      const response = await axios.get<CatalogPage>(
         `/catalog-page?${params.toString()}`,
       );
       return response.data;

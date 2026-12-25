@@ -11,6 +11,11 @@ import {
 } from "@nestjs/common";
 import type { Embedder } from "@projectx/embeddings";
 
+import {
+  type ClosableResponse,
+  checkStillWanted,
+  clientGone,
+} from "../common/client-gone";
 import { Limiter, LimiterFullError } from "../common/limiter";
 import { ProfileService } from "../embedder/profile.service";
 import { EMBEDDER } from "../embedder/tokens";
@@ -21,15 +26,6 @@ export const MAX_TEXT_BYTES = 2048;
 export const MAX_TEXT_WAITING = 16;
 /** A query waits at most this long; a search past it is no longer useful */
 export const TEXT_QUERY_DEADLINE_MS = 5_000;
-
-/**
- * The part of the HTTP response the controller reads. The response, not the
- * request: a request emits "close" as soon as its body is read.
- */
-export type ClosableResponse = {
-  readonly writableFinished: boolean;
-  once(event: "close", listener: () => void): unknown;
-};
 
 export type EmbedTextResponse = {
   vectors: number[][];
@@ -62,19 +58,14 @@ export class TextController {
   ): Promise<EmbedTextResponse> {
     const texts = parseTexts(body);
     const started = performance.now();
-    const gone = new AbortController();
-    response?.once("close", () => {
-      if (!response.writableFinished)
-        gone.abort(new Error("The client went away"));
-    });
     const deadline = AbortSignal.timeout(this.deadlineMs);
-    const signal = AbortSignal.any([deadline, gone.signal]);
+    const signal = AbortSignal.any([deadline, clientGone(response)]);
     let vectors: Float32Array[];
     try {
-      vectors = await this.serial.run(
-        () => this.embedder.embedQueries(texts),
-        signal,
-      );
+      vectors = await this.serial.run(async () => {
+        await checkStillWanted(signal);
+        return this.embedder.embedQueries(texts);
+      }, signal);
     } catch (error) {
       if (error instanceof LimiterFullError) {
         throw new ServiceUnavailableException(

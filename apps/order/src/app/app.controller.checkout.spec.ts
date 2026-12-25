@@ -1,0 +1,121 @@
+import {
+  type ExecutionContext,
+  type INestApplication,
+  ValidationPipe,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Test } from "@nestjs/testing";
+import { JwtAuthGuard, setupAppSecurity } from "@projectx/core";
+import { OrderRepositoryService } from "@projectx/db";
+import { StripeService } from "@projectx/payment";
+import { ClientService } from "@proyecto26/temporal-workflows";
+import request from "supertest";
+import { AppController } from "./app.controller";
+import { AppService } from "./app.service";
+import { OrderService } from "./order/order.service";
+
+describe("checkout HTTP boundary", () => {
+  const origin = "https://qa.example.com";
+  const referenceId = "123e4567-e89b-12d3-a456-426614174000";
+  const order = {
+    referenceId,
+    items: [{ productId: 117, quantity: 1 }],
+    billingAddress: "",
+    shippingAddress: "",
+    paymentMethod: "",
+  };
+  const update = jest.fn();
+  const catalog = jest.fn();
+  const config: Record<string, unknown> = {
+    "app.allowedOrigins": [origin],
+    "app.environment": "production",
+    "temporal.taskQueue": "orders",
+  };
+  let app: INestApplication;
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [AppController],
+      providers: [
+        AppService,
+        {
+          provide: ConfigService,
+          useValue: { get: (key: string) => config[key] },
+        },
+        { provide: OrderService, useValue: {} },
+        { provide: StripeService, useValue: {} },
+        {
+          provide: OrderRepositoryService,
+          useValue: { findUnavailableProductIds: catalog },
+        },
+        {
+          provide: ClientService,
+          useValue: {
+            client: { workflow: { executeUpdateWithStart: update } },
+          },
+        },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate(ctx: ExecutionContext) {
+          ctx.switchToHttp().getRequest().user = {
+            id: 1,
+            email: "buyer@example.com",
+          };
+          return true;
+        },
+      })
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.useLogger(false);
+    setupAppSecurity(app);
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    await app.init();
+  });
+  beforeEach(() => {
+    config["payment.stripeSecretKey"] = "sk_test_fixture";
+    catalog.mockReset().mockResolvedValue([]);
+    update
+      .mockReset()
+      .mockResolvedValue({ orderId: 17, referenceId, clientSecret: "fixture" });
+  });
+  afterAll(() => app.close());
+  const post = () =>
+    request(app.getHttpServer()).post("/").set("Origin", origin);
+  it("allows only the exact browser origin and still accepts server requests", async () => {
+    const server = request(app.getHttpServer());
+    await server.options("/").expect(204);
+    await server
+      .options("/")
+      .set("Origin", origin)
+      .expect(204)
+      .expect("Access-Control-Allow-Origin", origin);
+    await server
+      .post("/")
+      .set("Origin", origin + ".invalid")
+      .send(order)
+      .expect(403);
+    expect(catalog).not.toHaveBeenCalled();
+    await post().send(order).expect(201);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+  it("rejects malformed input before checking inventory", async () => {
+    await post()
+      .send({ ...order, items: [{ quantity: 1 }] })
+      .expect(400);
+    expect(catalog).not.toHaveBeenCalled();
+  });
+  it("does not start a workflow if the catalog fails or payments are disabled", async () => {
+    catalog.mockRejectedValueOnce(new Error("database unavailable"));
+    await post().send(order).expect(503);
+    config["payment.stripeSecretKey"] = "sk_test_disabled";
+    await post().send(order).expect(503);
+    expect(update).not.toHaveBeenCalled();
+  });
+});

@@ -1,14 +1,47 @@
 import { Prisma } from "../../../generated/prisma/client";
+import type { PrismaService } from "../prisma.service";
 import type { SearchFilters } from "./search-repository.service";
+
+/** statement_timeout of a search transaction */
+export const SEARCH_STATEMENT_TIMEOUT = "5s";
+
+/** Runs the queries of a search in one transaction with a bounded wait */
+export function searchTransaction<T>(
+  prisma: PrismaService,
+  work: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRawUnsafe(
+        `SET LOCAL statement_timeout = '${SEARCH_STATEMENT_TIMEOUT}'`,
+      );
+      return work(tx);
+    },
+    { timeout: 6_000 },
+  );
+}
 
 // All branches filter before ranking. A color requires a current thumbnail,
 // but a lexical match does not require its embedding to be ready.
-function eligible({ categories, licenses, colors }: SearchFilters) {
+function eligible({
+  categories,
+  licenses,
+  colors,
+  minPrice,
+  maxPrice,
+  excludeProductId,
+}: SearchFilters) {
   const predicates = [Prisma.sql`p.status = 'Available'`];
+  if (excludeProductId !== undefined)
+    predicates.push(Prisma.sql`p.id <> ${excludeProductId}`);
   if (categories?.length)
     predicates.push(Prisma.sql`p.category = ANY(${categories}::text[])`);
   if (licenses?.length)
     predicates.push(Prisma.sql`p.license = ANY(${licenses}::text[])`);
+  if (minPrice !== undefined)
+    predicates.push(Prisma.sql`p.estimated_price >= ${minPrice}::numeric`);
+  if (maxPrice !== undefined)
+    predicates.push(Prisma.sql`p.estimated_price <= ${maxPrice}::numeric`);
   if (colors?.length)
     predicates.push(Prisma.sql`EXISTS (
     SELECT 1 FROM product_asset link JOIN asset image ON image.id = link.asset_id
@@ -17,6 +50,25 @@ function eligible({ categories, licenses, colors }: SearchFilters) {
       AND image.colors && ${colors}::text[]
   )`);
   return Prisma.join(predicates, " AND ");
+}
+
+/** The link of a product to its current, searchable thumbnail */
+const CURRENT_THUMBNAIL = Prisma.sql`
+  pa.role = 'thumbnail' AND pa.source_image_url = p.image_url
+  AND e.ingest_generation = a.ingest_generation
+  AND a.status = 'embedded' AND a.deleted_at IS NULL`;
+
+/** One row for an existing product, with a null embedding until it is indexed */
+export function productEmbedding(productId: number, profileId: number) {
+  return Prisma.sql`
+    SELECT (
+      SELECT e.embedding::text
+      FROM product_asset pa
+      JOIN asset a ON a.id = pa.asset_id
+      JOIN asset_embedding e ON e.asset_id = a.id AND e.profile_id = ${profileId}
+      WHERE pa.product_id = p.id AND ${CURRENT_THUMBNAIL}
+    ) AS embedding
+    FROM product p WHERE p.id = ${productId}`;
 }
 
 // uq_product_asset_thumbnail and (asset_id, profile_id) give at most one score per product.
@@ -34,34 +86,47 @@ export function vectorProducts(
       JOIN product_asset pa ON pa.product_id = p.id
       JOIN asset a ON a.id = pa.asset_id
       JOIN asset_embedding e ON e.asset_id = a.id AND e.profile_id = ${profileId}
-      WHERE ${eligible(filters)}
-        AND pa.role = 'thumbnail' AND pa.source_image_url = p.image_url
-        AND e.ingest_generation = a.ingest_generation
-        AND a.status = 'embedded' AND a.deleted_at IS NULL
+      WHERE ${eligible(filters)} AND ${CURRENT_THUMBNAIL}
     ) candidates
     WHERE similarity >= ${filters.minSimilarity ?? -1}
     ORDER BY similarity DESC, "productId"
     LIMIT ${limit}`;
 }
 
+/** Weaker matches than this share of the best one are noise */
+const TRIGRAM_CUTOFF = 0.5;
+/**
+ * RRF gives a weak guess the same say as a good vector match, so with vectors
+ * only close spellings count. Alone, a weak guess is better than nothing.
+ */
+const TRIGRAM_FLOOR_WITH_VECTORS = 0.25;
+
+/**
+ * Scores a product by the words that look most like the query, so a long
+ * description doesn't hide them.
+ */
 export function trigramProducts(
   text: string,
   filters: SearchFilters,
   limit: number,
   fallback = false,
+  floor = 0,
 ) {
   // Keep the KNN ordering inside the cutoff. Resolve ties at the boundary by id.
   return Prisma.sql`
-    SELECT "productId", 1 - distance AS trigram FROM (
-      SELECT p.id AS "productId", p.search_text <-> ${text} AS distance
-      FROM product p
-      WHERE ${eligible(filters)}
-        ${fallback ? Prisma.sql`AND NOT EXISTS (SELECT FROM fts) AND (p.search_text <-> ${text}) < 1` : Prisma.empty}
-      ORDER BY distance FETCH FIRST ${limit} ROWS WITH TIES
-    ) nearest ORDER BY distance, "productId" LIMIT ${limit}`;
+    SELECT "productId", trigram FROM (
+      SELECT "productId", 1 - distance AS trigram, 1 - min(distance) OVER () AS best FROM (
+        SELECT p.id AS "productId", p.search_text <->>> ${text} AS distance
+        FROM product p
+        WHERE ${eligible(filters)}
+          ${fallback ? Prisma.sql`AND NOT EXISTS (SELECT FROM fts) AND (p.search_text <->>> ${text}) < 1` : Prisma.empty}
+        ORDER BY distance FETCH FIRST ${limit} ROWS WITH TIES
+      ) nearest
+    ) scored WHERE trigram >= GREATEST(best * ${TRIGRAM_CUTOFF}::float8, ${floor}::float8)
+    ORDER BY trigram DESC, "productId" LIMIT ${limit}`;
 }
 
-function lexicalProducts(text: string, filters: SearchFilters) {
+function lexicalProducts(text: string, filters: SearchFilters, floor: number) {
   return Prisma.sql`
     WITH fts AS (
       SELECT p.id AS "productId", ts_rank_cd(p.search_document, q.query) AS relevance
@@ -72,7 +137,7 @@ function lexicalProducts(text: string, filters: SearchFilters) {
     )
     SELECT "productId", relevance, 'fts' AS source FROM fts
     UNION ALL
-    SELECT "productId", trigram, 'trigram' FROM (${trigramProducts(text, filters, 200, true)}) fallback`;
+    SELECT "productId", trigram, 'trigram' FROM (${trigramProducts(text, filters, 200, true, floor)}) fallback`;
 }
 
 export function fusedProducts(
@@ -90,7 +155,7 @@ export function fusedProducts(
       FROM (${vector ?? emptyVector}) candidates
     ), lexical AS (
       SELECT *, (row_number() OVER (ORDER BY relevance DESC, "productId"))::int AS "lexicalRank"
-      FROM (${text ? lexicalProducts(text, filters) : emptyText}) candidates
+      FROM (${text ? lexicalProducts(text, filters, vector ? TRIGRAM_FLOOR_WITH_VECTORS : 0) : emptyText}) candidates
     )
     SELECT "productId", "assetId", generation, "storageKey", similarity,
            relevance AS "lexicalScore", source AS "lexicalSource", "vectorRank", "lexicalRank",
