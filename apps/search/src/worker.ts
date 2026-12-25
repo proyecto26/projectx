@@ -7,6 +7,7 @@ import { S3StagingStore } from "@projectx/embeddings/ingestion";
 import { ApplicationFailure } from "@temporalio/activity";
 import { ScheduleOverlapPolicy } from "@temporalio/client";
 import { ActivitiesService } from "./app/activities/activities.service";
+import { hostMatcher } from "./app/activities/download-origin";
 import { createStageAndHash } from "./app/activities/stage-and-hash";
 import { ConfigurationError, requireEnv } from "./config";
 
@@ -19,14 +20,17 @@ export function searchConfig(env: NodeJS.ProcessEnv) {
     throw new ConfigurationError("Invalid SEARCH_PROFILE_ID");
   if (Boolean(env.S3_ACCESS_KEY_ID) !== Boolean(env.S3_SECRET_ACCESS_KEY))
     throw new ConfigurationError("Incomplete S3 credentials");
+  const originHosts = (env.SEARCH_ORIGIN_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean);
+  // Retrying never fixes a bad wildcard, so report it as configuration
+  hostMatcher(originHosts);
   return {
     profileId: Number(id),
     address: required("TEMPORAL_HOST"),
     namespace: env.TEMPORAL_NAMESPACE || "default",
-    originHosts: (env.SEARCH_ORIGIN_HOSTS ?? "")
-      .split(",")
-      .map((h) => h.trim())
-      .filter(Boolean),
+    originHosts,
     storage: {
       region: required("S3_REGION"),
       bucket: required("S3_BUCKET"),

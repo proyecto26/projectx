@@ -72,6 +72,18 @@ describe("indexing worker", () => {
     expect(NativeConnection.connect).not.toHaveBeenCalled();
   });
 
+  it("reports a bad origin wildcard instead of retrying", async () => {
+    vi.stubEnv("SEARCH_ORIGIN_HOSTS", "huggingface.co,*.co");
+    const { service, findUniqueOrThrow } = setup();
+    service.onApplicationBootstrap();
+    expect(service.status).toEqual({
+      status: "not_configured",
+      reason: "Invalid origin host wildcard: *.co",
+    });
+    await service.beforeApplicationShutdown();
+    expect(findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
   it("polls nothing until the profile is registered, then drains on shutdown", async () => {
     const { service, worker, connection, findUniqueOrThrow } = setup();
     findUniqueOrThrow.mockRejectedValueOnce(new Error("not found"));
