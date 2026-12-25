@@ -6,6 +6,10 @@ import {
   BLOB_READ_TIMEOUT_MS,
   MAX_BLOB_BYTES,
 } from "@projectx/embeddings/ingestion";
+import { ConfigurationError } from "../../config";
+
+const MAX_REDIRECTS = 3;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const excluded = new BlockList();
 for (const [network, prefix] of [
@@ -69,34 +73,61 @@ function open(url: URL, signal: AbortSignal) {
   });
 }
 
+// "*.example.com" covers every subdomain and not example.com itself.
+export function hostMatcher(hostnames: readonly string[]) {
+  const exact = new Set<string>();
+  const suffixes: string[] = [];
+  for (const entry of hostnames) {
+    const host = entry.trim().toLowerCase();
+    if (!host.includes("*")) exact.add(host);
+    else if (/^\*(\.[a-z0-9-]+){2,}$/.test(host)) suffixes.push(host.slice(1));
+    else throw new ConfigurationError(`Invalid origin host wildcard: ${host}`);
+  }
+  return (host: string) =>
+    exact.has(host) || suffixes.some((suffix) => host.endsWith(suffix));
+}
+
 export function createOriginDownloader(hostnames: readonly string[]) {
-  const allowed = new Set(hostnames.map((h) => h.trim().toLowerCase()));
-  return async (
-    origin: string,
-    cancellation: AbortSignal,
-  ): Promise<Uint8Array> => {
-    cancellation.throwIfAborted();
-    const url = URL.parse(origin);
+  const isAllowed = hostMatcher(hostnames);
+  function approve(location: string, base?: URL) {
+    const url = URL.parse(location, base);
     if (
       !url ||
       url.protocol !== "https:" ||
       url.port ||
       url.username ||
       url.password ||
-      !allowed.has(url.hostname) ||
+      !isAllowed(url.hostname) ||
       isIPv4(url.hostname) ||
       url.hostname.startsWith("[") ||
       !url.hostname.includes(".") ||
-      url.hostname.endsWith(".")
+      url.hostname.split(".").includes("")
     )
       throw new OriginError("origin_denied");
+    return url;
+  }
+  return async (
+    origin: string,
+    cancellation: AbortSignal,
+  ): Promise<Uint8Array> => {
+    cancellation.throwIfAborted();
+    let url = approve(origin);
 
     const timeout = AbortSignal.timeout(BLOB_READ_TIMEOUT_MS);
     const signal = AbortSignal.any([timeout, cancellation]);
     let response: IncomingMessage | undefined;
     try {
-      response = await open(url, signal);
-      // Never follow redirects or decode compressed responses outside the byte budget.
+      for (let redirects = 0; ; redirects++) {
+        response = await open(url, signal);
+        if (!REDIRECT_STATUSES.has(response.statusCode ?? 0)) break;
+        // Redirect bodies are dropped unread, so only the image uses the byte budget.
+        response.destroy();
+        const { location } = response.headers;
+        if (!location || redirects === MAX_REDIRECTS)
+          throw new OriginError("fetch_failed");
+        url = approve(location, url);
+      }
+      // Never decode compressed responses outside the byte budget.
       if (response.statusCode !== 200) throw new OriginError("fetch_failed");
       const encoding = response.headers["content-encoding"];
       if (encoding && encoding !== "identity")

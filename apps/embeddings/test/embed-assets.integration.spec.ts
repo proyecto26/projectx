@@ -449,6 +449,21 @@ describe.skipIf(!process.env.S3_TEST_ENDPOINT)(
         await image.copyTo(destination);
         await image.copyTo(destination);
         expect(await store.get(destination)).toEqual(new Uint8Array(png));
+        // What the orphan sweep reads and deletes
+        const before = destination.replace(/-1-.*/, "-0");
+        const { objects } = await store.listPublished(before);
+        expect(objects[0]?.key).toBe(destination);
+        expect(Date.now() - Number(objects[0]?.modifiedAt)).toBeLessThan(
+          60_000,
+        );
+        const following = (await store.listPublished(destination)).objects[0];
+        expect(following?.key).not.toBe(destination);
+        await store.deletePublished(destination);
+        await store.deletePublished(destination);
+        expect((await store.listPublished(before)).objects[0]).toEqual(
+          following,
+        );
+        await image.copyTo(destination);
         expect(
           (
             await client.send(
@@ -535,11 +550,17 @@ describe("batch workflow across the search and embedding workers", () => {
       connection: env.nativeConnection,
       taskQueue: "search",
       workflowBundle,
-      activities: searchActivities(prisma, store, profileId, []),
+      activities: searchActivities(
+        prisma,
+        store,
+        profileId,
+        [],
+        async () => {},
+      ),
     });
   }
 
-  it("rejects stale repair profiles before scanning or claiming an asset", () => {
+  it("rejects stale repair profiles before scanning or claiming an asset", async () => {
     const activities = searchActivities(
       prisma,
       new S3StagingStore({
@@ -549,8 +570,9 @@ describe("batch workflow across the search and embedding workers", () => {
       }),
       profileId,
       [],
+      async () => {},
     );
-    expect(() => activities.repairPage(profileId + 1, 0)).toThrow(
+    await expect(activities.repairPage(profileId + 1, 0)).rejects.toThrow(
       "Unexpected repair profile",
     );
     expect(() =>

@@ -1,14 +1,44 @@
 import { Prisma } from "../../../generated/prisma/client";
+import type { PrismaService } from "../prisma.service";
 import type { SearchFilters } from "./search-repository.service";
+
+/** statement_timeout of a search transaction */
+export const SEARCH_STATEMENT_TIMEOUT = "5s";
+
+/** Runs the queries of a search in one transaction with a bounded wait */
+export function searchTransaction<T>(
+  prisma: PrismaService,
+  work: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRawUnsafe(
+        `SET LOCAL statement_timeout = '${SEARCH_STATEMENT_TIMEOUT}'`,
+      );
+      return work(tx);
+    },
+    { timeout: 6_000 },
+  );
+}
 
 // All branches filter before ranking. A color requires a current thumbnail,
 // but a lexical match does not require its embedding to be ready.
-function eligible({ categories, licenses, colors }: SearchFilters) {
+function eligible({
+  categories,
+  licenses,
+  colors,
+  minPrice,
+  maxPrice,
+}: SearchFilters) {
   const predicates = [Prisma.sql`p.status = 'Available'`];
   if (categories?.length)
     predicates.push(Prisma.sql`p.category = ANY(${categories}::text[])`);
   if (licenses?.length)
     predicates.push(Prisma.sql`p.license = ANY(${licenses}::text[])`);
+  if (minPrice !== undefined)
+    predicates.push(Prisma.sql`p.estimated_price >= ${minPrice}::numeric`);
+  if (maxPrice !== undefined)
+    predicates.push(Prisma.sql`p.estimated_price <= ${maxPrice}::numeric`);
   if (colors?.length)
     predicates.push(Prisma.sql`EXISTS (
     SELECT 1 FROM product_asset link JOIN asset image ON image.id = link.asset_id

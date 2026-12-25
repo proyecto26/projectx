@@ -6,7 +6,9 @@ import { Form, Link, useMatch, useSearchParams } from "react-router";
 type Match = { id: number; name: string };
 
 async function catalogMatches(params: URLSearchParams, signal: AbortSignal) {
-  const response = await fetch(`/catalog-page?${params}`, { signal });
+  const response = await fetch(`/catalog-search?suggest=1&${params}`, {
+    signal,
+  });
   if (!response.ok) throw new Error("Search unavailable");
   const { products }: { products: Match[] } = await response.json();
   return products.slice(0, 4);

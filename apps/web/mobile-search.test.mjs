@@ -1,51 +1,15 @@
 // Build web first, then run node --test apps/web/mobile-search.test.mjs.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { createInterface } from "node:readline";
 import test from "node:test";
 import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
+import { startWeb } from "./start-web.mjs";
 
 const buyer = { id: 1, email: "buyer@example.test" };
 const secret = randomUUID();
-
-async function startWeb(t, api) {
-  const web = spawn(
-    process.execPath,
-    ["node_modules/@react-router/serve/bin.cjs", "build/server/index.js"],
-    {
-      cwd: import.meta.dirname,
-      stdio: ["ignore", "pipe", "inherit"],
-      env: {
-        HOST: "127.0.0.1",
-        NODE_ENV: "development",
-        ENVIRONMENT: "development",
-        SESSION_SECRET: secret,
-        AUTH_API_URL: api,
-        ORDER_API_URL: api,
-        PRODUCT_API_URL: api,
-        STRIPE_PUBLISHABLE_KEY: "pk_test_disabled",
-      },
-    },
-  );
-  t.after(() => {
-    web.kill();
-  });
-  const lines = createInterface({ input: web.stdout });
-  for await (const line of lines) {
-    const port = line.match(
-      /\[react-router-serve\] http:\/\/localhost:(\d+)/,
-    )?.[1];
-    if (port) {
-      web.stdout.resume();
-      return `http://127.0.0.1:${port}`;
-    }
-  }
-  throw new Error("Could not start the built web app");
-}
 
 test("mobile search", { timeout: 90000 }, async (t) => {
   const golf = {
@@ -78,7 +42,13 @@ test("mobile search", { timeout: 90000 }, async (t) => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const origin = await startWeb(t, `http://127.0.0.1:${server.address().port}`);
+  const origin = await startWeb(
+    t,
+    `http://127.0.0.1:${server.address().port}`,
+    {
+      SESSION_SECRET: secret,
+    },
+  );
   const engine = process.env.SEARCH_BROWSER ?? "chromium";
   const browser = await (engine === "webkit" ? webkit : chromium).launch({
     executablePath:

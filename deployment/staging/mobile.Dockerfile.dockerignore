@@ -5,8 +5,10 @@
 !turbo.json
 !tsconfig*.json
 !apps/auth/
+!apps/embeddings/
 !apps/order/
 !apps/product/
+!apps/search/
 !apps/web/
 **/.react-router
 !packages/

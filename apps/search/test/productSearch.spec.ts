@@ -1,0 +1,178 @@
+import type {
+  ProductSearchHit,
+  SearchRepositoryService,
+  SearchSessionInput,
+  SearchSessionService,
+} from "@projectx/db";
+import type { ProductDto } from "@projectx/models";
+import { describe, expect, it, vi } from "vitest";
+import { ProductSearchService } from "../src/app/products/product-search.service";
+
+const ranked = (count: number): ProductSearchHit[] =>
+  Array.from({ length: count }, (_, i) => ({
+    productId: i + 1,
+    score: 1 / (61 + i),
+    vectorRank: null,
+    lexicalRank: i + 1,
+    similarity: null,
+    lexicalScore: 0.5,
+    lexicalSource: "fts",
+    assetId: null,
+    generation: null,
+    storageKey: null,
+  }));
+
+function setup(results = ranked(30), removed: number[] = []) {
+  const stored = new Map<string, SearchSessionInput>();
+  const repository = { searchProducts: vi.fn(async () => results) };
+  const sessions = {
+    create: vi.fn(async (session: SearchSessionInput) => {
+      const id = `00000000-0000-4000-8000-${String(stored.size).padStart(12, "0")}`;
+      stored.set(id, session);
+      return id;
+    }),
+    find: vi.fn(async (id: string) => stored.get(id) ?? null),
+    currentProducts: vi.fn(async (hits: ProductSearchHit[]) =>
+      hits
+        .filter((hit) => !removed.includes(hit.productId))
+        .map((hit) => ({ hit, product: { id: hit.productId } as ProductDto })),
+    ),
+  };
+  const service = new ProductSearchService(
+    repository as unknown as SearchRepositoryService,
+    sessions as unknown as SearchSessionService,
+    "s".repeat(32),
+  );
+  const live = new AbortController().signal;
+  return {
+    repository,
+    sessions,
+    stored,
+    search: (
+      request: Parameters<ProductSearchService["search"]>[0],
+      signal = live,
+    ) => service.search(request, signal),
+  };
+}
+
+const failure = (status: number, code: string) => ({
+  status,
+  response: { statusCode: status, code },
+});
+
+describe("product search", () => {
+  it("pages one ranking without searching again", async () => {
+    const { search, repository, sessions } = setup();
+    const seen: number[] = [];
+    let page = await search({ q: "vase", limit: 12 });
+    expect(page).toMatchObject({
+      mode: "lexical",
+      degraded: false,
+      partial: false,
+      totalEstimate: 30,
+      totalIsCapped: false,
+      removedSinceSearch: 0,
+      timings: { embedMs: null },
+    });
+    for (;;) {
+      expect(page.scores.map((s) => s.productId)).toEqual(
+        page.products.map((p) => p.id),
+      );
+      seen.push(...page.products.map((p) => p.id));
+      if (!page.cursor) break;
+      page = await search({ cursor: page.cursor, limit: 10 });
+    }
+    expect(seen).toEqual(ranked(30).map((hit) => hit.productId));
+    expect(repository.searchProducts).toHaveBeenCalledTimes(1);
+    expect(sessions.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts the products dropped from each page and keeps the total", async () => {
+    const { search } = setup(ranked(15), [2, 13, 14, 15]);
+    const first = await search({ q: "vase" });
+    expect(first).toMatchObject({ removedSinceSearch: 1, totalEstimate: 15 });
+    expect(first.products).toHaveLength(11);
+    const second = await search({ cursor: first.cursor ?? "" });
+    expect(second).toMatchObject({
+      products: [],
+      scores: [],
+      removedSinceSearch: 3,
+      totalEstimate: 15,
+      cursor: null,
+    });
+  });
+
+  it("stores nothing when the first page has every result", async () => {
+    const { search, sessions } = setup(ranked(12));
+    expect((await search({ q: "vase" })).cursor).toBeNull();
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("suggests a few products without a session", async () => {
+    const { search, sessions } = setup();
+    const response = await search({ q: "vase", suggest: true });
+    expect(response).toMatchObject({ cursor: null, totalEstimate: 30 });
+    expect(response.products).toHaveLength(5);
+    expect(sessions.create).not.toHaveBeenCalled();
+    await expect(
+      search({ q: "vase", suggest: true, limit: 6 }),
+    ).rejects.toMatchObject(failure(400, "INVALID_SEARCH"));
+  });
+
+  it("stops before the next query when the client goes away", async () => {
+    const { search, repository, sessions } = setup();
+    const gone = new AbortController();
+    repository.searchProducts.mockImplementation(async () => {
+      gone.abort();
+      return ranked(30);
+    });
+    await expect(search({ q: "vase" }, gone.signal)).rejects.toMatchObject({
+      status: 499,
+    });
+    expect(sessions.currentProducts).not.toHaveBeenCalled();
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("stops paging when the client goes away", async () => {
+    const { search, sessions, stored } = setup();
+    const { cursor } = await search({ q: "vase" });
+    if (!cursor) throw new Error("Expected a cursor");
+    const gone = new AbortController();
+    sessions.currentProducts.mockClear();
+    sessions.find.mockImplementation(async (id) => {
+      gone.abort();
+      return stored.get(id) ?? null;
+    });
+    await expect(search({ cursor }, gone.signal)).rejects.toMatchObject({
+      status: 499,
+    });
+    expect(sessions.currentProducts).not.toHaveBeenCalled();
+  });
+
+  it("rejects ambiguous and expired requests with a code", async () => {
+    const { search, stored } = setup();
+    const { cursor } = await search({ q: "vase" });
+    if (!cursor) throw new Error("Expected a cursor");
+    const invalid = failure(400, "INVALID_SEARCH");
+    await expect(search({})).rejects.toMatchObject(invalid);
+    await expect(
+      search({ q: "vase", minPrice: 20, maxPrice: 10 }),
+    ).rejects.toMatchObject(invalid);
+    await expect(search({ q: "vase", cursor })).rejects.toMatchObject(invalid);
+    await expect(search({ cursor: `${cursor}x` })).rejects.toMatchObject(
+      failure(400, "INVALID_CURSOR"),
+    );
+    stored.clear();
+    await expect(search({ cursor })).rejects.toMatchObject(
+      failure(410, "SEARCH_EXPIRED"),
+    );
+  });
+
+  it("answers 503 for a database failure without repeating its message", async () => {
+    const { search, repository } = setup();
+    repository.searchProducts.mockRejectedValue(new Error("near 'my query'"));
+    const error = await search({ q: "vase" }).catch((e: unknown) => e);
+    expect(error).toMatchObject(failure(503, "SEARCH_UNAVAILABLE"));
+    expect(JSON.stringify(error)).not.toContain("my query");
+  });
+});

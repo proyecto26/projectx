@@ -4,6 +4,8 @@ import { Prisma } from "../../../generated/prisma/client";
 import { PrismaService } from "../prisma.service";
 import {
   fusedProducts,
+  SEARCH_STATEMENT_TIMEOUT,
+  searchTransaction,
   trigramProducts,
   vectorProducts,
 } from "./product-search";
@@ -205,6 +207,9 @@ export type SearchFilters = {
   licenses?: string[];
   /** Product categories (product search only) */
   categories?: string[];
+  /** Estimated price range, inclusive (product search only) */
+  minPrice?: number;
+  maxPrice?: number;
 };
 
 export type AssetHit = {
@@ -1104,10 +1109,34 @@ export class SearchRepositoryService {
   }
 
   /**
+   * Makes the assets that queued work holds due for repair now, for a Temporal
+   * server that lost its state: a bulk dispatch defers repair for hours and
+   * nothing would finish it. Shorter deadlines stay, because they may be the
+   * backoff of a failure, and releasing those would spend the attempts early.
+   * Work that is still active keeps its workflow ID, so repair skips it.
+   */
+  async releaseDispatches(): Promise<number> {
+    return this.transaction(
+      "releaseDispatches",
+      (tx) => tx.$executeRaw`
+        WITH pending AS (
+          SELECT id FROM asset
+          WHERE deleted_at IS NULL AND status <> 'embedded'
+            -- The longest backoff of markFailed
+            AND next_attempt_at > now() + make_interval(mins => power(2, ${MAX_ATTEMPTS}::int)::int)
+          ORDER BY id FOR UPDATE
+        )
+        UPDATE asset a SET next_attempt_at = now(), updated_at = now()
+        FROM pending WHERE a.id = pending.id`,
+    );
+  }
+
+  /**
    * A dispatcher gave up (its retry budget spent, or a non-retryable outcome):
    * the items it dispatched that are still pending become terminal with
-   * `code`. Embedded items are untouched (success wins). Returns the fences
-   * that were terminalized.
+   * `code`. A profile mismatch says nothing about the item, so its attempt is
+   * given back and repair retries it once the workers run the right profile. Embedded items are
+   * untouched (success wins). Returns the fences that failed.
    */
   async exhaustAttempts(
     fences: readonly Fence[],
@@ -1136,10 +1165,19 @@ export class SearchRepositoryService {
       const ownedIds = new Set(owned.map((r) => r.asset_id));
       const pending = open.filter((f) => ownedIds.has(f.assetId));
       if (pending.length > 0) {
+        const mismatch = code === "profile_mismatch";
+        // Without its row, a repeated call can't give the attempt back twice
+        if (mismatch)
+          await tx.$executeRaw`
+            DELETE FROM asset_dispatch WHERE dispatch_id = ${dispatchId}
+              AND asset_id = ANY(${pending.map((f) => f.assetId)}::int[])`;
         await tx.$executeRaw`
           UPDATE asset SET status = 'failed', error_code = ${code},
+            attempts = GREATEST(attempts - ${mismatch ? 1 : 0}::int, 0),
             error = ${`Dispatch ${dispatchId} gave up`.slice(0, 2000)},
-            next_attempt_at = NULL, updated_at = now()
+            next_attempt_at = CASE WHEN ${mismatch}
+              THEN now() + ${REPAIR_AFTER}::interval END,
+            updated_at = now()
           WHERE id = ANY(${pending.map((f) => f.assetId)}::int[])`;
       }
       return pending;
@@ -1481,15 +1519,7 @@ export class SearchRepositoryService {
   }
 
   private productQuery<T>(query: Prisma.Sql): Promise<T[]> {
-    return this.prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRawUnsafe(
-          `SET LOCAL statement_timeout = '${SEARCH_STATEMENT_TIMEOUT}'`,
-        );
-        return tx.$queryRaw<T[]>(query);
-      },
-      { timeout: 6_000 },
-    );
+    return searchTransaction(this.prisma, (tx) => tx.$queryRaw<T[]>(query));
   }
 
   /** Both branches read the same snapshot, including the FTS fallback decision. */
@@ -1541,9 +1571,6 @@ export class SearchRepositoryService {
     );
   }
 }
-
-/** statement_timeout of a search transaction */
-export const SEARCH_STATEMENT_TIMEOUT = "5s";
 
 /** Upper bound for hnsw.max_scan_tuples: the scan cost cap a caller can't raise */
 export const MAX_SCAN_TUPLES = 100_000;

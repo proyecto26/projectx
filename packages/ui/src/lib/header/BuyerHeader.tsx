@@ -16,7 +16,9 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
   const compact = useMatch("/profile");
 
   const [params] = useSearchParams();
-  const search = useMatch("/marketplace") ? (params.get("search") ?? "") : "";
+  const catalog = useMatch("/marketplace");
+  const search = catalog ? (params.get("search") ?? "") : "";
+  const category = catalog && params.get("category");
   function toggle() {
     const root = document.documentElement;
     const next = root.dataset.theme === "dark" ? "light" : "dark";
@@ -46,6 +48,9 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
             action="/marketplace"
             className="relative mx-auto hidden max-w-xl flex-1 md:block"
           >
+            {category && (
+              <input type="hidden" name="category" value={category} />
+            )}
             <Search
               size={19}
               aria-hidden

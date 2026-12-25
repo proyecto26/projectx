@@ -43,7 +43,7 @@ Repair invariant: every live asset that isn't `embedded` has `next_attempt_at` s
 
 Serving rule: admission of a new generation deletes the asset's existing `asset_embedding` rows and sets status `admitted` in the same locked transaction, so an old vector can never be served with new content; the asset is unsearchable until the new embedding is written. Every search query also requires `asset_embedding.ingest_generation = asset.ingest_generation AND asset.status = 'embedded' AND asset.deleted_at IS NULL` (defence in depth; covered by a test that corrupts the generation on purpose).
 
-`product_asset.product_id` is `ON DELETE CASCADE`, so search links never block product deletion. When a product's `imageUrl` becomes null, reconcile removes its thumbnail link (the asset stays in the corpus); the detach locks the product row and does nothing if the product has an image again. Every read of "the product's current thumbnail" uses one predicate: `role = 'thumbnail' AND source_image_url = product.image_url`. Bytes changing behind an unchanged URL are caught by the nightly full reconcile: it re-fetches with `If-None-Match` / `If-Modified-Since` and, when the content differs, re-admits the asset (new generation, content replacement as below).
+`product_asset.product_id` is `ON DELETE CASCADE`, so search links never block product deletion. When a product's `imageUrl` becomes null, reconcile removes its thumbnail link (the asset stays in the corpus); the detach locks the product row and does nothing if the product has an image again. Every read of "the product's current thumbnail" uses one predicate: `role = 'thumbnail' AND source_image_url = product.image_url`. Bytes changing behind an unchanged URL are not detected yet (deferred: the MVP catalog pins its URLs to dataset revisions). That deferred refresh belongs to the nightly full reconcile, which today only compares URLs: it would re-fetch with `If-None-Match` / `If-Modified-Since` and, when the content differs, re-admit the asset (new generation, content replacement as below).
 
 ## Model and embedding profiles
 
@@ -119,13 +119,43 @@ Eligibility (product `status = 'Available'`, category, license, colors, `min_sim
 ## Product search contract (marketplace)
 
 - Ownership: a new `apps/search` (NestJS) owns asset/asset_embedding/profile and the S3 bucket. The product service stays the source of truth for products, prices and availability.
-- `POST /search/products` (body: `q`, `imageKey`, filters, `limit`, `cursor`) returns a new `ProductSearchResponseDto`: `products`, `scores`, `cursor` (opaque, HMAC-signed: search session id + offset), `totalEstimate`, `totalIsCapped`, `mode`, `degraded`, `partial`, `timings`. It does not reuse `ProductListResponseDto`, whose `total` is exact.
-- Pagination reads from a search session: the first request computes the full ranked list (at most 200 products) once and stores it in `search_session` (TTL 15 min); later pages slice that stored list, so ranking never changes between pages and nothing is skipped or duplicated, whatever happens to inference in between. An expired session returns `410 { code: "SEARCH_EXPIRED" }` and the UI re-runs the search. Each page revalidates its slice in one query: a result is kept only if the asset still has the stored `ingest_generation`, is `embedded` and not deleted, is still the product's thumbnail, and the product is still available (lexical-only results check only the product). Dropped results are counted in `removedSinceSearch`; the order of the remaining ones is unchanged, so a stale score is never shown next to new content. Product rows (price, availability) are read fresh for each page.
+- `POST /search/products` returns `ProductSearchResponseDto`; the request, limits and error codes are under [HTTP API](#http-api). It does not reuse `ProductListResponseDto`, whose `total` is exact.
+- Pagination reads from a search session: the first request computes the full ranked list (at most 200 products) once and stores it in `search_session` (TTL 15 min); later pages slice that stored list, so ranking never changes between pages and nothing is skipped or duplicated, whatever happens to inference in between. A list that fits in its first page is not stored. Each insert deletes up to 100 expired sessions, so there is no cleanup schedule. An expired session returns `410 { code: "SEARCH_EXPIRED" }` and the UI re-runs the search. Each page revalidates its slice: a result scored on its thumbnail is kept only if the asset still has the stored `ingest_generation`, is `embedded` and not deleted, is still the product's thumbnail, and the product is still available (lexical-only results check only the product). Dropped results are counted in `removedSinceSearch`; the order of the remaining ones is unchanged, so a stale score is never shown next to new content. Product rows (price, availability) are read fresh for each page.
+- Thumbnails: results render the product's own `imageUrl`. The MVP catalog pins its images to dataset revisions, so that URL shows the bytes that were scored. Serving the stored thumbnail, and refreshing bytes that change behind the same URL, are deferred (2026-12-25).
 - Search results use "load more" (cursor) in the UI; numbered pages with an exact total stay for plain browsing on `/product`. It searches only assets linked through `product_asset` (see Search queries). `totalEstimate` is the session's list length, capped at 200 with `totalIsCapped`.
-- The marketplace loader and a new `useProductSearch` hook use it when `q` or an image is present; `useProducts` and `/product` stay for plain browsing.
-- Indexing lifecycle, owned by `apps/search`, with no calls from the product service or the seed: `seedCatalog` stays database-only (no Temporal dependency; the db integration tests keep running without it). The [workflow design](SEARCH_WORKFLOWS.md) defines the minute reconciliation window, durable retries and nightly full scan. Availability is joined at query time. Startup (owner decision 2026-11-16, YAGNI/KISS for the MVP): one `search` process runs HTTP and its Temporal worker and depends on `db`, `embed-text`, `temporal` and `storage-setup`; it reports ready only after its Temporal client and worker are ready, has a compose restart policy (`unless-stopped`) and shuts down gracefully, and registers its schedules idempotently, so a restarted or new instance resumes the work (Temporal keeps the workflow state). While Temporal is down, search is down too; that is accepted. Search adds no new dependency to browsing or orders: if the search service or its embedding process is down, `/product` browsing and checkout keep working (orders already depend on Temporal; a Temporal outage affects them regardless of search). Search's dependencies stay confined to it: nothing is added to `builder`, the shared health check, product, order or the plain marketplace loader, and step 5 verifies browsing and checkout with search stopped.
+- The marketplace loader and the `useProductSearch` hook use it when `q` or an image is present; `useProducts` and `/product` stay for plain browsing. The browser only calls the web route `/catalog-search` (first page, next page, header suggestions). `SEARCH_API_URL` is optional: when it is unset, or the first page fails, that route answers from `/product?search=` with `degraded: true`, and the later pages of that list stay on `/product`. A failed cursor never changes backend: the shopper can retry it, and an expired or unknown one (410) runs the search again. Sorting only reorders the loaded products and never searches again.
+- Indexing lifecycle, owned by `apps/search`, with no calls from the product service or the seed: `seedCatalog` stays database-only (no Temporal dependency; the db integration tests keep running without it). The [workflow design](SEARCH_WORKFLOWS.md) defines the minute reconciliation window, durable retries and nightly full scan. Availability is joined at query time. Startup (owner decision 2026-11-16, YAGNI/KISS for the MVP): one `search` process runs HTTP and its Temporal worker; text search is ready with only the database (revised 2026-12-25); the worker starts in the background, retries until its profile and Temporal are available, and `/health` reports it apart. A worker that dies stops the process so the restart policy recovers it, and SIGTERM drains requests and activities. It registers its schedules idempotently (step 4.2), so a restarted or new instance resumes the work (Temporal keeps the workflow state). While Temporal is down, text search keeps working and indexing waits. Search adds no new dependency to browsing or orders: if the search service or its embedding process is down, `/product` browsing and checkout keep working (orders already depend on Temporal; a Temporal outage affects them regardless of search). Search's dependencies stay confined to it: nothing is added to `builder`, the shared health check, product, order or the plain marketplace loader, and step 5 verifies browsing and checkout with search stopped.
 - General asset search (`GET /search/assets`), scrape and upload work on the whole corpus, including assets with no product.
 - Every five minutes `repairAssets` checks the whole corpus for due, live assets. Admission records the first repair deadline in the database transaction, even if the workflow never starts. Repair respects terminal failures and the [dispatch budget](EMBEDDINGS_SERVICE.md#failures). It also checks for missing current embeddings of maintained profiles.
+
+### HTTP API
+
+Internal network only: no authentication, no CORS origins and no per-address rate limit, because every request comes from the web app. Set `SEARCH_CURSOR_SECRET` (at least 32 characters, shared by all instances) and `DATABASE_URL`; `SEARCH_PORT` defaults to 8084. Changing the secret invalidates the cursors in use.
+
+`POST /search/products` takes a JSON body. Unknown fields are rejected.
+
+| Field | Type | Notes |
+|---|---|---|
+| `q` | string | 1 to 200 characters after trimming; required without `cursor` |
+| `categories` | string[] | up to 20, any of them |
+| `minPrice`, `maxPrice` | number | inclusive, 0 or more |
+| `limit` | integer | 1 to 48, default 12; with `suggest` 1 to 5, default 5 |
+| `suggest` | boolean | search as you type: no session, so `cursor` is always null |
+| `cursor` | string | the next page; send it alone or with `limit` |
+
+The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cursor` (null on the last page), `totalEstimate`, `totalIsCapped`, `mode`, `degraded`, `partial`, `removedSinceSearch` and `timings { embedMs, queryMs }`. A page can hold fewer products than `limit`, even none, and still have a next one: only `cursor` says where the list ends. `mode` is `lexical` until query vectors arrive.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 400 | none | a field is invalid (`message` is a list) |
+| 400 | `INVALID_SEARCH` | the fields don't work together |
+| 400 | `INVALID_CURSOR` | not a cursor of this service |
+| 410 | `SEARCH_EXPIRED` | run the search again |
+| 503 | `SEARCH_UNAVAILABLE` | the database failed or took more than five seconds |
+
+When the client closes the connection, the service skips the remaining queries and the session. A statement already running ends on its own or at its timeout.
+
+`GET /health` answers `200` when the database does and `503` otherwise. `indexing.status` is `not_configured`, `retrying`, `running`, `stopped` or `failed`, with a `reason` for the first two (and `schedules_unavailable` while running), and never changes the status code.
 
 ## Flows
 
@@ -148,7 +178,7 @@ Google AI Edge Gallery ships the same model (EmbeddingGemma 2) for on-device pho
 
 ## Steps (each one reviewed before the next)
 1. Infra (done): `docker/postgres/Dockerfile` (PostGIS 17-3.6 + `postgresql-17-pgvector=0.8.7-1.pgdg13+2`), compose `db` built from it on the existing volume, `storage` (RustFS) + `storage-setup`, migration `20261113000000_search_extensions` (pg_trgm, vector) with `extensions = [postgis, pg_trgm, vector]`, CI `database` job builds and runs the same image, `pg_isready -h 127.0.0.1` healthchecks (the socket check passed against the init-time server), S3 env vars in `.env.example`, integration tests for the extensions (halfvec, HNSW, iterative scan, trigram).
-   Service topology moves to the steps that create each app, so compose never references a missing app: `embed-text` and `embed-image` (NestJS, root Dockerfile, `/health` ready after the model loads, `MODEL_CACHE_DIR` volume, read-only, memory limits 1.5 GB / 2.5 GB, ports 8085 / 8086) in step 3; `search` (NestJS, root Dockerfile, port 8084, `/search/health`, `pnpm dev:search`, its node_modules volumes and builder build filter) in step 4. `embed-image` and `search` depend on `db`, `storage-setup` (completed), `temporal`, and on `builder` with `condition: service_completed_successfully`; `embed-text` only on `model-fetch`, `db` and `builder` ([EMBEDDINGS_SERVICE.md](EMBEDDINGS_SERVICE.md), Compose): `builder` stays the single migration owner, so they never start against an old schema. Product, order and auth keep starting without them. Web `SEARCH_API_URL` (server only), the public search URL in `env.server.ts` / `app.config.server.ts`, and `S3_PUBLIC_URL` in the CSP `img-src` land in step 6 with the UI.
+   Service topology moves to the steps that create each app, so compose never references a missing app: `embed-text` and `embed-image` (NestJS, root Dockerfile, `/health` ready after the model loads, `MODEL_CACHE_DIR` volume, read-only, memory limits 1.5 GB / 2.5 GB, ports 8085 / 8086) in step 3; `search` (NestJS, root Dockerfile, port 8084, `/health`, `pnpm dev:search`, its node_modules volumes and builder build filter) in step 4. `embed-image` depends on `db`, `storage-setup` (completed), `temporal`, and on `builder` with `condition: service_completed_successfully`; `search` only on `builder`, because its indexing waits for the others by itself; `embed-text` only on `model-fetch`, `db` and `builder` ([EMBEDDINGS_SERVICE.md](EMBEDDINGS_SERVICE.md), Compose): `builder` stays the single migration owner, so they never start against an old schema. Product, order and auth keep starting without them. Web `SEARCH_API_URL` (server only), the public search URL in `env.server.ts` / `app.config.server.ts`, and `S3_PUBLIC_URL` in the CSP `img-src` land in step 6 with the UI.
 2. Schema and repository: all tables in the authoritative schema; asset search (HNSW + outer re-ordering) and product search (exact); integration tests: object keys (per generation, never reused, orphan detection), asset row-lock interleavings, filtered recall vs exact on fixtures, product search at realistic link ratios.
 3. Embeddings (TypeScript, `@huggingface/transformers` pinned, model at a pinned HF revision, q4): spike done ([EMBEDDINGS_RUNTIME.md](EMBEDDINGS_RUNTIME.md)); `embed-text` and `embed-image` apps with the priority permit and activity-only workers; parity fixtures and loaded-latency gate; contract tests against `SearchRepositoryService`.
 3b. Lexical relevance (before step 4, repository only): forward migration (`unaccent`, the `simple` + `unaccent` configuration, `product.search_document` maintained by extending the existing `search_text` trigger, backfill, GIN; the trigram index stays; the column declared in Prisma so product create/update keep working; checked on a fresh install and on an upgrade with data, followed by product edits); the lexical branch with its trigram fallback and RRF as specified under Search queries, with the exact oracle; `statement_timeout` on every search path and a per-process pool limit with a finite acquisition wait; benchmark with realistic names and descriptions at ~117, 5k and 20k products (100k assets), 200 candidates per branch, selective filters, common terms, typos and no-match queries, at a stated query rate and duration with timeouts and errors reported, while repository-level ingestion writes run (repeated end to end after step 5).
@@ -172,7 +202,7 @@ CI: everything is in the pnpm workspace, so the existing `verify` job lints, bui
 
 The [search workflow design](SEARCH_WORKFLOWS.md) covers admission, orphan cleanup, queue ownership and thumbnail reconciliation. The existing Compose builder remains the sole migration owner.
 
-Step 5 must keep the displayed image consistent with the one scored. Return the indexed thumbnail URL from the asset key so the UI can render it. During revalidation, drop stale links when the current product URL differs from the recorded source URL.
+Results show the product's `imageUrl` instead of the indexed copy, see Thumbnails under the product search contract. Revalidation drops a scored result when the product URL differs from the recorded source URL.
 
 ## Progress
 
@@ -231,18 +261,22 @@ The no-match query leaves the least room for inference and HTTP within the 300 m
 ### 4. Workflows
 
 - [x] 4.1 [Specify admission, cleanup, queues and reconciliation](SEARCH_WORKFLOWS.md) before implementation
-- [ ] 4.2 Ingest, delete, batch index, reconcile; compose `search` service depending on `builder`
-- [ ] 4.3 Temporal tests and the batch-of-500 test across the search and embedding workers
+- [x] 4.2 Ingest, delete, batch index, reconcile, orphan sweep, their schedules; compose `search` service depending on `builder`; staging stack ([MOBILE.md](../../../deployment/staging/MOBILE.md))
+- [x] 4.3 Temporal tests and the batch-of-500 test across the search and embedding workers, replay of recorded histories
+
+- [ ] 4.4 Deferred: refresh images whose bytes change behind the same URL, and serve the stored thumbnails
 
 ### 5. Search API
 
-- [ ] 5.1 Define how the API returns the scored thumbnail and revalidates its link before implementation
-- [ ] 5.2 Search endpoints, product search contract, scrape with SSRF tests
+- [x] 5.1 Define how the API returns the scored thumbnail and revalidates its link before implementation
+- [x] 5.2a `POST /search/products` for text queries: lexical ranking, price range, sessions, suggestions
+- [ ] 5.2b Query vectors, image queries, asset search, `coverage`, scrape with SSRF tests
 
 ### 6. UI
 
+- [x] 6.0 Marketplace results, load more and header suggestions use text search, with `SEARCH_API_URL` and the `/product` fallback
 - [ ] 6.1 Search bar with image upload and scrape mode, results grid, debug panel
-- [ ] 6.2 `SEARCH_API_URL`, public search URL, `S3_PUBLIC_URL` in the CSP
+- [ ] 6.2 Public search URL, `S3_PUBLIC_URL` in the CSP
 
 ### 7. KPIs
 

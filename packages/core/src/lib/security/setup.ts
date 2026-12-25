@@ -41,13 +41,16 @@ export function setupAppSecurity(app: INestApplication): void {
     credentials: true,
   });
 
-  // Limit repeated requests for brute-force attacks
-  app.use(
-    rateLimit({
-      windowMs: 5 * 60 * 1000, // 5 minutes
-      max: 1000, // limit each IP to 1000 requests per windowMs
-      message:
-        "Too many requests from this IP, please try again after 5 minutes",
-    }),
-  );
+  // Limit repeated requests for brute-force attacks. An internal service turns
+  // it off: all its users arrive from the address of the web app.
+  if (configService.get("app.rateLimit") !== false) {
+    app.use(
+      rateLimit({
+        windowMs: 5 * 60 * 1000, // 5 minutes
+        max: 1000, // limit each IP to 1000 requests per windowMs
+        message:
+          "Too many requests from this IP, please try again after 5 minutes",
+      }),
+    );
+  }
 }
