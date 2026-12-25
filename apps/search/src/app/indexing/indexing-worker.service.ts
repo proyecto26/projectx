@@ -7,7 +7,7 @@ import {
   Logger,
   type OnApplicationBootstrap,
 } from "@nestjs/common";
-import { PrismaService } from "@projectx/db";
+import { PrismaService, searchTransaction } from "@projectx/db";
 import { S3StagingStore } from "@projectx/embeddings/ingestion";
 import { NativeConnection, Worker } from "@temporalio/worker";
 
@@ -23,6 +23,7 @@ export type IndexingStatus = {
 type IndexingConfig = ReturnType<typeof searchConfig>;
 
 const MAX_RETRY_MS = 60_000;
+const NAMESPACE_TIMEOUT_MS = 10_000;
 
 /**
  * Runs the `search` queue next to the HTTP API. It starts in the background
@@ -77,6 +78,7 @@ export class IndexingWorkerService
       try {
         started = await this.start(config);
       } catch (error) {
+        if (signal.aborted) continue;
         this.logger.warn(`Indexing retries in ${wait} ms: ${String(error)}`);
         await delay(wait, undefined, { signal }).catch(() => {});
       }
@@ -105,16 +107,30 @@ export class IndexingWorkerService
 
   /** The worker is created after its profile, which every embedding refers to */
   private async start(config: IndexingConfig) {
+    const { signal } = this.stopping;
     this.status = { status: "retrying", reason: "profile_unavailable" };
-    await this.prisma.embeddingProfile.findUniqueOrThrow({
-      where: { id: config.profileId },
-      select: { id: true },
-    });
+    // Bounded, because a shutdown waits for it
+    await searchTransaction(this.prisma, (tx) =>
+      tx.embeddingProfile.findUniqueOrThrow({
+        where: { id: config.profileId },
+        select: { id: true },
+      }),
+    );
+    signal.throwIfAborted();
     this.status = { status: "retrying", reason: "temporal_unavailable" };
     const connection = await NativeConnection.connect({
       address: config.address,
     });
     try {
+      signal.throwIfAborted();
+      // Worker.create leaks its workflow threads when it can't reach the
+      // namespace, and this runs again until it can
+      await connection.withDeadline(Date.now() + NAMESPACE_TIMEOUT_MS, () =>
+        connection.workflowService.describeNamespace({
+          namespace: config.namespace,
+        }),
+      );
+      signal.throwIfAborted();
       const worker = await Worker.create({
         connection,
         namespace: config.namespace,

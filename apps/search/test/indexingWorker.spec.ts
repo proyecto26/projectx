@@ -31,16 +31,31 @@ function fakeWorker() {
 
 function setup() {
   const findUniqueOrThrow = vi.fn(async () => ({ id: 7 }));
-  const connection = { close: vi.fn(async () => {}) };
+  const describeNamespace = vi.fn(async () => ({}));
+  const connection = {
+    close: vi.fn(async () => {}),
+    withDeadline: (_deadline: number, call: () => Promise<unknown>) => call(),
+    workflowService: { describeNamespace },
+  };
   const worker = fakeWorker();
   vi.mocked(NativeConnection.connect).mockResolvedValue(
     connection as unknown as NativeConnection,
   );
   vi.mocked(Worker.create).mockResolvedValue(worker as unknown as Worker);
   const service = new IndexingWorkerService({
-    embeddingProfile: { findUniqueOrThrow },
+    $transaction: (work: (tx: unknown) => Promise<unknown>) =>
+      work({
+        $executeRawUnsafe: async () => 0,
+        embeddingProfile: { findUniqueOrThrow },
+      }),
   } as unknown as PrismaService);
-  return { service, worker, connection, findUniqueOrThrow };
+  return {
+    service,
+    worker,
+    connection,
+    describeNamespace,
+    findUniqueOrThrow,
+  };
 }
 
 beforeEach(() => {
@@ -111,6 +126,42 @@ describe("indexing worker", () => {
       reason: "temporal_unavailable",
     });
     await service.beforeApplicationShutdown();
+  });
+
+  it("creates no worker while its namespace is unavailable", async () => {
+    const { service, connection, describeNamespace } = setup();
+    describeNamespace.mockRejectedValue(new Error("not found"));
+    service.onApplicationBootstrap();
+    await vi.waitFor(() => expect(connection.close).toHaveBeenCalledOnce());
+    expect(Worker.create).not.toHaveBeenCalled();
+    await service.beforeApplicationShutdown();
+  });
+
+  it("goes no further when the shutdown arrives while it starts", async () => {
+    const { service, connection, findUniqueOrThrow, describeNamespace } =
+      setup();
+    const profile = Promise.withResolvers<{ id: number }>();
+    findUniqueOrThrow.mockReturnValueOnce(profile.promise);
+    service.onApplicationBootstrap();
+    await vi.waitFor(() => expect(findUniqueOrThrow).toHaveBeenCalled());
+    const stopped = service.beforeApplicationShutdown();
+    profile.resolve({ id: 7 });
+    await stopped;
+    expect(NativeConnection.connect).not.toHaveBeenCalled();
+    expect(service.status.status).toBe("stopped");
+
+    const later = setup();
+    const namespace = Promise.withResolvers<object>();
+    later.describeNamespace.mockReturnValueOnce(namespace.promise);
+    later.service.onApplicationBootstrap();
+    await vi.waitFor(() => expect(later.describeNamespace).toHaveBeenCalled());
+    const closed = later.service.beforeApplicationShutdown();
+    namespace.resolve({});
+    await closed;
+    expect(Worker.create).not.toHaveBeenCalled();
+    expect(later.connection.close).toHaveBeenCalledOnce();
+    expect(describeNamespace).not.toHaveBeenCalled();
+    expect(connection.close).not.toHaveBeenCalled();
   });
 
   it("drains a running worker before the shutdown continues", async () => {
