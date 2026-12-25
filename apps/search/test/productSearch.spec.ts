@@ -133,6 +133,22 @@ describe("product search", () => {
     expect(sessions.create).not.toHaveBeenCalled();
   });
 
+  it("stops paging when the client goes away", async () => {
+    const { search, sessions, stored } = setup();
+    const { cursor } = await search({ q: "vase" });
+    if (!cursor) throw new Error("Expected a cursor");
+    const gone = new AbortController();
+    sessions.currentProducts.mockClear();
+    sessions.find.mockImplementation(async (id) => {
+      gone.abort();
+      return stored.get(id) ?? null;
+    });
+    await expect(search({ cursor }, gone.signal)).rejects.toMatchObject({
+      status: 499,
+    });
+    expect(sessions.currentProducts).not.toHaveBeenCalled();
+  });
+
   it("rejects ambiguous and expired requests with a code", async () => {
     const { search, stored } = setup();
     const { cursor } = await search({ q: "vase" });

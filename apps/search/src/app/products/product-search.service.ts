@@ -77,7 +77,7 @@ export class ProductSearchService {
   ): Promise<ProductSearchResponseDto> {
     try {
       return request.cursor
-        ? await this.nextPage(request, request.cursor)
+        ? await this.nextPage(request, request.cursor, signal)
         : await this.firstPage(request, signal);
     } catch (error) {
       if (error instanceof HttpException) throw error;
@@ -139,7 +139,11 @@ export class ProductSearchService {
     };
   }
 
-  private async nextPage(request: SearchProductsDto, cursor: string) {
+  private async nextPage(
+    request: SearchProductsDto,
+    cursor: string,
+    signal: AbortSignal,
+  ) {
     const { q, categories, minPrice, maxPrice, suggest } = request;
     if ([q, categories, minPrice, maxPrice, suggest].some((v) => v != null))
       throw searchError(
@@ -153,6 +157,7 @@ export class ProductSearchService {
 
     const started = performance.now();
     const session = await this.sessions.find(position.sessionId);
+    checkClient(signal);
     if (!session)
       throw searchError(410, "SEARCH_EXPIRED", "The search has expired");
     const limit = request.limit ?? PAGE_SIZE;
