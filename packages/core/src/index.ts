@@ -5,5 +5,6 @@ export * from "./lib/hashing";
 export * from "./lib/logger";
 export * from "./lib/nest";
 export * from "./lib/order";
+export * from "./lib/security";
 export * from "./lib/user";
 export * from "./lib/workflows";
