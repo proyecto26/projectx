@@ -145,7 +145,8 @@ function App({ csrfToken, email, accessToken }: AppProps) {
   return (
     <WorkflowsProvider accessToken={accessToken} email={email}>
       <AuthenticityTokenProvider token={csrfToken}>
-        <PhotoSearchProvider>
+        {/* Another person on this device must not find the photo with Back */}
+        <PhotoSearchProvider key={email}>
           <Outlet />
         </PhotoSearchProvider>
       </AuthenticityTokenProvider>

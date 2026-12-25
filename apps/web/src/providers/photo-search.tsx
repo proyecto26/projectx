@@ -1,4 +1,4 @@
-import { PhotoSearchContext } from "@projectx/ui";
+import { PHOTO_TYPES, PhotoSearchContext } from "@projectx/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
@@ -16,8 +16,10 @@ type Photo = {
   /** Links the photo to its results page, `/marketplace?photo=<id>` */
   id: string;
   file: File;
-  /** For the preview */
-  url: string;
+  /** Status the server would refuse the file with, known before the upload */
+  refused?: 413 | 415;
+  /** For the preview. A refused file has none: it may be too much to decode. */
+  url?: string;
 };
 
 const PhotoContext = createContext<{ photo: Photo | null; clear: () => void }>({
@@ -29,7 +31,8 @@ const PhotoContext = createContext<{ photo: Photo | null; clear: () => void }>({
 export const usePhoto = () => use(PhotoContext);
 
 export function PhotoSearchProvider({ children }: { children: ReactNode }) {
-  const enabled = !!useSemanticSearch();
+  const semanticSearch = useSemanticSearch();
+  const enabled = !!semanticSearch;
   const [photo, setPhoto] = useState<Photo | null>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -38,7 +41,7 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
   useEffect(
     () => () => {
       if (!photo) return;
-      URL.revokeObjectURL(photo.url);
+      if (photo.url) URL.revokeObjectURL(photo.url);
       // Its lists hold the file, to send it again
       queryClient.removeQueries({
         queryKey: [PRODUCT_SEARCH_QUERY_KEY, photo.id],
@@ -54,7 +57,17 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
 
   function pick(file: File) {
     const id = String(Date.now());
-    setPhoto({ id, file, url: URL.createObjectURL(file) });
+    const refused = !PHOTO_TYPES.includes(file.type)
+      ? 415
+      : file.size > (semanticSearch?.imageMaxBytes ?? 0)
+        ? 413
+        : undefined;
+    setPhoto({
+      id,
+      file,
+      refused,
+      url: refused ? undefined : URL.createObjectURL(file),
+    });
     const params = new URLSearchParams({ photo: id });
     const category =
       pathname === "/marketplace" &&
