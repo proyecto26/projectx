@@ -12,6 +12,10 @@ x-no-auth: &no-auth
   STAGING_STORAGE_SECRET: "unused"
   SEARCH_CURSOR_SECRET: "unused"
 
+# For evaluation: the activation gates of VISUAL_SEARCH.md are still open. Read
+# by search and by web, which shows search by photo and similar products.
+x-semantic: &semantic "true"
+
 x-storage: &storage
   <<: *no-auth
   S3_ENDPOINT: http://storage:9000
@@ -138,6 +142,7 @@ services:
       PRODUCT_API_URL: http://product:8083
       ORDER_API_URL: http://order:8082
       SEARCH_API_URL: http://search:8084
+      SEARCH_SEMANTIC_ENABLED: *semantic
       BROWSER_API_BASE: /api
       STAGING_WEB_HOST: ${STAGING_WEB_HOST:?Set the public QA hostname without a scheme}
 
@@ -189,7 +194,7 @@ services:
       - model_cache:/models
     restart: "no"
 
-  # Query embeddings. The semantic search release uses it.
+  # Query embeddings of the text searches.
   embed-text:
     <<: *app
     command: ["node", "apps/embeddings/dist/main.js"]
@@ -259,7 +264,8 @@ services:
     stop_grace_period: 1m
     restart: unless-stopped
 
-  # Text search and the indexing worker. Search only waits for the migrations.
+  # The search API and the indexing worker. Search only waits for the migrations:
+  # without the embedding services, text search is lexical.
   # The storefront doesn't depend on it: browsing works while it is down.
   search:
     <<: *app
@@ -275,6 +281,8 @@ services:
       SEARCH_PROFILE_ID: ${SEARCH_PROFILE_ID:-}
       SEARCH_ORIGIN_HOSTS: huggingface.co,*.hf.co
       EMBED_IMAGE_URL: http://embed-image:8086
+      EMBED_TEXT_URL: http://embed-text:8085
+      SEARCH_SEMANTIC_ENABLED: *semantic
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: default
       S3_ACCESS_KEY_ID: projectx

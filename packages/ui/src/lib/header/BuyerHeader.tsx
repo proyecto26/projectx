@@ -10,6 +10,7 @@ import {
 import { saveCookie } from "../../utils";
 import { ShoppingCartDrawer } from "../drawers";
 import { MobileSearch } from "./MobileSearch";
+import { PhotoSearchButton } from "./PhotoSearchButton";
 
 export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
   const { pathname } = useLocation();
@@ -63,8 +64,9 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
               name="search"
               aria-label="Search products"
               placeholder="Search products"
-              className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground)"
+              className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground) has-[~button]:pr-12"
             />
+            <PhotoSearchButton className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)" />
           </Form>
         )}
         <MobileSearch key={pathname} compact={!!compact} desktop={!!compact} />

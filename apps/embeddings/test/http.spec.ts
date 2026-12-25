@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { type AddressInfo, connect, type Socket } from "node:net";
 import {
   BadRequestException,
   GatewayTimeoutException,
@@ -25,6 +27,12 @@ const image = (bytes = [1, 2, 3]) => ({
   buffer: Buffer.from(bytes),
   size: bytes.length,
 });
+
+/** The real model blocks the event loop, so nothing else runs meanwhile */
+const block = (ms: number) => {
+  const end = performance.now() + ms;
+  while (performance.now() < end);
+};
 
 describe("POST /embed/text", () => {
   const controller = new TextController(new FakeEmbedder(), profile);
@@ -89,14 +97,101 @@ describe("POST /embed/image", () => {
     release();
   });
 
-  it("discards an inference that finished after the deadline", async () => {
+  it("leaves the lane when the client goes away", async () => {
+    const permit = new PriorityPermit();
+    const release = await permit.acquire("bulk");
+    const controller = new ImageController(new FakeEmbedder(), permit, profile);
+    let close = () => {};
+    const waiting = controller.embedImage(
+      image(),
+      {},
+      {
+        destroyed: false,
+        writableFinished: false,
+        once: (_: "close", listener: () => void) => {
+          close = listener;
+        },
+      },
+    );
+    expect(permit.waiting("query")).toBe(1);
+    close();
+    await expect(waiting).rejects.toThrow("went away");
+    expect(permit.waiting("query")).toBe(0);
+    release();
+  });
+
+  it("answers an image that got its turn before the deadline", async () => {
     const slow = new FakeEmbedder({
       onImage: () => new Promise((r) => setTimeout(r, 60)),
     });
     const controller = new ImageController(slow, new PriorityPermit(), profile);
     controller.deadlineMs = 20;
-    await expect(controller.embedImage(image(), {})).rejects.toBeInstanceOf(
-      GatewayTimeoutException,
+    await expect(controller.embedImage(image(), {})).resolves.toBeDefined();
+  });
+
+  it("skips a query that timed out during the inference before it", async () => {
+    let inferences = 0;
+    const embedder = new FakeEmbedder({
+      onImage: () => {
+        inferences += 1;
+        block(80);
+      },
+    });
+    const permit = new PriorityPermit();
+    const controller = new ImageController(embedder, permit, profile);
+    controller.deadlineMs = 40;
+    const first = controller.embedImage(image(), {});
+    const second = controller.embedImage(image(), {});
+    await expect(second).rejects.toBeInstanceOf(GatewayTimeoutException);
+    await expect(first).resolves.toBeDefined();
+    expect(inferences).toBe(1);
+    expect(permit.busy).toBe(false);
+  });
+
+  it("skips a query whose client left during the inference before it", async () => {
+    let inferences = 0;
+    let client: Socket | undefined;
+    const embedder = new FakeEmbedder({
+      onImage: () => {
+        inferences += 1;
+        client?.destroy();
+        block(80);
+      },
+    });
+    const permit = new PriorityPermit();
+    const controller = new ImageController(embedder, permit, profile);
+    let first: Promise<unknown> | undefined;
+    const settled = Promise.withResolvers<unknown>();
+    const server = createServer((_, response) => {
+      first = controller.embedImage(image(), {});
+      controller
+        .embedImage(image(), {}, response)
+        .then(settled.resolve, settled.resolve);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as AddressInfo;
+    client = connect(port, "127.0.0.1", () =>
+      client?.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n"),
+    );
+    expect(String(await settled.promise)).toContain("went away");
+    await first;
+    expect(inferences).toBe(1);
+    server.close();
+  });
+
+  it("refuses a client that left before the query was read", async () => {
+    const controller = new ImageController(
+      new FakeEmbedder(),
+      new PriorityPermit(),
+      profile,
+    );
+    const response = {
+      destroyed: true,
+      writableFinished: false,
+      once: () => undefined,
+    };
+    await expect(controller.embedImage(image(), {}, response)).rejects.toThrow(
+      "went away",
     );
   });
 
@@ -149,11 +244,31 @@ describe("POST /embed/text admission", () => {
     ).rejects.toBeInstanceOf(GatewayTimeoutException);
   });
 
+  it("skips a query that timed out during the inference before it", async () => {
+    let inferences = 0;
+    const embedder = new FakeEmbedder();
+    const embedQueries = embedder.embedQueries.bind(embedder);
+    embedder.embedQueries = (texts) => {
+      inferences += 1;
+      block(80);
+      return embedQueries(texts);
+    };
+    const controller = new TextController(embedder, profile);
+    controller.deadlineMs = 40;
+    const first = controller.embedText({ texts: ["a"] }).catch(() => {});
+    await expect(controller.embedText({ texts: ["b"] })).rejects.toBeInstanceOf(
+      GatewayTimeoutException,
+    );
+    await first;
+    expect(inferences).toBe(1);
+  });
+
   it("leaves the queue when the client goes away", async () => {
     const controller = new TextController(slowEmbedder(80), profile);
     const running = controller.embedText({ texts: ["a"] });
     const listeners: (() => void)[] = [];
     const response = {
+      destroyed: false,
       writableFinished: false,
       once: (_: "close", l: () => void) => listeners.push(l),
     };

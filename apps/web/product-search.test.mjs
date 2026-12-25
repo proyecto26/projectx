@@ -1,77 +1,9 @@
 // Build web first, then run node --test apps/web/product-search.test.mjs.
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { createServer } from "node:http";
 import test from "node:test";
 import { chromium } from "playwright";
+import { down, json, listen, range, startStack } from "./search-stack.mjs";
 import { startWeb } from "./start-web.mjs";
-
-const productAt = (id, name = `Result ${id}`) => ({
-  id,
-  name,
-  estimatedPrice: 100 - id,
-  status: "Available",
-  category: "Sports",
-});
-const range = (from, to) =>
-  Array.from({ length: to - from + 1 }, (_, i) => productAt(from + i));
-
-async function listen(t, handler) {
-  const server = createServer(handler);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  return `http://127.0.0.1:${server.address().port}`;
-}
-
-const json = (res, body, status = 200) => {
-  res.writeHead(status, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(body));
-};
-
-/** 30 results in three pages, like the search service. `answer` can take over. */
-async function startStack(t) {
-  const calls = { search: [], product: [] };
-  const control = { answer: null, categoriesDown: false };
-  const product = await listen(t, (req, res) => {
-    const url = new URL(req.url, "http://localhost");
-    if (url.pathname === "/product/categories")
-      return json(res, ["Sports"], control.categoriesDown ? 503 : 200);
-    calls.product.push(Object.fromEntries(url.searchParams));
-    const page = Number(url.searchParams.get("page"));
-    json(res, {
-      products: page > 1 ? [productAt(213)] : range(201, 212),
-      total: 13,
-    });
-  });
-  const search = await listen(t, async (req, res) => {
-    let text = "";
-    for await (const chunk of req) text += chunk;
-    const body = JSON.parse(text);
-    calls.search.push(body);
-    if (control.answer?.(body, res, req)) return;
-    const offset = body.cursor ? Number(body.cursor) : 0;
-    const total = body.q === "nothing" ? 0 : 30;
-    const products = range(offset + 1, Math.min(offset + 12, total));
-    json(res, {
-      products: body.suggest ? products.slice(0, 5) : products,
-      cursor: !body.suggest && offset + 12 < total ? `${offset + 12}` : null,
-      totalEstimate: total,
-      totalIsCapped: body.q === "capped",
-      degraded: false,
-    });
-  });
-  const origin = await startWeb(t, product, { SEARCH_API_URL: search });
-  return { origin, calls, control };
-}
-
-const down = (_body, res) => {
-  json(res, { statusCode: 503, code: "SEARCH_UNAVAILABLE" }, 503);
-  return true;
-};
 
 /** What a proxy may answer in place of the service */
 const maintenance = (_body, res) => {
@@ -94,6 +26,8 @@ test("search web route", { timeout: 60000 }, async (t) => {
     assert.deepEqual(calls.search, [{ q: "golf", categories: ["Sports"] }]);
     assert.deepEqual(Object.keys(page).sort(), [
       "degraded",
+      "fallback",
+      "mode",
       "next",
       "products",
       "total",
@@ -322,6 +256,70 @@ test("search results page", { timeout: 90000 }, async (t) => {
     await page.close();
   });
 
+  await t.test("turning semantic search off replaces its lists", async () => {
+    const { page, names } = await visit("/marketplace");
+    const field = page.getByRole("searchbox");
+    const search = async (text) => {
+      await field.fill(text);
+      await field.press("Enter");
+      await page.getByRole("heading", { name: text }).waitFor();
+    };
+    control.mode = "hybrid";
+    await search("golf");
+    await search("tennis");
+    control.mode = null;
+    control.answer = (_body, res) => {
+      json(res, {
+        products: range(5, 5),
+        cursor: null,
+        totalEstimate: 1,
+        totalIsCapped: false,
+        degraded: false,
+        mode: "lexical",
+      });
+      return true;
+    };
+    await search("golf");
+    await page.getByText("1 item", { exact: true }).waitFor();
+    assert.deepEqual(await names(), ["Result 5"]);
+    await page.close();
+  });
+
+  await t.test(
+    "an outage replaces a list that was already degraded",
+    async () => {
+      // Without its query vector, search still answers and pages
+      const degraded = (body, res) => {
+        json(res, {
+          products: body.cursor ? range(13, 24) : range(1, 12),
+          cursor: body.cursor ? null : "12",
+          totalEstimate: 24,
+          totalIsCapped: false,
+          degraded: true,
+          mode: "lexical",
+        });
+        return true;
+      };
+      const { page, more, names, results } = await visit("/marketplace");
+      const field = page.getByRole("searchbox");
+      const search = async (text) => {
+        await field.fill(text);
+        await field.press("Enter");
+        await page.getByRole("heading", { name: text }).waitFor();
+      };
+      control.answer = degraded;
+      await search("golf");
+      await search("tennis");
+      control.answer = down;
+      await search("golf");
+      await page.getByText("Result 201", { exact: true }).waitFor();
+      await more.click();
+      await results(13);
+      assert.equal((await names())[0], "Result 201");
+      await page.close();
+    },
+  );
+
   await t.test(
     "a late page doesn't undo the switch to the fallback",
     async () => {
@@ -344,6 +342,7 @@ test("search results page", { timeout: 90000 }, async (t) => {
         totalEstimate: 30,
         totalIsCapped: false,
         degraded: false,
+        mode: "lexical",
       });
       await page.waitForTimeout(500);
       assert.deepEqual(
@@ -423,6 +422,19 @@ test("search results page", { timeout: 90000 }, async (t) => {
   await t.test("a capped total says there may be more", async () => {
     const { page } = await visit("/marketplace?search=capped");
     await page.getByText("30+ items").waitFor();
+    await page.close();
+  });
+
+  await t.test("a semantic list doesn't count matches", async () => {
+    control.mode = "hybrid";
+    const { page, more, results } = await visit("/marketplace?search=golf");
+    await page.getByText("Showing the best 12 matches").waitFor();
+    assert.equal(await page.getByText("30 items").count(), 0);
+    await more.click();
+    await results(24);
+    await more.click();
+    await page.getByText("Showing all 30 products").waitFor();
+    control.mode = undefined;
     await page.close();
   });
 });

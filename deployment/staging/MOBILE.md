@@ -12,7 +12,7 @@ The browser calls `/api/product` and `/api/order` through the gateway. Web loade
 
 ## Search
 
-`search` answers text searches as soon as the migrations ran. `embed-image` embeds the catalog images in the background, and `embed-text` is there for semantic search. RustFS keeps the images in the `storage_data` volume on the internal network, as a staging-only choice. `model-fetch` downloads about 320 MB of pinned model files into `model_cache` on the first deployment, which fails without access to Hugging Face. Later ones only check them.
+`search` answers text searches as soon as the migrations ran. `embed-image` embeds the catalog images in the background and the images of the image searches, and `embed-text` embeds the text searches. This stack turns on [semantic search](../../docs/ai/search/VISUAL_SEARCH.md#semantic-search) for evaluation. Set `x-semantic` to `"false"` in the compose file to go back to word matching and hide search by photo and similar products. The gateway accepts bodies of up to 10 MB on `/photo-search` only, and 1 MB elsewhere. RustFS keeps the images in the `storage_data` volume on the internal network, as a staging-only choice. `model-fetch` downloads about 320 MB of pinned model files into `model_cache` on the first deployment, which fails without access to Hugging Face. Later ones only check them.
 
 If search is down, browsing keeps working and text searches use the plain product query. The search health check reports indexing without failing for it:
 

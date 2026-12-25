@@ -31,6 +31,15 @@ function sniff(bytes: Buffer) {
   throw new StagedImageError("unsupported_image");
 }
 
+/** sharp reads an animated PNG as a still one. Its acTL chunk precedes the pixels. */
+function isAnimatedPng(bytes: Buffer) {
+  for (let at = 8; at + 8 <= bytes.length; at += 12 + bytes.readUInt32BE(at)) {
+    const type = bytes.toString("latin1", at + 4, at + 8);
+    if (type === "acTL" || type === "IDAT") return type === "acTL";
+  }
+  return false;
+}
+
 const palette = [
   ["black", 0, 0, 0],
   ["gray", 128, 128, 128],
@@ -76,19 +85,37 @@ function dominantColors(pixels: Buffer) {
     .map(({ name }) => name);
 }
 
+/**
+ * Checks the type and the dimensions from the header, nothing is decoded: a
+ * still JPEG, PNG or WebP of at most MAX_IMAGE_PIXELS, or StagedImageError.
+ */
+export async function inspectImageHeader(bytes: Buffer) {
+  const format = sniff(bytes);
+  // Without its own limit, which would hide a large canvas behind a read error
+  const metadata = await sharp(bytes, { limitInputPixels: false })
+    .metadata()
+    .catch(() => {
+      throw new StagedImageError("decode_failed");
+    });
+  if (
+    metadata.format !== format ||
+    (metadata.pages ?? 1) > 1 ||
+    (format === "png" && isAnimatedPng(bytes))
+  )
+    throw new StagedImageError("unsupported_image");
+  const { width, height } = metadata.autoOrient;
+  if (width * height > MAX_IMAGE_PIXELS)
+    throw new StagedImageError("too_large");
+  return { ...formats[format], width, height };
+}
+
 /** Inspect private bytes before reserving their immutable publication key. */
 export async function inspectStagedImage(input: Uint8Array) {
   if (input.byteLength > MAX_BLOB_BYTES)
     throw new StagedImageError("too_large");
   const bytes = Buffer.from(input);
-  const format = sniff(bytes);
+  const header = await inspectImageHeader(bytes);
   try {
-    const metadata = await sharp(bytes).metadata();
-    if (metadata.format !== format || (metadata.pages ?? 1) > 1)
-      throw new StagedImageError("unsupported_image");
-    const { width, height } = metadata.autoOrient;
-    if (width * height > MAX_IMAGE_PIXELS)
-      throw new StagedImageError("too_large");
     const sample = await sharp(bytes, {
       limitInputPixels: MAX_IMAGE_PIXELS,
       failOn: "warning",
@@ -99,15 +126,12 @@ export async function inspectStagedImage(input: Uint8Array) {
       .raw()
       .toBuffer();
     return {
-      ...formats[format],
+      ...header,
       sha256: createHash("sha256").update(bytes).digest("hex"),
       bytes: bytes.length,
-      width,
-      height,
       colors: dominantColors(sample),
     };
-  } catch (error) {
-    if (error instanceof StagedImageError) throw error;
+  } catch {
     throw new StagedImageError("decode_failed");
   }
 }

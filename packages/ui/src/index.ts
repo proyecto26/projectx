@@ -8,6 +8,7 @@ export * from "./lib/chips/CategoryChip";
 export * from "./lib/drawers";
 export * from "./lib/footer/Footer";
 export * from "./lib/header/Header";
+export * from "./lib/header/PhotoSearchButton";
 export * from "./lib/inputs/search-bar/SearchBar";
 export * from "./lib/layouts";
 export * from "./lib/navigation";

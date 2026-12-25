@@ -38,6 +38,8 @@ export class AppModule {
                 environment: config.environment,
                 apiPrefix: "embed",
                 allowedOrigins: [],
+                // Every query comes from the address of the search service
+                rateLimit: false,
                 logLevel: process.env.LOG_LEVEL ?? "info",
               },
               swagger: {

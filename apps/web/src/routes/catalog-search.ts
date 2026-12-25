@@ -1,9 +1,11 @@
 import {
   readCatalogFilters,
   readPageNumber,
+  readSimilar,
   searchFallback,
   searchNextPage,
   searchProducts,
+  similarProducts,
 } from "@/services/catalog.server";
 import type { Route } from "./+types/catalog-search";
 
@@ -14,6 +16,11 @@ export async function loader({ request, url }: Route.LoaderArgs) {
   if (cursor) return Response.json(await searchNextPage(cursor, signal));
 
   const filters = readCatalogFilters(url);
+  const similar = readSimilar(url);
+  if (similar)
+    return Response.json(
+      await similarProducts(similar, filters.category, signal),
+    );
   const page = readPageNumber(url);
   if (!filters.search) throw new Response(null, { status: 400 });
   try {

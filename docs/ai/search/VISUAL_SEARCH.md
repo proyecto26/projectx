@@ -67,7 +67,7 @@ v1 scope:
 ## Storage
 
 - Prefixes: `staging/<uuid>` (private; app deletes on publish or terminal failure, 7-day lifecycle rule as backstop), `assets/<asset id>-<generation>-<sha256>.<ext>` (anonymous read). Uploads and URL downloads go to staging; validation (type sniffing, size, decode) and hashing happen there; publish = server-side copy to `assets/`, then delete staging. Terminal validation failures delete the staging object; transient failures keep it for repair.
-- Query images (search by image) are temporary and never indexed: stored under `query/`, tracked in a `query_upload` row (key, expires_at = now + 1 h). Requests check `expires_at` before using one; a scheduled cleanup every 10 minutes deletes expired objects and rows. Store lifecycle rules (days) on `query/` and `staging/` are only a backstop, so retention doesn't depend on the store. "Add to dataset" is a separate, explicit action that runs ingestion.
+- Query images (search by image) are never stored or indexed (decided 2026-12-25): search keeps the upload in memory, sends it to `embed-image` and drops it. The session holds the ranking, so later pages don't need the image, only a digest of it in `query_hash`. The `query/` prefix and the `query_upload` table are unused. Store lifecycle rules (days) on `staging/` are only a backstop, so retention doesn't depend on the store. "Add to dataset" is a separate, explicit action that runs ingestion.
 - Env: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (compose refuses to start without the credentials, so RustFS never falls back to its default ones). `storage-setup` (AWS CLI) creates the bucket, a bucket policy with anonymous `s3:GetObject` on `assets/*` only, and lifecycle rules: `staging/` 7 days, `query/` 1 day. Verified: `assets/` 200 anonymously, `staging/` and `query/` 403, setup idempotent.
 
 ## Temporal payload boundaries
@@ -85,7 +85,7 @@ The model runs in TypeScript with `@huggingface/transformers` (ONNX, CPU); no Py
 - `embed-text`: text-only session, 2 threads, `POST /embed/text` for text queries. Nothing else runs there, so text latency doesn't depend on image work (measured p95 133 ms with image inference saturating 4 threads on the dev laptop; 83 ms with 2).
 - `embed-image`: vision + text session, 4 threads, one inference at a time under a priority permit: image and mixed queries (`POST /embed/image`) > `embeddings-interactive` > `embeddings-bulk`, granted per item, starvation-bounded, cancellable, with heartbeats while waiting. Two activity-only `@temporalio/worker` workers in the process.
 
-Gate: text query p95 under 150 ms end to end with ingestion running, re-measured on the deploy target. Fallback: fewer image threads, then bulk ingestion only in `BULK_INGESTION_WINDOW`; the one-minute indexing promise then holds for interactive ingestion only. Image queries take ~7–12 s on CPU (a loading state in the UI, 20 s timeout). One image lane embeds ~0.17–0.35 images/s, so the 100k backfill (deferred) is a long, resumable background job.
+Gate: text query p95 under 150 ms end to end with ingestion running, re-measured on the deploy target. Fallback: fewer image threads, then bulk ingestion only in `BULK_INGESTION_WINDOW`; the one-minute indexing promise then holds for interactive ingestion only. Image queries take ~7–12 s on CPU (a loading state in the UI). `embed-image` gives up after 20 s and search after 30 s, see [Semantic search](#semantic-search). One image lane embeds ~0.17–0.35 images/s, so the 100k backfill (deferred) is a long, resumable background job.
 
 Degraded modes, explicit in the response (`mode`, `degraded`):
 - Text-only or mixed query and `embed-text` / `embed-image` unavailable: lexical-only ranking (lexical branch alone), `mode: lexical`, `degraded: true`. The session stores that ranking, so later pages stay consistent; a new search tries inference again.
@@ -108,7 +108,7 @@ Product search scope: the ANN index covers the whole corpus (~100k), while produ
 Eligibility (product `status = 'Available'`, category, license, colors, `min_similarity` where it applies to one branch) is part of each candidate query, never applied after a limit, so limits and expansion only count eligible products.
 - Vector candidates (product search): exact cosine over the active profile's embeddings of linked assets joined to eligible products, grouped by product (best score), top 200. No HNSW and no scan budget on this path, so nothing is partial.
 - Vector candidates (asset search over the whole corpus): HNSW with `SET LOCAL hnsw.ef_search` (default 200: on the 2,000-asset fixture recall@10 is 0.91 at 100, 0.99 at 200, 1.0 at 400, filtered or not), `hnsw.iterative_scan = relaxed_order`, bounded `hnsw.max_scan_tuples`, filters inside the query, exact re-ordering in an outer query (relaxed order isn't strict), `partial: true` when this path returns fewer rows than requested. That is conservative: it covers the scan budget running out and also a filter that matches fewer assets than requested (Postgres doesn't report which one happened), so the UI says "results may be incomplete", not "search failed". Exact paths (product search) never set it; indexing progress is reported separately in `coverage`.
-- Lexical candidates (when there is text), one branch: full-text first, trigram only as its fallback (decided 2026-11-16 with Codex, approve_with_changes 0.95). Full text: `product.search_document`, a weighted `tsvector` (name A, description B) under one `simple` + `unaccent` text search configuration used for both documents and queries (`websearch_to_tsquery`), GIN index; eligible matches ordered by `ts_rank_cd` descending, then product id, top 200. Only when there are zero eligible full-text matches (including a query whose tsquery parses to nothing, e.g. a typo or only stop characters) the branch uses the trigram KNN on `search_text` (GiST, `ORDER BY search_text <-> $q`, similarity > 0 only), top 200. Trigram never fills up a non-empty full-text list. Its latency at the corpus size is part of KPI 1.
+- Lexical candidates (when there is text), one branch: full-text first, trigram only as its fallback (decided 2026-11-16 with Codex, approve_with_changes 0.95). Full text: `product.search_document`, a weighted `tsvector` (name A, description B) under one `simple` + `unaccent` text search configuration used for both documents and queries (`websearch_to_tsquery`), GIN index; eligible matches ordered by `ts_rank_cd` descending, then product id, top 200. Only when there are zero eligible full-text matches (including a query whose tsquery parses to nothing, e.g. a typo or only stop characters) the branch uses the trigram KNN on `search_text` (GiST, `ORDER BY search_text <->>> $q`, the strict word similarity, so a long description doesn't lower the score), top 200. It keeps matches at least half as similar as the best one. When there is also a vector, it only keeps matches of at least 0.25: RRF gives a weak guess the same say as a good vector match. Without a vector, a weak guess is better than nothing. [Search quality](#search-quality) has the measurements. Trigram never fills up a non-empty full-text list. Its latency at the corpus size is part of KPI 1.
 - A product without a current thumbnail embedding can still come from the lexical branch (the exclusion rule applies to the vector branch only), so both branches share one eligibility definition: available product + filters, applied inside each branch before its limit.
 - `min_similarity` is a cosine threshold of the vector branch only, applied before its limit; it never rejects a lexical hit.
 - Modes: text only → vector branch on the text embedding + lexical branch; text + image → vector branch on the mixed embedding + lexical branch; image only → vector branch only. If inference fails with text present, the response is lexical-only with `degraded: true`; image only with inference down answers `503`.
@@ -119,12 +119,13 @@ Eligibility (product `status = 'Available'`, category, license, colors, `min_sim
 ## Product search contract (marketplace)
 
 - Ownership: a new `apps/search` (NestJS) owns asset/asset_embedding/profile and the S3 bucket. The product service stays the source of truth for products, prices and availability.
-- `POST /search/products` returns `ProductSearchResponseDto`; the request, limits and error codes are under [HTTP API](#http-api). It does not reuse `ProductListResponseDto`, whose `total` is exact.
+- `POST /search/products` and the vector endpoints return `ProductSearchResponseDto`; the request, limits and error codes are under [HTTP API](#http-api). It does not reuse `ProductListResponseDto`, whose `total` is exact.
 - Pagination reads from a search session: the first request computes the full ranked list (at most 200 products) once and stores it in `search_session` (TTL 15 min); later pages slice that stored list, so ranking never changes between pages and nothing is skipped or duplicated, whatever happens to inference in between. A list that fits in its first page is not stored. Each insert deletes up to 100 expired sessions, so there is no cleanup schedule. An expired session returns `410 { code: "SEARCH_EXPIRED" }` and the UI re-runs the search. Each page revalidates its slice: a result scored on its thumbnail is kept only if the asset still has the stored `ingest_generation`, is `embedded` and not deleted, is still the product's thumbnail, and the product is still available (lexical-only results check only the product). Dropped results are counted in `removedSinceSearch`; the order of the remaining ones is unchanged, so a stale score is never shown next to new content. Product rows (price, availability) are read fresh for each page.
 - Thumbnails: results render the product's own `imageUrl`. The MVP catalog pins its images to dataset revisions, so that URL shows the bytes that were scored. Serving the stored thumbnail, and refreshing bytes that change behind the same URL, are deferred (2026-12-25).
 - Search results use "load more" (cursor) in the UI; numbered pages with an exact total stay for plain browsing on `/product`. It searches only assets linked through `product_asset` (see Search queries). `totalEstimate` is the session's list length, capped at 200 with `totalIsCapped`.
-- The marketplace loader and the `useProductSearch` hook use it when `q` or an image is present; `useProducts` and `/product` stay for plain browsing. The browser only calls the web route `/catalog-search` (first page, next page, header suggestions). `SEARCH_API_URL` is optional: when it is unset, or the first page fails, that route answers from `/product?search=` with `degraded: true`, and the later pages of that list stay on `/product`. A failed cursor never changes backend: the shopper can retry it, and an expired or unknown one (410) runs the search again. Sorting only reorders the loaded products and never searches again.
+- The marketplace loader and the `useProductSearch` hook use it for text, photos and similar products; `useProducts` and `/product` stay for plain browsing. The browser only calls the web routes `/catalog-search` (first page, next page, header suggestions) and `/photo-search`. `SEARCH_API_URL` is optional: when it is unset, or the first page fails, that route answers from `/product?search=` with `degraded: true`, and the later pages of that list stay on `/product`. A failed cursor never changes backend: the shopper can retry it, and an expired or unknown one (410) runs the search again. Sorting only reorders the loaded products and never searches again.
 - Indexing lifecycle, owned by `apps/search`, with no calls from the product service or the seed: `seedCatalog` stays database-only (no Temporal dependency; the db integration tests keep running without it). The [workflow design](SEARCH_WORKFLOWS.md) defines the minute reconciliation window, durable retries and nightly full scan. Availability is joined at query time. Startup (owner decision 2026-11-16, YAGNI/KISS for the MVP): one `search` process runs HTTP and its Temporal worker; text search is ready with only the database (revised 2026-12-25); the worker starts in the background, retries until its profile and Temporal are available, and `/health` reports it apart. A worker that dies stops the process so the restart policy recovers it, and SIGTERM drains requests and activities. It registers its schedules idempotently (step 4.2), so a restarted or new instance resumes the work (Temporal keeps the workflow state). While Temporal is down, text search keeps working and indexing waits. Search adds no new dependency to browsing or orders: if the search service or its embedding process is down, `/product` browsing and checkout keep working (orders already depend on Temporal; a Temporal outage affects them regardless of search). Search's dependencies stay confined to it: nothing is added to `builder`, the shared health check, product, order or the plain marketplace loader, and step 5 verifies browsing and checkout with search stopped.
+- Search by photo and similar products in the storefront show only while `SEARCH_API_URL` is set and `SEARCH_SEMANTIC_ENABLED` is true in the web app too. The camera button of the header search opens `/marketplace?photo=<id>`. The photo stays in the memory of the tab, so after a reload the page asks for it again, and an expired list sends it again. The browser posts the bytes to the web route `/photo-search?category=`, with the photo as the whole body and its type as `Content-Type`. The route takes at most 10 MiB in 60 seconds, eight uploads and two searches at a time per web instance (`429` beyond that), waits 35 seconds for search and stores nothing. "Find similar products" on the product page opens `/marketplace?similar=<product id>`, a normal link rendered on the server, whose first page `/catalog-search?similar=` can also answer. Neither has a fallback: they keep the 404, 409, 413, 415 and 422 of the search service, and everything else is `503`. Every list whose `mode` isn't `lexical` hides `totalEstimate`, which doesn't count matches there.
 - General asset search (`GET /search/assets`), scrape and upload work on the whole corpus, including assets with no product.
 - Every five minutes `repairAssets` checks the whole corpus for due, live assets. Admission records the first repair deadline in the database transaction, even if the workflow never starts. Repair respects terminal failures and the [dispatch budget](EMBEDDINGS_SERVICE.md#failures). It also checks for missing current embeddings of maintained profiles.
 
@@ -143,7 +144,7 @@ Internal network only: no authentication, no CORS origins and no per-address rat
 | `suggest` | boolean | search as you type: no session, so `cursor` is always null |
 | `cursor` | string | the next page; send it alone or with `limit` |
 
-The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cursor` (null on the last page), `totalEstimate`, `totalIsCapped`, `mode`, `degraded`, `partial`, `removedSinceSearch` and `timings { embedMs, queryMs }`. A page can hold fewer products than `limit`, even none, and still have a next one: only `cursor` says where the list ends. `mode` is `lexical` until query vectors arrive.
+The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cursor` (null on the last page), `totalEstimate`, `totalIsCapped`, `mode`, `degraded`, `partial`, `removedSinceSearch` and `timings { embedMs, queryMs }`. A page can hold fewer products than `limit`, even none, and still have a next one: only `cursor` says where the list ends. `mode` is `lexical`, `hybrid` or `vector`, and `degraded` is true on every page of a text search that ran without its query vector.
 
 | Status | `code` | Meaning |
 |---|---|---|
@@ -152,6 +153,34 @@ The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cu
 | 400 | `INVALID_CURSOR` | not a cursor of this service |
 | 410 | `SEARCH_EXPIRED` | run the search again |
 | 503 | `SEARCH_UNAVAILABLE` | the database failed or took more than five seconds |
+
+#### Semantic search
+
+`SEARCH_SEMANTIC_ENABLED=true` turns on everything in this section. It is `false` by default: every search is lexical, no query reaches the embedding services and the two endpoints below answer a plain `404` without `code`. Only the staging stack sets it, for evaluation, because the activation gates (loaded latency on the deploy target, the retrieval gate) are open. It needs `EMBED_TEXT_URL` and `EMBED_IMAGE_URL`, and the process stops without them. Turning it off also ends the lists it ranked: their next page is a `410`.
+
+- Text: `POST /search/products` is the same request. Search asks `embed-text` for the query vector, waits at most one second and answers `mode: "hybrid"`. Without a vector the answer is `mode: "lexical"`, `degraded: true`. `suggest` never asks for one.
+- Image: `POST /search/products/image`, `multipart/form-data` with one `image` file and an optional `options` text field, the JSON of `{ categories, minPrice, maxPrice, limit }` with the limits of the table above. The image is a still JPEG, PNG or WebP of at most 10 MiB and 40 million pixels, checked by its content. `mode` is `vector`.
+- Similar products: `POST /search/products/:id/similar` with the same options as an optional JSON body. It ranks by the stored embedding of the product, without inference, and leaves the product out. `mode` is `vector`.
+
+Both return the response of a text search. Its `cursor` goes to `POST /search/products`, which also answers their later pages.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 400 | `INVALID_SEARCH` | no image, or the fields don't work together |
+| 404 | `PRODUCT_NOT_FOUND` | no product has this ID |
+| 409 | `PRODUCT_NOT_INDEXED` | the product has no image, or it isn't embedded yet |
+| 413 | `IMAGE_TOO_LARGE` | too many bytes or pixels |
+| 415 | `UNSUPPORTED_IMAGE` | another format, or an animated one |
+| 422 | `INVALID_IMAGE` | the image can't be read |
+| 503 | `SEARCH_UNAVAILABLE` | also when `embed-image` is away, busy or runs another profile |
+
+A vector is only compared with embeddings of its own profile. Search finds that profile as [the indexer does](SEARCH_WORKFLOWS.md#embedding-profile) and rejects a query vector of another one, which degrades a text search and answers `503` for an image. An ambiguous profile does the same, and `503` for similar products.
+
+Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. Images have no labelled queries yet.
+
+While the catalog is being indexed, vectors only find the products already embedded; a text search still finds the others by their words. Image queries go before indexing, one inference at a time, but wait for the one that is running. `embed-image` answers nothing during an inference, so its 20 seconds start up to one inference late, and search waits 30 seconds for its answer. Allow a little more in the client. Each request opens its own connection, because the service closes idle ones when an inference ends, also with a request waiting.
+
+Measured with the staging limits (`embed-text` 1 CPU, `embed-image` 2 CPUs, all services on the same 4 cores of a laptop) while indexing: text searches took 91 ms p50 and 111 ms p95 over HTTP (670 requests, none degraded). Image searches took 7.3 to 15.1 seconds one at a time (17 of 17 answered, a 4.8 MB photo included). Of four at once, two were answered and two got `503` after 29 seconds. Without indexing an image takes 7.5 seconds.
 
 When the client closes the connection, the service skips the remaining queries and the session. A statement already running ends on its own or at its timeout.
 
@@ -258,6 +287,53 @@ Cells show p50 / p95 in milliseconds. Each case has ten samples, so the nearest-
 
 The no-match query leaves the least room for inference and HTTP within the 300 ms target. Repeat the end-to-end measurement after step 5 on the deployment target. These timings exclude model inference and do not measure retrieval quality.
 
+The table predates the word similarity of the trigram fallback. A run with it on 2026-12-25 without writes measured `spnoge` at 16.7 / 24.1, 55.0 / 61.2 and 117.3 / 129.7 ms for 117, 5,000 and 20,000 products, and `zzqxvjk` at 19.7 / 37.8, 121.7 / 133.3 and 363.2 / 381.2 ms (444.1 / 467.7 with writes). Such a query reads the whole trigram index, so revisit it before the catalog reaches that size.
+
+### Search quality
+
+`apps/search/quality/queries.json` holds 179 labelled queries for the 117 catalog products, written from `catalog.json` before any search ran against them. `relevant` is what the query asks for (gain 3) and `related` is a near substitute (gain 1). Recall counts only `relevant`. Use the `dev` part for decisions. The `heldout` part only checks them, so don't tune on it. One person's reading of the catalog made the labels, and with 6 to 20 queries per type one query moves a number by 0.05 to 0.17.
+
+```sh
+node apps/search/quality/measure.mjs [--split dev|heldout] [--runs 5] [--details] <service url...>
+```
+
+The script reports recall@10, nDCG@10, the share of no-match queries that return anything, and p50/p95 over HTTP, per query type. Pass one service with `SEARCH_SEMANTIC_ENABLED` and one without to compare hybrid with lexical search.
+
+Measured on 2026-12-25 with `compose.mobile-staging.yml` on a laptop (Apple M2 Max, Docker with 12 CPUs and 8 GB, amd64 database image, the CPU limits of the file) with all 117 images embedded and indexing idle. These are not staging numbers. Each cell shows the trigram fallback on the whole document (`96bc86b`) → on the closest words (`eec3e99`).
+
+Queries used for the decision:
+
+| Queries | n | Lexical recall@10 | Lexical nDCG@10 | Hybrid recall@10 | Hybrid nDCG@10 | Lexical results per query |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Names | 20 | 1.000 | 0.941 | 1.000 | 0.985 | 1.6 |
+| Word order | 12 | 1.000 | 0.942 | 1.000 | 0.984 | 1.0 |
+| Typos | 20 | 1.000 | 0.955 → 0.991 | 1.000 | 0.919 → 1.000 | 58.0 → 2.3 |
+| Plurals | 8 | 1.000 | 0.930 → 0.978 | 0.958 → 1.000 | 0.935 → 0.996 | 40.9 → 3.9 |
+| Spanish | 16 | 0.219 → 0.250 | 0.191 → 0.217 | 0.656 → 0.969 | 0.394 → 0.766 | 67.3 → 14.3 |
+| Descriptions | 18 | 0.153 | 0.091 → 0.110 | 0.458 → 0.764 | 0.278 → 0.559 | 93.0 → 14.4 |
+| All of these | 94 | 0.705 → 0.710 | 0.653 → 0.673 | 0.834 → 0.949 | 0.731 → 0.870 | 45.5 → 6.5 |
+| No match | 16 | - | - | - | - | 45.4 → 12.8 |
+
+Held-out queries:
+
+| Queries | n | Lexical recall@10 | Lexical nDCG@10 | Hybrid recall@10 | Hybrid nDCG@10 | Lexical results per query |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Names | 10 | 1.000 | 0.965 | 1.000 | 1.000 | 1.2 |
+| Word order | 7 | 1.000 | 0.950 | 1.000 | 1.000 | 1.0 |
+| Typos | 14 | 1.000 | 0.882 → 0.961 | 0.929 → 1.000 | 0.808 → 0.930 | 74.2 → 5.1 |
+| Plurals | 6 | 0.833 | 0.824 → 0.804 | 0.833 | 0.833 | 49.3 → 1.2 |
+| Spanish | 10 | 0.300 → 0.200 | 0.192 → 0.180 | 0.450 → 1.000 | 0.331 → 0.972 | 65.0 → 30.7 |
+| Descriptions | 10 | 0.600 | 0.579 → 0.578 | 0.600 → 1.000 | 0.556 → 0.883 | 87.4 → 11.2 |
+| All of these | 57 | 0.789 → 0.772 | 0.725 → 0.740 | 0.798 → 0.982 | 0.740 → 0.940 | 50.5 → 9.1 |
+| No match | 12 | - | - | - | - | 65.9 → 15.8 |
+
+- The old fallback scored the whole name and description, so short documents won, and it kept every product that shared one trigram. `spnoge` returned 65 products with the sponge fifth, and `hamer` returned 47. Lexical search now returns the sponge first of 10, and only the hammer. Hybrid search ranks both first as well.
+- Most of the hybrid gain comes from not fusing weak guesses: `martillo` and `something to boil water` have no lexical match, and noise displaced their vector ranking.
+- On the held-out queries, lexical search alone loses a little on Spanish (`gafas de protección` no longer finds the goggles) and on plurals (`mugs` no longer lists the teacup). Both fell below the cutoff. It doesn't understand Spanish or descriptions, before or after.
+- No-match queries still return something: 94% of the `dev` ones and all held-out ones in lexical search, and all of them, with the whole catalog, in hybrid search. Calculated from the same scores, a floor of 0.25 in lexical search too would lower that to 31% on `dev`, but it loses recall on Spanish (0.219 to 0.188) and descriptions (0.153 to 0.014).
+- `motors` finds none of the three motors in either mode, because "gear motors" in two descriptions is an exact match and there is no stemming.
+- Latency didn't change: hybrid p50 82 ms and p95 98 ms, lexical 5 ms and 8 ms (`dev` queries with a match, 5 runs, one at a time).
+
 ### 4. Workflows
 
 - [x] 4.1 [Specify admission, cleanup, queues and reconciliation](SEARCH_WORKFLOWS.md) before implementation
@@ -270,14 +346,16 @@ The no-match query leaves the least room for inference and HTTP within the 300 m
 
 - [x] 5.1 Define how the API returns the scored thumbnail and revalidates its link before implementation
 - [x] 5.2a `POST /search/products` for text queries: lexical ranking, price range, sessions, suggestions
-- [ ] 5.2b Query vectors, image queries, asset search, `coverage`, scrape with SSRF tests
+- [x] 5.2b Query vectors, image queries and similar products behind `SEARCH_SEMANTIC_ENABLED`; activation waits for 7.1 and the loaded latency on the deploy target
+- [ ] 5.2c Text with an image, asset search, `coverage`, scrape with SSRF tests
 
 ### 6. UI
 
 - [x] 6.0 Marketplace results, load more and header suggestions use text search, with `SEARCH_API_URL` and the `/product` fallback
-- [ ] 6.1 Search bar with image upload and scrape mode, results grid, debug panel
+- [x] 6.1a Search by photo from the header and similar products from the product page, behind the same flag
+- [ ] 6.1b Scrape mode, debug panel
 - [ ] 6.2 Public search URL, `S3_PUBLIC_URL` in the CSP
 
 ### 7. KPIs
 
-- [ ] 7.1 KPI runs on the catalog corpus
+- [ ] 7.1 KPI runs on the catalog corpus. Text queries are labelled and measured on a laptop ([Search quality](#search-quality)). Image queries, the q4 and fp32 comparison and the deploy target are open

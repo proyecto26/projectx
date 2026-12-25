@@ -3,6 +3,12 @@ import { type PrismaService, searchTransaction } from "@projectx/db";
 /** The service answers nothing during an inference, about 7 s with two cores */
 const HEALTH_TIMEOUT_MS = 25_000;
 
+/**
+ * For every request to an embedding service. Once an inference stops blocking
+ * it, the service closes its idle connections, also one with a request waiting.
+ */
+export const NEW_CONNECTION = { Connection: "close" };
+
 /** `reason` is public in /health, the message goes to the log */
 export class IndexingNotReady extends Error {
   constructor(
@@ -57,6 +63,7 @@ export async function checkEmbeddingWorker(
   let running: unknown;
   try {
     const response = await fetch(new URL("/health", url), {
+      headers: NEW_CONNECTION,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) throw new Error(`status ${response.status}`);

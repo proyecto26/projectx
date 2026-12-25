@@ -1,4 +1,4 @@
-import type { UserDto } from "@projectx/models";
+import { SEARCH_IMAGE_MAX_BYTES, type UserDto } from "@projectx/models";
 import type React from "react";
 import { useEffect } from "react";
 
@@ -18,11 +18,13 @@ import {
 import { ToastContainer } from "react-toastify";
 import { AuthenticityTokenProvider } from "remix-utils/csrf/react";
 import type { Route } from "./+types/root";
+import { semanticSearch } from "./config/app.config.server";
 import { getEnv } from "./config/env.server";
 import { THEME } from "./constants";
 import { getAuthSession } from "./cookies/auth.server";
 import { csrf } from "./cookies/session.server";
 import {
+  PhotoSearchProvider,
   WorkflowsProvider,
   withAuthProvider,
   withCartProvider,
@@ -71,6 +73,9 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       accessToken,
       ENV: getEnv(),
       isAuthenticated: !!accessToken,
+      semanticSearch: semanticSearch
+        ? { imageMaxBytes: SEARCH_IMAGE_MAX_BYTES }
+        : null,
     },
     {
       headers: {
@@ -140,7 +145,9 @@ function App({ csrfToken, email, accessToken }: AppProps) {
   return (
     <WorkflowsProvider accessToken={accessToken} email={email}>
       <AuthenticityTokenProvider token={csrfToken}>
-        <Outlet />
+        <PhotoSearchProvider>
+          <Outlet />
+        </PhotoSearchProvider>
       </AuthenticityTokenProvider>
     </WorkflowsProvider>
   );

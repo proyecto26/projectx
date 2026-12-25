@@ -1,0 +1,964 @@
+[
+  { "q": "Kettle", "type": "name", "split": "dev", "relevant": ["NV-1IMKXDJ"] },
+  {
+    "q": "Golf ball",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-6XICZ4"]
+  },
+  {
+    "q": "Crankshaft",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-YKBY3C"]
+  },
+  {
+    "q": "Spark plug",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-Y6E4U3"]
+  },
+  {
+    "q": "Safety goggles",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-12L851D"]
+  },
+  {
+    "q": "Notebook",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-1GMDR9W"]
+  },
+  {
+    "q": "Cross peen hammer",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-1EGFYD9"],
+    "related": ["NV-MSTN58"]
+  },
+  {
+    "q": "Stepper motor",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["AT-20"],
+    "related": ["AT-05"]
+  },
+  {
+    "q": "Space Shuttle Discovery",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["SI-d8c636ce"]
+  },
+  {
+    "q": "Cowbell",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["SI-80c485f9"]
+  },
+  {
+    "q": "Glass vase",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-1HXTMT"],
+    "related": ["SI-d8c6393a", "SI-d8c64b96"]
+  },
+  {
+    "q": "SCD40 air quality sensor",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["AT-09"]
+  },
+  {
+    "q": "Adjustable wrench",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-1I4TIU3"],
+    "related": ["NV-11J5KO0"]
+  },
+  {
+    "q": "Staghorn coral",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["SI-31d1de41"],
+    "related": ["SI-e2fe113a", "SI-3d911744", "SI-193dd6e2", "SI-ea466b91"]
+  },
+  {
+    "q": "Pillar candle",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-1V99AXX"]
+  },
+  {
+    "q": "pliers",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["NV-1L0VOYQ", "NV-OH7LWR"]
+  },
+  {
+    "q": "coral",
+    "type": "name",
+    "split": "dev",
+    "relevant": [
+      "SI-e2fe113a",
+      "SI-31d1de41",
+      "SI-3d911744",
+      "SI-193dd6e2",
+      "SI-ea466b91"
+    ]
+  },
+  {
+    "q": "vase",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["SI-d8c6393a", "SI-d8c64b96", "NV-1HXTMT"]
+  },
+  {
+    "q": "motor",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["SI-a18922b9", "AT-05", "AT-20"]
+  },
+  {
+    "q": "shell",
+    "type": "name",
+    "split": "dev",
+    "relevant": ["SI-b3a05c85", "SI-36c95795", "SI-23c39243"]
+  },
+  {
+    "q": "Frying pan",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["NV-1F46ECP"]
+  },
+  {
+    "q": "Turbocharger",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["NV-ROZOZ3"]
+  },
+  {
+    "q": "Hard hat",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["NV-6ZLH86"]
+  },
+  {
+    "q": "Crab Nebula",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["SI-6634445f"]
+  },
+  {
+    "q": "Digital multimeter",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["NV-9SB9A1"]
+  },
+  {
+    "q": "Rotary encoder",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["AT-14"]
+  },
+  {
+    "q": "Teacup",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["NV-P3FGEX"],
+    "related": ["NV-13S3TRI"]
+  },
+  {
+    "q": "Torque wrench",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["NV-11J5KO0"],
+    "related": ["NV-1I4TIU3"]
+  },
+  {
+    "q": "display",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["AT-16", "AT-17"]
+  },
+  {
+    "q": "knife",
+    "type": "name",
+    "split": "heldout",
+    "relevant": ["NV-1U5U7OV", "SI-4dafe5d9"]
+  },
+  {
+    "q": "goggles safety",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-12L851D"]
+  },
+  {
+    "q": "ball golf",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-6XICZ4"]
+  },
+  {
+    "q": "jar glass",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-AK4BOR"]
+  },
+  {
+    "q": "wrench adjustable",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-1I4TIU3"],
+    "related": ["NV-11J5KO0"]
+  },
+  {
+    "q": "marker set alcohol",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-ACVIOY"]
+  },
+  {
+    "q": "knife utility",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-1U5U7OV"],
+    "related": ["SI-4dafe5d9"]
+  },
+  {
+    "q": "lamp desk",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-GX1ACQ"]
+  },
+  {
+    "q": "sensor moisture soil",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["AT-04"],
+    "related": ["AT-06"]
+  },
+  {
+    "q": "dispenser tape",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-1MHIGGX"]
+  },
+  {
+    "q": "module camera",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["AT-18"]
+  },
+  {
+    "q": "peen hammer cross",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["NV-1EGFYD9"],
+    "related": ["NV-MSTN58"]
+  },
+  {
+    "q": "shuttle discovery space",
+    "type": "order",
+    "split": "dev",
+    "relevant": ["SI-d8c636ce"]
+  },
+  {
+    "q": "absorber shock",
+    "type": "order",
+    "split": "heldout",
+    "relevant": ["NV-16B5JYB"],
+    "related": ["NV-1C2PGJ5"]
+  },
+  {
+    "q": "pin rolling",
+    "type": "order",
+    "split": "heldout",
+    "relevant": ["NV-15WDDU8"]
+  },
+  {
+    "q": "drill cordless",
+    "type": "order",
+    "split": "heldout",
+    "relevant": ["NV-165QGLD"]
+  },
+  {
+    "q": "muffs ear",
+    "type": "order",
+    "split": "heldout",
+    "relevant": ["NV-196PS9L"]
+  },
+  {
+    "q": "mug coffee",
+    "type": "order",
+    "split": "heldout",
+    "relevant": ["NV-13S3TRI"],
+    "related": ["NV-P3FGEX"]
+  },
+  {
+    "q": "shield face",
+    "type": "order",
+    "split": "heldout",
+    "relevant": ["NV-3SB0LN"]
+  },
+  {
+    "q": "burner incense",
+    "type": "order",
+    "split": "heldout",
+    "relevant": ["SI-ce850625"]
+  },
+  {
+    "q": "spnoge",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["SI-9d1b798a"]
+  },
+  {
+    "q": "hamer",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-1EGFYD9"],
+    "related": ["NV-MSTN58"]
+  },
+  { "q": "ketle", "type": "typo", "split": "dev", "relevant": ["NV-1IMKXDJ"] },
+  {
+    "q": "screwdrivr",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-158XO45"]
+  },
+  {
+    "q": "cordles dril",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-165QGLD"]
+  },
+  {
+    "q": "notbook",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-1GMDR9W"]
+  },
+  {
+    "q": "vaes",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["SI-d8c6393a", "SI-d8c64b96", "NV-1HXTMT"]
+  },
+  {
+    "q": "goglles",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-12L851D"]
+  },
+  {
+    "q": "turbochager",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-ROZOZ3"]
+  },
+  { "q": "microfone", "type": "typo", "split": "dev", "relevant": ["AT-11"] },
+  {
+    "q": "wrnech",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-1I4TIU3", "NV-11J5KO0"]
+  },
+  {
+    "q": "telegraf",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["SI-d44e9327"]
+  },
+  { "q": "candel", "type": "typo", "split": "dev", "relevant": ["NV-1V99AXX"] },
+  {
+    "q": "frying pna",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-1F46ECP"]
+  },
+  {
+    "q": "multimetr",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-9SB9A1"]
+  },
+  {
+    "q": "coral reff",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["SI-3d911744", "SI-193dd6e2", "SI-ea466b91"],
+    "related": ["SI-e2fe113a", "SI-31d1de41"]
+  },
+  {
+    "q": "plires",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-1L0VOYQ", "NV-OH7LWR"]
+  },
+  {
+    "q": "crancshaft",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-YKBY3C"]
+  },
+  {
+    "q": "respiartor",
+    "type": "typo",
+    "split": "dev",
+    "relevant": ["NV-LKSPN"]
+  },
+  { "q": "baskett", "type": "typo", "split": "dev", "relevant": ["NV-YR9LFW"] },
+  {
+    "q": "thremos",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-1RXHB40"]
+  },
+  {
+    "q": "grindr",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-M54JK9"]
+  },
+  {
+    "q": "marbel",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-1BHRVCU"]
+  },
+  {
+    "q": "bsaeball",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["SI-81b195cd"]
+  },
+  {
+    "q": "paddel",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-NE926M"]
+  },
+  {
+    "q": "incence burner",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["SI-ce850625"]
+  },
+  { "q": "speeker", "type": "typo", "split": "heldout", "relevant": ["AT-12"] },
+  {
+    "q": "pensil",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-TQ2UEN"]
+  },
+  {
+    "q": "cuting board",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-1MA634S"]
+  },
+  {
+    "q": "flywheal",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-17TKM1C"]
+  },
+  {
+    "q": "cowbel",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["SI-80c485f9"]
+  },
+  {
+    "q": "armchiar",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["SI-2632d078"]
+  },
+  {
+    "q": "mallett",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-MSTN58"],
+    "related": ["NV-1EGFYD9"]
+  },
+  {
+    "q": "hex kye set",
+    "type": "typo",
+    "split": "heldout",
+    "relevant": ["NV-1A5OXEP"],
+    "related": ["NV-1P1MS0S"]
+  },
+  {
+    "q": "hammers",
+    "type": "plural",
+    "split": "dev",
+    "relevant": ["NV-1EGFYD9"],
+    "related": ["NV-MSTN58"]
+  },
+  {
+    "q": "candles",
+    "type": "plural",
+    "split": "dev",
+    "relevant": ["NV-1V99AXX"]
+  },
+  {
+    "q": "corals",
+    "type": "plural",
+    "split": "dev",
+    "relevant": [
+      "SI-e2fe113a",
+      "SI-31d1de41",
+      "SI-3d911744",
+      "SI-193dd6e2",
+      "SI-ea466b91"
+    ]
+  },
+  {
+    "q": "sensors",
+    "type": "plural",
+    "split": "dev",
+    "relevant": ["AT-04", "AT-06", "AT-07", "AT-08", "AT-09", "AT-19"],
+    "related": ["AT-21"]
+  },
+  {
+    "q": "vases",
+    "type": "plural",
+    "split": "dev",
+    "relevant": ["SI-d8c6393a", "SI-d8c64b96", "NV-1HXTMT"]
+  },
+  {
+    "q": "wrenches",
+    "type": "plural",
+    "split": "dev",
+    "relevant": ["NV-1I4TIU3", "NV-11J5KO0"]
+  },
+  {
+    "q": "fossil clams",
+    "type": "plural",
+    "split": "dev",
+    "relevant": ["SI-36c95795", "SI-23c39243"]
+  },
+  {
+    "q": "knives",
+    "type": "plural",
+    "split": "dev",
+    "relevant": ["NV-1U5U7OV", "SI-4dafe5d9"]
+  },
+  {
+    "q": "kettles",
+    "type": "plural",
+    "split": "heldout",
+    "relevant": ["NV-1IMKXDJ"]
+  },
+  {
+    "q": "motors",
+    "type": "plural",
+    "split": "heldout",
+    "relevant": ["SI-a18922b9", "AT-05", "AT-20"]
+  },
+  {
+    "q": "mugs",
+    "type": "plural",
+    "split": "heldout",
+    "relevant": ["NV-13S3TRI"],
+    "related": ["NV-P3FGEX"]
+  },
+  {
+    "q": "skulls",
+    "type": "plural",
+    "split": "heldout",
+    "relevant": ["SI-0fc17c4b"]
+  },
+  {
+    "q": "speakers",
+    "type": "plural",
+    "split": "heldout",
+    "relevant": ["AT-12"]
+  },
+  {
+    "q": "notebooks",
+    "type": "plural",
+    "split": "heldout",
+    "relevant": ["NV-1GMDR9W"]
+  },
+  {
+    "q": "martillo",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-1EGFYD9"],
+    "related": ["NV-MSTN58"]
+  },
+  {
+    "q": "taza de café",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-13S3TRI"],
+    "related": ["NV-P3FGEX"]
+  },
+  {
+    "q": "tetera",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-1IMKXDJ"]
+  },
+  {
+    "q": "destornillador",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-158XO45"],
+    "related": ["NV-1P1MS0S"]
+  },
+  {
+    "q": "jarrón",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["SI-d8c6393a", "SI-d8c64b96", "NV-1HXTMT"]
+  },
+  {
+    "q": "silla",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["SI-2632d078"]
+  },
+  {
+    "q": "concha marina",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["SI-b3a05c85"],
+    "related": ["SI-36c95795", "SI-23c39243"]
+  },
+  {
+    "q": "cuchillo",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-1U5U7OV", "SI-4dafe5d9"]
+  },
+  {
+    "q": "casco de seguridad",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-6ZLH86"]
+  },
+  {
+    "q": "sensor de humedad",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["AT-04", "AT-06"]
+  },
+  {
+    "q": "vela",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-1V99AXX"]
+  },
+  {
+    "q": "libreta",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-1GMDR9W"]
+  },
+  {
+    "q": "pelota de golf",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["NV-6XICZ4"]
+  },
+  {
+    "q": "fósil de dinosaurio",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["SI-1a090f67", "SI-391660da"]
+  },
+  {
+    "q": "estrella de mar",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["SI-50a5728c"]
+  },
+  {
+    "q": "motor eléctrico",
+    "type": "spanish",
+    "split": "dev",
+    "relevant": ["SI-a18922b9", "AT-05", "AT-20"]
+  },
+  {
+    "q": "sartén",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["NV-1F46ECP"]
+  },
+  {
+    "q": "copa de vino",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["NV-9SMV36"]
+  },
+  {
+    "q": "alicates",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["NV-1L0VOYQ", "NV-OH7LWR"]
+  },
+  {
+    "q": "gafas de protección",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["NV-12L851D"],
+    "related": ["NV-3SB0LN"]
+  },
+  {
+    "q": "lámpara de escritorio",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["NV-GX1ACQ"]
+  },
+  {
+    "q": "taladro",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["NV-165QGLD"]
+  },
+  {
+    "q": "cráneo",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["SI-0fc17c4b"]
+  },
+  {
+    "q": "transbordador espacial",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["SI-d8c636ce"]
+  },
+  {
+    "q": "paloma",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["SI-687b5a18"]
+  },
+  {
+    "q": "llave inglesa",
+    "type": "spanish",
+    "split": "heldout",
+    "relevant": ["NV-1I4TIU3"],
+    "related": ["NV-11J5KO0"]
+  },
+  {
+    "q": "something to boil water",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-1IMKXDJ"]
+  },
+  {
+    "q": "something to drink from",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-13S3TRI", "NV-P3FGEX", "NV-9SMV36", "SI-547c78d1"],
+    "related": ["NV-1RXHB40"]
+  },
+  {
+    "q": "dinosaur",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["SI-1a090f67", "SI-391660da"]
+  },
+  {
+    "q": "protect my eyes while working",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-12L851D"],
+    "related": ["NV-3SB0LN"]
+  },
+  {
+    "q": "keep coffee hot on a trip",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-1RXHB40"],
+    "related": ["NV-13S3TRI"]
+  },
+  {
+    "q": "tool for driving nails",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-1EGFYD9"],
+    "related": ["NV-MSTN58"]
+  },
+  {
+    "q": "helmet",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-6ZLH86"]
+  },
+  {
+    "q": "container for flowers",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["SI-d8c6393a", "SI-d8c64b96", "NV-1HXTMT"]
+  },
+  {
+    "q": "somewhere to sit",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["SI-2632d078"]
+  },
+  {
+    "q": "measure voltage",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-9SB9A1"]
+  },
+  {
+    "q": "telescope in space",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["SI-571330ee"]
+  },
+  {
+    "q": "surface for chopping vegetables",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-1MA634S"]
+  },
+  {
+    "q": "flatten bread dough",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-15WDDU8"]
+  },
+  {
+    "q": "detect when someone walks into a room",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["AT-19"],
+    "related": ["AT-08", "AT-07"]
+  },
+  {
+    "q": "exploded star",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["SI-732d123d", "SI-6634445f"]
+  },
+  {
+    "q": "light for reading at night",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-GX1ACQ"],
+    "related": ["NV-1V99AXX"]
+  },
+  {
+    "q": "small screen for my electronics project",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["AT-16"],
+    "related": ["AT-17"]
+  },
+  {
+    "q": "pin notes to a board",
+    "type": "descriptive",
+    "split": "dev",
+    "relevant": ["NV-HHA758"],
+    "related": ["NV-1MHIGGX"]
+  },
+  {
+    "q": "make holes in wood",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["NV-165QGLD"]
+  },
+  {
+    "q": "noise protection",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["NV-196PS9L"]
+  },
+  {
+    "q": "war hero bird",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["SI-687b5a18"]
+  },
+  {
+    "q": "weigh things",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["AT-21"]
+  },
+  {
+    "q": "breathe safely around dust",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["NV-LKSPN"]
+  },
+  {
+    "q": "drawing and coloring supplies",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["NV-ACVIOY", "NV-TQ2UEN"],
+    "related": ["NV-W318LW"]
+  },
+  {
+    "q": "hold fruit on the counter",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["NV-YR9LFW"]
+  },
+  {
+    "q": "first plane to break the sound barrier",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["SI-6c69a6bb"]
+  },
+  {
+    "q": "car suspension parts",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["NV-16B5JYB", "NV-1C2PGJ5"]
+  },
+  {
+    "q": "gearbox",
+    "type": "descriptive",
+    "split": "heldout",
+    "relevant": ["NV-1RPC6GG"],
+    "related": ["NV-1HB9VF6"]
+  },
+  { "q": "zzqxvjk", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "bicycle", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "laptop", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "toothpaste", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "running shoes", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "pizza", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "guitar strings", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "sunscreen", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "dog food", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "swimsuit", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "umbrella", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "zapatos", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "garden hose", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "backpack", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "hamster", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "candy", "type": "nomatch", "split": "dev", "relevant": [] },
+  { "q": "shampoo", "type": "nomatch", "split": "heldout", "relevant": [] },
+  { "q": "wristwatch", "type": "nomatch", "split": "heldout", "relevant": [] },
+  { "q": "bed sheets", "type": "nomatch", "split": "heldout", "relevant": [] },
+  { "q": "printer ink", "type": "nomatch", "split": "heldout", "relevant": [] },
+  {
+    "q": "baby stroller",
+    "type": "nomatch",
+    "split": "heldout",
+    "relevant": []
+  },
+  { "q": "cheese", "type": "nomatch", "split": "heldout", "relevant": [] },
+  { "q": "qwertyuiop", "type": "nomatch", "split": "heldout", "relevant": [] },
+  { "q": "camiseta", "type": "nomatch", "split": "heldout", "relevant": [] },
+  { "q": "lawn mower", "type": "nomatch", "split": "heldout", "relevant": [] },
+  { "q": "cattle", "type": "nomatch", "split": "heldout", "relevant": [] },
+  { "q": "marmalade", "type": "nomatch", "split": "heldout", "relevant": [] },
+  {
+    "q": "wedding dress",
+    "type": "nomatch",
+    "split": "heldout",
+    "relevant": []
+  }
+]

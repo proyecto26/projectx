@@ -18,6 +18,7 @@ import {
 import { ProductSearchResponseDto, SearchProductsDto } from "@projectx/models";
 import type { Response } from "express";
 
+import { clientSignal } from "./client-signal";
 import { ProductSearchService } from "./product-search.service";
 
 @ApiTags("Search")
@@ -43,9 +44,6 @@ export class ProductSearchController {
     @Body() request: SearchProductsDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<ProductSearchResponseDto> {
-    // The response, not the request: a request closes once its body is read
-    const gone = new AbortController();
-    response.once("close", () => gone.abort());
-    return this.productSearch.search(request, gone.signal);
+    return this.productSearch.search(request, clientSignal(response));
   }
 }

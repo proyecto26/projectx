@@ -7,6 +7,12 @@ import type {
 import type { ProductDto } from "@projectx/models";
 import { describe, expect, it, vi } from "vitest";
 import { ProductSearchService } from "../src/app/products/product-search.service";
+import {
+  type QueryEmbedder,
+  QueryEmbeddingError,
+  UnreadableImageError,
+} from "../src/app/products/query-embedder";
+import { declaring, PNG } from "./images";
 
 const ranked = (count: number): ProductSearchHit[] =>
   Array.from({ length: count }, (_, i) => ({
@@ -22,9 +28,25 @@ const ranked = (count: number): ProductSearchHit[] =>
     storageKey: null,
   }));
 
-function setup(results = ranked(30), removed: number[] = []) {
+const vector = { embedding: [1, 0], profileId: 4 };
+const embedding = () => ({
+  text: vi.fn(async () => vector),
+  image: vi.fn(async () => vector),
+  profileId: vi.fn(async () => 4),
+});
+
+function setup(
+  results = ranked(30),
+  removed: number[] = [],
+  embedder?: ReturnType<typeof embedding>,
+) {
   const stored = new Map<string, SearchSessionInput>();
-  const repository = { searchProducts: vi.fn(async () => results) };
+  const repository = {
+    searchProducts: vi.fn(async () => results),
+    productEmbedding: vi.fn(
+      async (): Promise<{ embedding: number[] | null } | null> => vector,
+    ),
+  };
   const sessions = {
     create: vi.fn(async (session: SearchSessionInput) => {
       const id = `00000000-0000-4000-8000-${String(stored.size).padStart(12, "0")}`;
@@ -42,12 +64,15 @@ function setup(results = ranked(30), removed: number[] = []) {
     repository as unknown as SearchRepositoryService,
     sessions as unknown as SearchSessionService,
     "s".repeat(32),
+    embedder as unknown as QueryEmbedder,
   );
   const live = new AbortController().signal;
   return {
     repository,
     sessions,
     stored,
+    live,
+    service,
     search: (
       request: Parameters<ProductSearchService["search"]>[0],
       signal = live,
@@ -174,5 +199,130 @@ describe("product search", () => {
     const error = await search({ q: "vase" }).catch((e: unknown) => e);
     expect(error).toMatchObject(failure(503, "SEARCH_UNAVAILABLE"));
     expect(JSON.stringify(error)).not.toContain("my query");
+  });
+});
+
+describe("semantic search", () => {
+  it("fuses the vector of a text query and keeps suggestions lexical", async () => {
+    const embedder = embedding();
+    const { search, repository, stored } = setup(ranked(30), [], embedder);
+    expect(await search({ q: "vase", categories: ["Home"] })).toMatchObject({
+      mode: "hybrid",
+      degraded: false,
+      timings: { embedMs: expect.any(Number) },
+    });
+    // The threshold is on the cosine, inside the vector branch
+    expect(repository.searchProducts).toHaveBeenLastCalledWith({
+      text: "vase",
+      vector,
+      minSimilarity: 0.4,
+      categories: ["Home"],
+    });
+    expect([...stored.values()]).toMatchObject([
+      { mode: "hybrid", profileId: 4 },
+    ]);
+
+    expect(await search({ q: "vase", suggest: true })).toMatchObject({
+      mode: "lexical",
+      degraded: false,
+      timings: { embedMs: null },
+    });
+    expect(embedder.text).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers every page of a text query as degraded without its vector", async () => {
+    const embedder = embedding();
+    embedder.text.mockRejectedValue(new QueryEmbeddingError("timeout"));
+    const { search, repository } = setup(ranked(30), [], embedder);
+    const first = await search({ q: "vase" });
+    expect(first).toMatchObject({ mode: "lexical", degraded: true });
+    expect(repository.searchProducts).toHaveBeenLastCalledWith({
+      text: "vase",
+    });
+    expect(await search({ cursor: first.cursor ?? "" })).toMatchObject({
+      mode: "lexical",
+      degraded: true,
+    });
+  });
+
+  it("ranks by an image without keeping it", async () => {
+    const embedder = embedding();
+    const { service, live, search, stored } = setup(ranked(30), [], embedder);
+    const first = await service.searchByImage(PNG, { maxPrice: 9 }, live);
+    expect(first).toMatchObject({ mode: "vector", degraded: false });
+    expect(embedder.image).toHaveBeenCalledWith(PNG, "image/png", live);
+    expect(JSON.stringify([...stored.values()])).not.toContain(
+      PNG.toString("base64"),
+    );
+    expect(await search({ cursor: first.cursor ?? "" })).toMatchObject({
+      mode: "vector",
+      degraded: false,
+    });
+  });
+
+  it("checks an image before its inference", async () => {
+    const embedder = embedding();
+    const { service, live } = setup([], [], embedder);
+    for (const [image, status, code] of [
+      [declaring(8000, 5001), 413, "IMAGE_TOO_LARGE"],
+      [Buffer.from("<svg/>"), 415, "UNSUPPORTED_IMAGE"],
+      [PNG.subarray(0, 20), 422, "INVALID_IMAGE"],
+    ] as const)
+      await expect(
+        service.searchByImage(image, {}, live),
+      ).rejects.toMatchObject(failure(status, code));
+    await expect(
+      service.searchByImage(PNG, { minPrice: 2, maxPrice: 1 }, live),
+    ).rejects.toMatchObject(failure(400, "INVALID_SEARCH"));
+    expect(embedder.image).not.toHaveBeenCalled();
+  });
+
+  it("has no lexical answer for an image", async () => {
+    const embedder = embedding();
+    const { service, live, repository } = setup([], [], embedder);
+    embedder.image.mockRejectedValueOnce(new QueryEmbeddingError("busy"));
+    await expect(service.searchByImage(PNG, {}, live)).rejects.toMatchObject(
+      failure(503, "SEARCH_UNAVAILABLE"),
+    );
+    embedder.image.mockRejectedValueOnce(new UnreadableImageError());
+    await expect(service.searchByImage(PNG, {}, live)).rejects.toMatchObject(
+      failure(422, "INVALID_IMAGE"),
+    );
+    const gone = new AbortController();
+    embedder.image.mockImplementationOnce(async () => {
+      gone.abort();
+      throw new QueryEmbeddingError("aborted");
+    });
+    await expect(
+      service.searchByImage(PNG, {}, gone.signal),
+    ).rejects.toMatchObject({ status: 499 });
+    expect(repository.searchProducts).not.toHaveBeenCalled();
+  });
+
+  it("finds similar products without an inference", async () => {
+    const embedder = embedding();
+    const { service, live, repository } = setup(ranked(3), [], embedder);
+    expect(await service.similar(7, { limit: 2 }, live)).toMatchObject({
+      mode: "vector",
+      timings: { embedMs: null },
+    });
+    expect(repository.searchProducts).toHaveBeenLastCalledWith({
+      vector,
+      minSimilarity: 0.4,
+      excludeProductId: 7,
+    });
+    expect(embedder.image).not.toHaveBeenCalled();
+
+    repository.productEmbedding.mockResolvedValueOnce({ embedding: null });
+    await expect(service.similar(7, {}, live)).rejects.toMatchObject(
+      failure(409, "PRODUCT_NOT_INDEXED"),
+    );
+    repository.productEmbedding.mockResolvedValueOnce(null);
+    const unknown = failure(404, "PRODUCT_NOT_FOUND");
+    await expect(service.similar(7, {}, live)).rejects.toMatchObject(unknown);
+    for (const id of [0, -1, 2 ** 31])
+      await expect(service.similar(id, {}, live)).rejects.toMatchObject(
+        unknown,
+      );
   });
 });

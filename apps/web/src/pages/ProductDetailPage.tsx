@@ -1,7 +1,8 @@
 import type { ProductDto } from "@projectx/models";
-import { ArrowLeft, Maximize2, Minus, Plus, X } from "lucide-react";
+import { ArrowLeft, Images, Maximize2, Minus, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
+import { useSemanticSearch } from "@/hooks/useSemanticSearch";
 import { BuyerProduct, ProductImage, Purchase } from "./BuyerProduct";
 
 export type ProductDetailPageProps = {
@@ -40,6 +41,7 @@ function Details({ product, relatedProducts }: ProductDetailPageProps) {
       /* The purchase succeeded even if storage is unavailable. */
     }
   }
+  const semanticSearch = useSemanticSearch();
   const zoom = useRef<HTMLDialogElement>(null);
   const category = product.category;
   const available = product.status === "Available";
@@ -139,6 +141,15 @@ function Details({ product, relatedProducts }: ProductDetailPageProps) {
               product={product}
             />
           </div>
+          {semanticSearch && product.imageUrl && (
+            <Link
+              to={`/marketplace?similar=${product.id}`}
+              className="inline-flex min-h-11 items-center gap-2 self-start font-semibold text-(--primary) underline"
+            >
+              <Images size={18} aria-hidden />
+              Find similar products
+            </Link>
+          )}
           <p className="leading-relaxed">{product.description}</p>
           {product.formats?.length ? (
             <p className="text-sm">Formats · {product.formats.join(", ")}</p>
