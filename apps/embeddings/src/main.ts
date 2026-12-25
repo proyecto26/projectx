@@ -4,6 +4,10 @@ import { load } from "dotenv-mono";
 
 import { AppModule } from "./app.module";
 import { loadEmbedConfig } from "./config/embed.config";
+import { WorkersService } from "./image/workers.service";
+
+/** Limit of the shutdown after a worker died */
+const EXIT_TIMEOUT_MS = 10_000;
 
 async function main() {
   // The root .env for local runs; compose and deployments set the environment
@@ -16,6 +20,13 @@ async function main() {
   const app = await bootstrapApp(RootModule);
   // Always (not only in development): workers drain on SIGTERM before exit
   app.enableShutdownHooks();
+  if (config.role === "text") return;
+
+  // The restart policy brings back a process whose worker died
+  await app.get(WorkersService).died;
+  setTimeout(() => process.exit(1), EXIT_TIMEOUT_MS).unref();
+  await app.close();
+  process.exit(1);
 }
 
 main().catch((err: unknown) => {
