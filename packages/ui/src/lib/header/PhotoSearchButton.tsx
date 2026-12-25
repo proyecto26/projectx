@@ -1,0 +1,57 @@
+import { Camera } from "lucide-react";
+import {
+  type Context,
+  createContext,
+  type ReactNode,
+  use,
+  useRef,
+} from "react";
+
+/** What image search reads. iOS turns its HEIC photos into one of them. */
+export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+/** Starts a search with the photo. Without it, the buttons aren't shown. */
+export const PhotoSearchContext: Context<((photo: File) => void) | null> =
+  createContext(null);
+
+export function PhotoSearchButton({
+  className = "grid size-11 shrink-0 place-items-center rounded-xl text-(--primary)",
+  onPick,
+  children,
+}: {
+  className?: string;
+  /** Runs before the search starts, for example to close a panel */
+  onPick?: () => void;
+  /** An icon by default */
+  children?: ReactNode;
+}) {
+  const search = use(PhotoSearchContext);
+  const input = useRef<HTMLInputElement>(null);
+  if (!search) return null;
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={children ? undefined : "Search by photo"}
+        onClick={() => input.current?.click()}
+        className={className}
+      >
+        {children ?? <Camera size={20} aria-hidden />}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        accept={PHOTO_TYPES.join()}
+        onChange={(event) => {
+          const photo = event.target.files?.[0];
+          // The same photo can be picked again
+          event.target.value = "";
+          if (!photo) return;
+          onPick?.();
+          search(photo);
+        }}
+      />
+    </>
+  );
+}
