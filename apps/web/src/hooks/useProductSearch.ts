@@ -48,6 +48,7 @@ export const useProductSearch = ({
     enabled: !!(firstPage || upload),
     // Coming back to the results of a photo must not send it again
     staleTime: upload ? Number.POSITIVE_INFINITY : 30000,
+    ...(upload && { gcTime: Number.POSITIVE_INFINITY }),
     // A new ranking must not move the list while the shopper reads it
     refetchOnWindowFocus: false,
     retry: (failureCount, error) =>
@@ -63,7 +64,12 @@ export const useProductSearch = ({
     if (!firstPage) return;
     const queryKey = [PRODUCT_SEARCH_QUERY_KEY, shown];
     const cached = queryClient.getQueryData<InfiniteData<SearchPage>>(queryKey);
-    if (cached?.pages[0]?.degraded === firstPage.degraded) return;
+    const [shownPage] = cached?.pages ?? [];
+    if (
+      shownPage?.degraded === firstPage.degraded &&
+      shownPage.fallback === firstPage.fallback
+    )
+      return;
     let replaced = false;
     // A page still on its way would bring the old list back
     void queryClient.cancelQueries({ queryKey, exact: true }).then(() => {

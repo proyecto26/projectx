@@ -13,6 +13,8 @@ export type SearchPage = CatalogPage & {
   totalIsCapped: boolean;
   /** The search service, or a part of it, was unavailable */
   degraded: boolean;
+  /** The product service answered, because search couldn't */
+  fallback: boolean;
   /** Only a lexical list leaves products out, so only its `total` counts matches */
   mode: ProductSearchMode;
   /** Null on the last page. A page can be short, or empty, and not be the last. */

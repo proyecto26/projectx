@@ -292,12 +292,14 @@ function PhotoResults({
   return (
     <MarketplacePage
       {...list}
+      // The cache can still have what a photo found before it was removed
+      {...(missing && { products: [], more: false })}
       title="Results for your photo"
       subject={semanticSearch && <PhotoSubject missing={missing} />}
       waiting={missing}
       loadingText="Comparing your photo with the catalog. This can take 10 seconds or more…"
       categories={categories}
-      failed={!semanticSearch || !!refused || list.failed}
+      failed={!semanticSearch || !!refused || (!missing && list.failed)}
       failure={photoFailure(failure, maxBytes)}
       loading={!!file && !refused && list.loading}
       retry={

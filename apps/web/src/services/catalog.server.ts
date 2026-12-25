@@ -90,6 +90,7 @@ export async function requestSearch(
     total: data.totalEstimate,
     totalIsCapped: data.totalIsCapped,
     degraded: data.degraded,
+    fallback: false,
     mode: data.mode,
     next: data.cursor ? { cursor: data.cursor } : null,
   };
@@ -113,6 +114,7 @@ export async function searchFallback(
     total,
     totalIsCapped: false,
     degraded: true,
+    fallback: true,
     mode: "lexical",
     next:
       !suggest && products.length && page * PAGE_SIZE < total

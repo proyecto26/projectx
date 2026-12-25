@@ -26,6 +26,7 @@ test("search web route", { timeout: 60000 }, async (t) => {
     assert.deepEqual(calls.search, [{ q: "golf", categories: ["Sports"] }]);
     assert.deepEqual(Object.keys(page).sort(), [
       "degraded",
+      "fallback",
       "mode",
       "next",
       "products",
@@ -254,6 +255,41 @@ test("search results page", { timeout: 90000 }, async (t) => {
     await results(13);
     await page.close();
   });
+
+  await t.test(
+    "an outage replaces a list that was already degraded",
+    async () => {
+      // Without its query vector, search still answers and pages
+      const degraded = (body, res) => {
+        json(res, {
+          products: body.cursor ? range(13, 24) : range(1, 12),
+          cursor: body.cursor ? null : "12",
+          totalEstimate: 24,
+          totalIsCapped: false,
+          degraded: true,
+          mode: "lexical",
+        });
+        return true;
+      };
+      const { page, more, names, results } = await visit("/marketplace");
+      const field = page.getByRole("searchbox");
+      const search = async (text) => {
+        await field.fill(text);
+        await field.press("Enter");
+        await page.getByRole("heading", { name: text }).waitFor();
+      };
+      control.answer = degraded;
+      await search("golf");
+      await search("tennis");
+      control.answer = down;
+      await search("golf");
+      await page.getByText("Result 201", { exact: true }).waitFor();
+      await more.click();
+      await results(13);
+      assert.equal((await names())[0], "Result 201");
+      await page.close();
+    },
+  );
 
   await t.test(
     "a late page doesn't undo the switch to the fallback",

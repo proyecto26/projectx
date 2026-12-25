@@ -68,6 +68,7 @@ test("photo and similar web routes", { timeout: 60000 }, async (t) => {
     ]);
     assert.deepEqual(Object.keys(page).sort(), [
       "degraded",
+      "fallback",
       "mode",
       "next",
       "products",
@@ -161,6 +162,52 @@ test("photo and similar web routes", { timeout: 60000 }, async (t) => {
   });
 });
 
+test("a stalled upload gives its slot back", async (t) => {
+  Object.assign(process.env, {
+    ...semantic,
+    NODE_ENV: "development",
+    SESSION_SECRET: "test-secret",
+    STRIPE_PUBLISHABLE_KEY: "pk_test_disabled",
+    AUTH_API_URL: "http://127.0.0.1:1",
+    ORDER_API_URL: "http://127.0.0.1:1",
+    PRODUCT_API_URL: "http://127.0.0.1:1",
+    SEARCH_API_URL: "http://127.0.0.1:1",
+  });
+  const { createRequestHandler } = await import("react-router");
+  const build = await import("./build/server/index.js");
+  const handle = createRequestHandler(build, "production");
+  const send = async (body) => {
+    const { status } = await handle(
+      new Request("http://localhost/photo-search", {
+        method: "POST",
+        headers: { "Content-Type": "image/png" },
+        body,
+        duplex: "half",
+      }),
+    );
+    return status;
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reading = [];
+  const stalled = Array.from({ length: 8 }, () => {
+    const started = Promise.withResolvers();
+    reading.push(started.promise);
+    return send(
+      new ReadableStream(
+        { pull: () => started.resolve() },
+        { highWaterMark: 0 },
+      ),
+    );
+  });
+  await Promise.all(reading);
+  assert.equal(await send(PNG), 429);
+  t.mock.timers.tick(60000);
+  assert.deepEqual(await Promise.all(stalled), Array(8).fill(503));
+  t.mock.timers.reset();
+  // It gets as far as the search service, which isn't there
+  assert.equal(await send(PNG), 503);
+});
+
 test("photo search pages", { timeout: 120000 }, async (t) => {
   const { origin, calls, control } = await startStack(t, semantic);
   const browser = await chromium.launch({
@@ -246,6 +293,11 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     await results(12);
     await focused("Sports");
     assert.equal(await preview.count(), 0);
+
+    // Nor do its results stay behind
+    await page.goBack();
+    await page.getByText("Your photo isn’t kept").waitFor();
+    assert.equal(await page.locator("article").count(), 0);
     await page.close();
   });
 

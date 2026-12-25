@@ -12,6 +12,8 @@ const PHOTO_TIMEOUT_MS = 35000;
 const searches = { free: 2 };
 /** Photos on their way are held in memory */
 const uploads = { free: 8 };
+/** A stalled upload must not keep its slot. 10 MiB need 1.4 Mbit/s. */
+const UPLOAD_TIMEOUT_MS = 60000;
 
 async function limited<T>(slots: { free: number }, run: () => Promise<T>) {
   if (!slots.free) throw new Response(null, { status: 429 });
@@ -33,13 +35,24 @@ async function readPhoto({ headers, body }: Request): Promise<Blob> {
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
   const reader = body?.getReader();
-  while (reader) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > SEARCH_IMAGE_MAX_BYTES) throw tooLarge();
-    chunks.push(value);
+  let late = false;
+  // Canceling also ends the pending read
+  const timeout = setTimeout(() => {
+    late = true;
+    void reader?.cancel();
+  }, UPLOAD_TIMEOUT_MS);
+  try {
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > SEARCH_IMAGE_MAX_BYTES) throw tooLarge();
+      chunks.push(value);
+    }
+  } finally {
+    clearTimeout(timeout);
   }
+  if (late) throw new Response(null, { status: 503 });
   return new Blob(chunks, { type });
 }
 
