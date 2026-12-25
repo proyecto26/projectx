@@ -36,6 +36,7 @@ x-service-common: &service-common
     - /app/apps/embeddings/node_modules
     - /app/apps/order/node_modules
     - /app/apps/product/node_modules
+    - /app/apps/search/node_modules
     - /app/apps/web/node_modules
     # Packages node_modules
     - /app/packages/core/node_modules
@@ -275,7 +276,7 @@ services:
       - -c
       - |
         pnpm install --frozen-lockfile && \
-        pnpm turbo run build --filter=auth^... --filter=order^... --filter=product^... --filter=@projectx/embeddings-app... && \
+        pnpm turbo run build --filter=auth^... --filter=order^... --filter=product^... --filter=@projectx/search^... --filter=@projectx/embeddings-app... && \
         pnpm --filter @projectx/db run prisma:migrate && \
         pnpm --filter @projectx/db run prisma:seed && \
         echo "Build complete!"
@@ -361,6 +362,7 @@ services:
       - /app/apps/embeddings/node_modules
       - /app/apps/order/node_modules
       - /app/apps/product/node_modules
+      - /app/apps/search/node_modules
       - /app/apps/web/node_modules
       # Packages node_modules
       - /app/packages/core/node_modules
@@ -413,6 +415,7 @@ services:
       - /app/apps/embeddings/node_modules
       - /app/apps/order/node_modules
       - /app/apps/product/node_modules
+      - /app/apps/search/node_modules
       - /app/apps/web/node_modules
       # Packages node_modules
       - /app/packages/core/node_modules
@@ -480,6 +483,7 @@ services:
       - /app/apps/embeddings/node_modules
       - /app/apps/order/node_modules
       - /app/apps/product/node_modules
+      - /app/apps/search/node_modules
       - /app/apps/web/node_modules
       # Packages node_modules
       - /app/packages/core/node_modules
@@ -506,6 +510,33 @@ services:
       timeout: 5s
       retries: 6
       start_period: 2m
+
+  # Text search, and the worker that indexes product images. Search only needs
+  # the database: indexing waits for Temporal and embed-image on its own.
+  search:
+    <<: *service-common
+    container_name: ${COMPOSE_PROJECT_NAME:-projectx}-search
+    init: true
+    depends_on:
+      builder:
+        condition: service_completed_successfully
+    command:
+      - /bin/sh
+      - -c
+      - |
+        cd /app/apps/search && \
+        exec pnpm start:debug
+    # It has no authentication, so only this machine reaches it
+    ports:
+      - "127.0.0.1:${SEARCH_PORT:-8084}:${SEARCH_PORT:-8084}"
+      - "127.0.0.1:9233:9233"
+    stop_grace_period: 1m
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -sf http://localhost:${SEARCH_PORT:-8084}/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 1m
 
   # Public tunnel to the order service, opt in with `docker compose --profile ngrok up -d`
   ngrok-order:
