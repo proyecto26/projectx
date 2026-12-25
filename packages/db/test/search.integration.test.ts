@@ -32,6 +32,7 @@ import {
   SearchRepositoryService,
   sqlState,
 } from "../src/lib/search/search-repository.service";
+import { SearchSessionService } from "../src/lib/search/search-session.service";
 import { ThumbnailReconciliationService } from "../src/lib/search/thumbnail-reconciliation.service";
 import { exactProducts } from "./rrf-oracle";
 
@@ -2368,7 +2369,10 @@ describe("product fusion", () => {
       "UPDATE product SET description='Camera case for camara' WHERE id=$1",
       [words],
     );
-    await sql("UPDATE product SET license='CC0' WHERE id=$1", [both]);
+    await sql(
+      "UPDATE product SET license='CC0', estimated_price=19.99 WHERE id=$1",
+      [both],
+    );
     for (const id of [both, image]) {
       const { fence } = await embeddedAsset(
         vector(id === both ? 23 : 22),
@@ -2409,6 +2413,9 @@ describe("product fusion", () => {
       { categories, text: "cámara" },
       { ...options, colors: ["red"], licenses: ["CC0"] },
       { ...options, text: "camraa" },
+      { ...options, minPrice: 19.99 },
+      { ...options, maxPrice: 19.98 },
+      { ...options, minPrice: 10, maxPrice: 19.99, minSimilarity: 0.8 },
       { ...options, vector: { ...query(), profileId: -1 } },
       { categories, text: "!!!" },
       { categories, text: "zxqv" },
@@ -2498,6 +2505,32 @@ describe("product fusion", () => {
     ]);
   });
 
+  it("applies the price range inside each branch, before its limit", async () => {
+    const priced = (price: number, name: string, category: string) =>
+      sql<{ id: number }>(
+        `INSERT INTO product(created_by,name,sku,estimated_price,download_urls,tags,status,category,updated_at)
+         SELECT $1,$2,$3||n,$4::numeric,'{}','{}','Available',$5,now()
+         FROM generate_series(1, CASE WHEN $4::numeric = 1 THEN 201 ELSE 1 END) n RETURNING id`,
+        [ownerId, name, `PRICE-${category}-${price}-`, price, category],
+      );
+    // 201 cheaper products rank first (a better match, or a lower id)
+    await priced(1, "Gyroscope gyroscope", "Pricing");
+    const [{ id }] = await priced(50.5, "Large brass gyroscope", "Pricing");
+    for (const text of ["gyroscope", "gyrscope"]) {
+      const search = { categories: ["Pricing"], text };
+      const all = await repo.searchProducts(search);
+      expect(all).toHaveLength(200);
+      expect(all.some((hit) => hit.productId === id)).toBe(false);
+      for (const range of [
+        { minPrice: 50.5, maxPrice: 50.5 },
+        { minPrice: 2 },
+      ]) {
+        const hits = await repo.searchProducts({ ...search, ...range });
+        expect(hits.map((hit) => hit.productId)).toEqual([id]);
+      }
+    }
+  });
+
   it("breaks ties at both 200-row cutoffs and reports the full-catalog difference", async () => {
     const { fence } = await embeddedAsset(vector(22));
     await sql(
@@ -2521,6 +2554,136 @@ describe("product fusion", () => {
       console.info(text, "positions changed by candidate cutoff", changed);
       if (text === "monocular") expect(changed).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("search sessions", () => {
+  let sessions: SearchSessionService;
+  const session = {
+    mode: "lexical" as const,
+    profileId: null,
+    queryHash: sha("query"),
+    partial: false,
+  };
+  beforeAll(() => {
+    sessions = new SearchSessionService(client as unknown as PrismaService);
+  });
+
+  it("returns the stored ranking until it expires, in UTC", async () => {
+    await product("Sextant", { category: "Sessions" });
+    const results = await repo.searchProducts({
+      categories: ["Sessions"],
+      text: "sextant",
+    });
+    expect(results).toHaveLength(1);
+    const id = await sessions.create({ ...session, results });
+    expect(await sessions.find(id)).toEqual({
+      mode: "lexical",
+      partial: false,
+      results,
+    });
+    const [ttl] = await sql<{ minutes: number }>(
+      `SELECT extract(epoch FROM expires_at - (now() AT TIME ZONE 'UTC'))::float8 / 60 AS minutes
+       FROM search_session WHERE id = $1`,
+      [id],
+    );
+    expect(ttl.minutes).toBeGreaterThan(14);
+    expect(ttl.minutes).toBeLessThanOrEqual(15);
+
+    await sql(
+      "UPDATE search_session SET expires_at = now() AT TIME ZONE 'UTC' WHERE id = $1",
+      [id],
+    );
+    expect(await sessions.find(id)).toBeNull();
+  });
+
+  it("deletes expired sessions in bounded batches, skipping locked ones", async () => {
+    await sql("DELETE FROM search_session");
+    await sql(
+      `INSERT INTO search_session (mode, query_hash, results, expires_at)
+       SELECT 'lexical', $1, '[]', (now() AT TIME ZONE 'UTC') - n * interval '1 minute'
+       FROM generate_series(1, 150) n`,
+      [session.queryHash],
+    );
+    const other = await connect();
+    const count = async () =>
+      (
+        await sql<{ n: number }>(
+          "SELECT count(*)::int AS n FROM search_session",
+        )
+      )[0].n;
+    try {
+      await other.query("BEGIN");
+      await other.query(
+        "SELECT id FROM search_session ORDER BY expires_at LIMIT 1 FOR UPDATE",
+      );
+      await sessions.create({ ...session, results: [] });
+      expect(await count()).toBe(51);
+      const last = await sessions.create({ ...session, results: [] });
+      expect(await count()).toBe(3);
+      expect(await sessions.find(last)).not.toBeNull();
+    } finally {
+      await other.query("ROLLBACK");
+      await other.end();
+    }
+  });
+
+  it("reads current products in ranking order and drops what changed", async () => {
+    const vectorQuery = { profileId, embedding: vector(300) };
+    const names = ["kept", "sold", "relinked", "readmitted", "deleted"];
+    const ids: Record<string, number> = {};
+    const fences: Record<string, Fence> = {};
+    for (const [i, name] of names.entries()) {
+      const id = await product(`Astrolabe ${name}`, { category: "Paging" });
+      const { fence } = await embeddedAsset(
+        vector(300, 0.01 * i),
+        `page-${id}`,
+      );
+      expect(
+        (await repo.attachThumbnail(id, fence, await imageUrlOf(id))).ok,
+      ).toBe(true);
+      ids[name] = id;
+      fences[name] = fence;
+    }
+    const options = { categories: ["Paging"], text: "astrolabe" };
+    const scored = await repo.searchProducts({
+      ...options,
+      vector: vectorQuery,
+    });
+    const lexical = await repo.searchProducts(options);
+    const before = await sessions.currentProducts([...scored].reverse());
+    expect(before.map(({ product }) => product.id)).toEqual(
+      scored.map((hit) => hit.productId).reverse(),
+    );
+
+    await sql("UPDATE product SET status = 'Unavailable' WHERE id = $1", [
+      ids.sold,
+    ]);
+    await sql(
+      "UPDATE product SET image_url = 'https://e.com/n' WHERE id = $1",
+      [ids.relinked],
+    );
+    const { external_id } = (
+      await sql<{ external_id: string }>(
+        "SELECT external_id FROM asset WHERE id = $1",
+        [fences.readmitted.assetId],
+      )
+    )[0];
+    await admit({ externalId: external_id, admissionKey: "new bytes" });
+    expect((await repo.deleteAsset(fences.deleted)).ok).toBe(true);
+    await sql("UPDATE product SET estimated_price = 77.5 WHERE id = $1", [
+      ids.kept,
+    ]);
+
+    const after = await sessions.currentProducts(scored);
+    expect(after.map(({ hit }) => hit.productId)).toEqual([ids.kept]);
+    expect(after[0].product).toMatchObject({ estimatedPrice: 77.5 });
+    expect(after[0].product).not.toHaveProperty("assets");
+    // A lexical hit never depended on the thumbnail
+    const words = await sessions.currentProducts(lexical);
+    expect(words.map(({ hit }) => hit.productId)).toEqual(
+      lexical.map((h) => h.productId).filter((id) => id !== ids.sold),
+    );
   });
 });
 

@@ -7,6 +7,7 @@ export async function exactProducts(pool: Pool, options: ProductSearchOptions) {
   const { rows } = await pool.query<{
     id: number;
     category: string | null;
+    price: number;
     license: string | null;
     colors: string[];
     fts: number | null;
@@ -23,7 +24,7 @@ export async function exactProducts(pool: Pool, options: ProductSearchOptions) {
         websearch_to_tsquery('product_search', $1) AS query
       FROM product p WHERE p.status = 'Available'
     )
-    SELECT d.id, d.category, d.license, a.colors,
+    SELECT d.id, d.category, d.estimated_price::float8 AS price, d.license, a.colors,
       CASE WHEN document @@ query THEN ts_rank_cd(document, query)::float8 END AS fts,
       1 - ((d.name || ' ' || coalesce(d.description,'')) <-> $1) AS trigram,
       a.id AS "assetId", a.ingest_generation AS generation, a.storage_key AS "storageKey",
@@ -43,6 +44,8 @@ export async function exactProducts(pool: Pool, options: ProductSearchOptions) {
     (row) =>
       (!options.categories?.length ||
         options.categories.some((c) => c === row.category)) &&
+      row.price >= (options.minPrice ?? 0) &&
+      row.price <= (options.maxPrice ?? Number.POSITIVE_INFINITY) &&
       (!options.licenses?.length ||
         options.licenses.some((l) => l === row.license)) &&
       (!options.colors?.length ||
