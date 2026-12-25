@@ -4,7 +4,7 @@ Step 4.1 of [visual search](VISUAL_SEARCH.md). This is the contract for the sear
 
 ## Run the search service
 
-Build with `pnpm turbo run build --filter=@projectx/search...` and run `pnpm --filter @projectx/search start:prod` (`pnpm dev:search` while developing). Text search needs `DATABASE_URL` and `SEARCH_CURSOR_SECRET`.
+Build with `pnpm turbo run build --filter=@projectx/search...` and run `pnpm --filter @projectx/search start:prod` (`pnpm dev:search` while developing). Text search needs `DATABASE_URL` and `SEARCH_CURSOR_SECRET`. [Semantic search](VISUAL_SEARCH.md#semantic-search) is off by default and also needs `EMBED_TEXT_URL` and `EMBED_IMAGE_URL`.
 
 Indexing also needs `TEMPORAL_HOST`, `S3_BUCKET`, `S3_REGION`, `EMBED_IMAGE_URL` and `SEARCH_ORIGIN_HOSTS`; without them it stays off and `/health` names the first one missing. It retries with a delay of up to a minute until everything it needs is there, and `/health` says what it waits for. Set `TEMPORAL_NAMESPACE` if it differs from `default`. Match the embedding workers' `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` and credentials (`S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` together or the default credential chain). `SEARCH_ORIGIN_HOSTS` takes comma-separated HTTPS hostnames or `*.example.com` wildcards. Images from other hosts are denied and end as terminal failures, so an empty list keeps indexing off.
 

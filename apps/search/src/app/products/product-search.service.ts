@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { HttpException, Inject, Injectable, Logger } from "@nestjs/common";
+import {
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from "@nestjs/common";
 import {
   type ProductSearchHit,
   type SearchFilters,
@@ -9,28 +15,63 @@ import {
   sqlState,
 } from "@projectx/db";
 import {
+  inspectImageHeader,
+  StagedImageError,
+} from "@projectx/embeddings/ingestion";
+import {
   type ProductSearchErrorCode,
   type ProductSearchResponseDto,
   SEARCH_SUGGESTIONS_MAX,
+  type SearchOptionsDto,
   type SearchProductsDto,
 } from "@projectx/models";
 
+import { IndexingNotReady } from "../indexing/profile";
 import { decodeCursor, encodeCursor } from "./cursor";
+import {
+  QueryEmbedder,
+  QueryEmbeddingError,
+  type QueryVector,
+  UnreadableImageError,
+} from "./query-embedder";
 
 export const CURSOR_SECRET = Symbol("CURSOR_SECRET");
 
 const PAGE_SIZE = 12;
 /** The repository keeps the best 200 products of a search */
 const MAX_RESULTS = 200;
+/** Least cosine similarity of a vector match. It never applies to the fused score. */
+const MIN_SIMILARITY = 0.4;
+const MAX_PRODUCT_ID = 2147483647;
 
 /** A ranking and how it was computed */
 type Ranking = SearchSession & {
   profileId: number | null;
   degraded: boolean;
-  embedMs: number | null;
 };
 
-const searchError = (
+/** What to rank by. The vector and its profile always travel together. */
+type Query = {
+  text?: string;
+  vector?: QueryVector;
+  degraded?: boolean;
+  embedMs?: number;
+};
+
+const IMAGE_ERRORS: Record<
+  StagedImageError["code"],
+  [number, ProductSearchErrorCode, string]
+> = {
+  too_large: [413, "IMAGE_TOO_LARGE", "The image has too many pixels"],
+  unsupported_image: [
+    415,
+    "UNSUPPORTED_IMAGE",
+    "The image must be a still JPEG, PNG or WebP",
+  ],
+  decode_failed: [422, "INVALID_IMAGE", "The image can't be read"],
+};
+
+export const searchError = (
   statusCode: number,
   code: ProductSearchErrorCode,
   message: string,
@@ -59,6 +100,32 @@ function checkClient(signal: AbortSignal) {
   if (signal.aborted) throw new HttpException("Client closed request", 499);
 }
 
+const elapsed = (started: number) => Math.round(performance.now() - started);
+
+const sha256 = (value: string | Buffer) =>
+  createHash("sha256").update(value).digest("hex");
+
+/** Without the message, because a database error can contain the query */
+const reasonOf = (error: unknown) =>
+  error instanceof QueryEmbeddingError || error instanceof IndexingNotReady
+    ? error.message
+    : `${error instanceof Error ? error.name : "UnknownError"} ${sqlState(error) ?? ""}`;
+
+function filtersOf(options: SearchOptionsDto): SearchFilters {
+  const filters = {
+    categories: options.categories ?? undefined,
+    minPrice: options.minPrice ?? undefined,
+    maxPrice: options.maxPrice ?? undefined,
+  };
+  if (
+    filters.minPrice !== undefined &&
+    filters.maxPrice !== undefined &&
+    filters.minPrice > filters.maxPrice
+  )
+    throw searchError(400, "INVALID_SEARCH", "minPrice is above maxPrice");
+  return filters;
+}
+
 @Injectable()
 export class ProductSearchService {
   private readonly logger = new Logger(ProductSearchService.name);
@@ -69,40 +136,111 @@ export class ProductSearchService {
     @Inject(SearchSessionService)
     private readonly sessions: SearchSessionService,
     @Inject(CURSOR_SECRET) private readonly cursorSecret: string,
+    /** Only with SEARCH_SEMANTIC_ENABLED */
+    @Optional()
+    @Inject(QueryEmbedder)
+    private readonly embedder?: QueryEmbedder,
   ) {}
 
-  async search(
+  search(
     request: SearchProductsDto,
     signal: AbortSignal,
   ): Promise<ProductSearchResponseDto> {
+    return this.answer(
+      () =>
+        request.cursor
+          ? this.nextPage(request, request.cursor, signal)
+          : this.textSearch(request, signal),
+      signal,
+    );
+  }
+
+  /** The bytes only go to the embedding service. The session keeps a digest. */
+  searchByImage(
+    image: Buffer,
+    options: SearchOptionsDto,
+    signal: AbortSignal,
+  ): Promise<ProductSearchResponseDto> {
+    return this.answer(async () => {
+      const filters = filtersOf(options);
+      const { contentType } = await inspectImageHeader(image);
+      checkClient(signal);
+      const started = performance.now();
+      const vector = await this.semantic.image(image, contentType, signal);
+      return this.firstPage(
+        { vector, embedMs: elapsed(started) },
+        filters,
+        sha256(image),
+        options.limit ?? PAGE_SIZE,
+        signal,
+      );
+    }, signal);
+  }
+
+  /** Ranks by the stored embedding of a product, so no inference runs */
+  similar(
+    productId: number,
+    options: SearchOptionsDto,
+    signal: AbortSignal,
+  ): Promise<ProductSearchResponseDto> {
+    return this.answer(async () => {
+      const filters = filtersOf(options);
+      const profileId = await this.semantic.profileId();
+      checkClient(signal);
+      const product =
+        productId > 0 && productId <= MAX_PRODUCT_ID
+          ? await this.repository.productEmbedding(productId, profileId)
+          : null;
+      if (!product)
+        throw searchError(
+          404,
+          "PRODUCT_NOT_FOUND",
+          "The product doesn't exist",
+        );
+      if (!product.embedding)
+        throw searchError(
+          409,
+          "PRODUCT_NOT_INDEXED",
+          "The product has no indexed image yet",
+        );
+      return this.firstPage(
+        { vector: { embedding: product.embedding, profileId } },
+        { ...filters, excludeProductId: productId },
+        `product:${productId}`,
+        options.limit ?? PAGE_SIZE,
+        signal,
+      );
+    }, signal);
+  }
+
+  private get semantic(): QueryEmbedder {
+    if (!this.embedder) throw new Error("Semantic search is off");
+    return this.embedder;
+  }
+
+  /** Every failure ends as an answer with a code, and without the query */
+  private async answer(
+    work: () => Promise<ProductSearchResponseDto>,
+    signal: AbortSignal,
+  ): Promise<ProductSearchResponseDto> {
     try {
-      return request.cursor
-        ? await this.nextPage(request, request.cursor, signal)
-        : await this.firstPage(request, signal);
+      return await work();
     } catch (error) {
       if (error instanceof HttpException) throw error;
-      // The message of a database error can contain the query of the user
-      this.logger.error(
-        `Search failed: ${error instanceof Error ? error.name : "UnknownError"} ${sqlState(error) ?? ""}`,
-      );
+      checkClient(signal);
+      if (error instanceof StagedImageError)
+        throw searchError(...IMAGE_ERRORS[error.code]);
+      if (error instanceof UnreadableImageError)
+        throw searchError(...IMAGE_ERRORS.decode_failed);
+      this.logger.error(`Search failed: ${reasonOf(error)}`);
       throw searchError(503, "SEARCH_UNAVAILABLE", "Search is unavailable");
     }
   }
 
-  private async firstPage(request: SearchProductsDto, signal: AbortSignal) {
+  private async textSearch(request: SearchProductsDto, signal: AbortSignal) {
     const { q, suggest } = request;
     if (!q) throw searchError(400, "INVALID_SEARCH", "q or cursor is required");
-    const filters = {
-      categories: request.categories ?? undefined,
-      minPrice: request.minPrice ?? undefined,
-      maxPrice: request.maxPrice ?? undefined,
-    };
-    if (
-      filters.minPrice !== undefined &&
-      filters.maxPrice !== undefined &&
-      filters.minPrice > filters.maxPrice
-    )
-      throw searchError(400, "INVALID_SEARCH", "minPrice is above maxPrice");
+    const filters = filtersOf(request);
     if (suggest && (request.limit ?? 0) > SEARCH_SUGGESTIONS_MAX)
       throw searchError(
         400,
@@ -112,19 +250,46 @@ export class ProductSearchService {
     const limit =
       request.limit ?? (suggest ? SEARCH_SUGGESTIONS_MAX : PAGE_SIZE);
 
+    // Inference is too slow and too scarce for every keystroke
+    const query = suggest ? { text: q } : await this.textQuery(q, signal);
+    return this.firstPage(query, filters, q, limit, signal, !suggest);
+  }
+
+  /** Without its vector the search is lexical, which the answer reports */
+  private async textQuery(text: string, signal: AbortSignal): Promise<Query> {
+    if (!this.embedder) return { text };
     const started = performance.now();
-    const ranking = await this.rank(q, filters);
+    try {
+      const vector = await this.embedder.text(text, signal);
+      return { text, vector, embedMs: elapsed(started) };
+    } catch (error) {
+      checkClient(signal);
+      this.logger.warn(`Lexical search only: ${reasonOf(error)}`);
+      return { text, degraded: true, embedMs: elapsed(started) };
+    }
+  }
+
+  private async firstPage(
+    query: Query,
+    filters: SearchFilters,
+    /** Names the query in the hash of the session */
+    identity: string,
+    limit: number,
+    signal: AbortSignal,
+    paged = true,
+  ) {
+    checkClient(signal);
+    const started = performance.now();
+    const ranking = await this.rank(query, filters);
     checkClient(signal);
     const page = await this.page(ranking, 0, limit);
     let cursor: string | null = null;
     // A session is only worth a write when there is a second page to serve
-    if (!suggest && ranking.results.length > limit) {
+    if (paged && ranking.results.length > limit) {
       checkClient(signal);
       const sessionId = await this.sessions.create({
         ...ranking,
-        queryHash: createHash("sha256")
-          .update(JSON.stringify([q, filters]))
-          .digest("hex"),
+        queryHash: sha256(JSON.stringify([identity, filters])),
       });
       cursor = encodeCursor(this.cursorSecret, { sessionId, offset: limit });
     }
@@ -133,8 +298,8 @@ export class ProductSearchService {
       cursor,
       degraded: ranking.degraded,
       timings: {
-        embedMs: ranking.embedMs,
-        queryMs: elapsed(started) - (ranking.embedMs ?? 0),
+        embedMs: query.embedMs ?? null,
+        queryMs: elapsed(started),
       },
     };
   }
@@ -158,7 +323,8 @@ export class ProductSearchService {
     const started = performance.now();
     const session = await this.sessions.find(position.sessionId);
     checkClient(signal);
-    if (!session)
+    // Turning semantic search off also ends the lists it ranked
+    if (!session || (session.mode !== "lexical" && !this.embedder))
       throw searchError(410, "SEARCH_EXPIRED", "The search has expired");
     const limit = request.limit ?? PAGE_SIZE;
     const page = await this.page(session, position.offset, limit);
@@ -169,20 +335,26 @@ export class ProductSearchService {
         offset < session.results.length
           ? encodeCursor(this.cursorSecret, { ...position, offset })
           : null,
-      degraded: false,
+      // With semantic search on, only a degraded search stores a lexical ranking
+      degraded: Boolean(this.embedder) && session.mode === "lexical",
       timings: { embedMs: null, queryMs: elapsed(started) },
     };
   }
 
-  /** Lexical only. The vector of the query joins here, without other changes. */
-  private async rank(text: string, filters: SearchFilters): Promise<Ranking> {
+  private async rank(
+    { text, vector, degraded = false }: Query,
+    filters: SearchFilters,
+  ): Promise<Ranking> {
     return {
-      mode: "lexical",
-      profileId: null,
-      results: await this.repository.searchProducts({ text, ...filters }),
+      mode: !vector ? "lexical" : text ? "hybrid" : "vector",
+      profileId: vector?.profileId ?? null,
+      results: await this.repository.searchProducts({
+        text,
+        ...(vector && { vector, minSimilarity: MIN_SIMILARITY }),
+        ...filters,
+      }),
       partial: false,
-      degraded: false,
-      embedMs: null,
+      degraded,
     };
   }
 
@@ -205,5 +377,3 @@ export class ProductSearchService {
     };
   }
 }
-
-const elapsed = (started: number) => Math.round(performance.now() - started);

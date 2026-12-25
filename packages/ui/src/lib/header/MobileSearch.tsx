@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useMatch, useSearchParams } from "react-router";
+import { PhotoSearchButton } from "./PhotoSearchButton";
 
 type Match = { id: number; name: string };
 
@@ -149,6 +150,7 @@ export function MobileSearch({
                 placeholder={placeholder}
                 className="h-11 min-w-0 flex-1 border-0 bg-transparent pr-3 text-base placeholder:text-(--muted-foreground) focus:shadow-none! focus:outline-none! focus:ring-0!"
               />
+              <PhotoSearchButton onPick={() => dialog.current?.close()} />
             </div>
             <button
               type="button"

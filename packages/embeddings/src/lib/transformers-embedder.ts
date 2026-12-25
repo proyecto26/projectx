@@ -3,6 +3,7 @@ import {
   AutoModel,
   AutoProcessor,
   env,
+  LogLevel,
   RawImage,
   type Tensor,
 } from "@huggingface/transformers";
@@ -63,7 +64,11 @@ export class TransformersEmbedder implements Embedder {
   private model?: Model;
   private imageTokenBudget: number | null = null;
 
-  constructor(private readonly options: TransformersEmbedderOptions) {}
+  constructor(private readonly options: TransformersEmbedderOptions) {
+    // When an inference fails, the library logs its inputs: the pixels or the
+    // words of a shopper. It also throws, so the failure isn't lost.
+    env.logLevel = LogLevel.NONE;
+  }
 
   ready(): Promise<void> {
     this.loading ??= this.load();

@@ -6,6 +6,7 @@ import {
   HttpCode,
   Inject,
   Post,
+  Res,
   ServiceUnavailableException,
   UnprocessableEntityException,
   UploadedFile,
@@ -19,6 +20,11 @@ import {
   type PriorityPermit,
 } from "@projectx/embeddings";
 
+import {
+  type ClosableResponse,
+  checkStillWanted,
+  clientGone,
+} from "../common/client-gone";
 import { ProfileService } from "../embedder/profile.service";
 import { EMBEDDER, PERMIT } from "../embedder/tokens";
 import { MAX_TEXT_BYTES } from "../text/text.controller";
@@ -37,7 +43,9 @@ export type EmbedImageResponse = {
 
 /**
  * Image queries: the `query` lane of the shared permit, so a query waits for
- * at most the bulk or interactive inference in flight.
+ * at most the bulk or interactive inference in flight. A client that goes away
+ * leaves the lane. The deadline is for the wait: an image that got its turn is
+ * answered, because discarding a finished inference helps nobody.
  */
 @Controller()
 export class ImageController {
@@ -60,6 +68,7 @@ export class ImageController {
   async embedImage(
     @UploadedFile() image: UploadedImage | undefined,
     @Body() body: unknown,
+    @Res({ passthrough: true }) response?: ClosableResponse,
   ): Promise<EmbedImageResponse> {
     if (!image || image.size === 0)
       throw new BadRequestException("An image file is required");
@@ -79,9 +88,14 @@ export class ImageController {
     }
     const started = performance.now();
     const deadline = AbortSignal.timeout(this.deadlineMs);
+    const signal = AbortSignal.any([deadline, clientGone(response)]);
     let release: () => void;
     try {
-      release = await this.permit.acquire("query", deadline);
+      release = await this.permit.acquire("query", signal);
+      await checkStillWanted(signal).catch((error: unknown) => {
+        release();
+        throw error;
+      });
     } catch (error) {
       if (error instanceof PermitFullError) {
         throw new ServiceUnavailableException(
@@ -110,9 +124,6 @@ export class ImageController {
     } finally {
       release();
     }
-    // An inference that outlived the deadline finishes, but its result is late
-    if (deadline.aborted)
-      throw new GatewayTimeoutException("The image query timed out");
     if (!vector) throw new Error("The embedder returned no vector");
     return {
       vector: Array.from(vector),

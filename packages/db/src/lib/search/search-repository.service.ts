@@ -4,6 +4,7 @@ import { Prisma } from "../../../generated/prisma/client";
 import { PrismaService } from "../prisma.service";
 import {
   fusedProducts,
+  productEmbedding,
   SEARCH_STATEMENT_TIMEOUT,
   searchTransaction,
   trigramProducts,
@@ -210,6 +211,8 @@ export type SearchFilters = {
   /** Estimated price range, inclusive (product search only) */
   minPrice?: number;
   maxPrice?: number;
+  /** A product to leave out, e.g. the one others are compared with (product search only) */
+  excludeProductId?: number;
 };
 
 export type AssetHit = {
@@ -1544,6 +1547,22 @@ export class SearchRepositoryService {
         clampInt(options.limit, 1, 200, 200),
       ),
     );
+  }
+
+  /**
+   * The stored embedding of a product's current thumbnail. Null when the
+   * product doesn't exist, and a null `embedding` when it isn't indexed.
+   */
+  async productEmbedding(
+    productId: number,
+    profileId: number,
+  ): Promise<{ embedding: number[] | null } | null> {
+    const [row] = await this.productQuery<{ embedding: string | null }>(
+      productEmbedding(productId, profileId),
+    );
+    if (!row) return null;
+    // pgvector writes a vector as a JSON array
+    return { embedding: row.embedding && JSON.parse(row.embedding) };
   }
 
   /** Exact search over current linked thumbnails, independent of the corpus HNSW index. */
