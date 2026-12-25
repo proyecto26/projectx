@@ -108,7 +108,7 @@ Product search scope: the ANN index covers the whole corpus (~100k), while produ
 Eligibility (product `status = 'Available'`, category, license, colors, `min_similarity` where it applies to one branch) is part of each candidate query, never applied after a limit, so limits and expansion only count eligible products.
 - Vector candidates (product search): exact cosine over the active profile's embeddings of linked assets joined to eligible products, grouped by product (best score), top 200. No HNSW and no scan budget on this path, so nothing is partial.
 - Vector candidates (asset search over the whole corpus): HNSW with `SET LOCAL hnsw.ef_search` (default 200: on the 2,000-asset fixture recall@10 is 0.91 at 100, 0.99 at 200, 1.0 at 400, filtered or not), `hnsw.iterative_scan = relaxed_order`, bounded `hnsw.max_scan_tuples`, filters inside the query, exact re-ordering in an outer query (relaxed order isn't strict), `partial: true` when this path returns fewer rows than requested. That is conservative: it covers the scan budget running out and also a filter that matches fewer assets than requested (Postgres doesn't report which one happened), so the UI says "results may be incomplete", not "search failed". Exact paths (product search) never set it; indexing progress is reported separately in `coverage`.
-- Lexical candidates (when there is text), one branch: full-text first, trigram only as its fallback (decided 2026-11-16 with Codex, approve_with_changes 0.95). Full text: `product.search_document`, a weighted `tsvector` (name A, description B) under one `simple` + `unaccent` text search configuration used for both documents and queries (`websearch_to_tsquery`), GIN index; eligible matches ordered by `ts_rank_cd` descending, then product id, top 200. Only when there are zero eligible full-text matches (including a query whose tsquery parses to nothing, e.g. a typo or only stop characters) the branch uses the trigram KNN on `search_text` (GiST, `ORDER BY search_text <-> $q`, similarity > 0 only), top 200. Trigram never fills up a non-empty full-text list. Its latency at the corpus size is part of KPI 1.
+- Lexical candidates (when there is text), one branch: full-text first, trigram only as its fallback (decided 2026-11-16 with Codex, approve_with_changes 0.95). Full text: `product.search_document`, a weighted `tsvector` (name A, description B) under one `simple` + `unaccent` text search configuration used for both documents and queries (`websearch_to_tsquery`), GIN index; eligible matches ordered by `ts_rank_cd` descending, then product id, top 200. Only when there are zero eligible full-text matches (including a query whose tsquery parses to nothing, e.g. a typo or only stop characters) the branch uses the trigram KNN on `search_text` (GiST, `ORDER BY search_text <->>> $q`, the strict word similarity, so a long description doesn't lower the score), top 200. It keeps matches at least half as similar as the best one. When there is also a vector, it only keeps matches of at least 0.25: RRF gives a weak guess the same say as a good vector match. Without a vector, a weak guess is better than nothing. [Search quality](#search-quality) has the measurements. Trigram never fills up a non-empty full-text list. Its latency at the corpus size is part of KPI 1.
 - A product without a current thumbnail embedding can still come from the lexical branch (the exclusion rule applies to the vector branch only), so both branches share one eligibility definition: available product + filters, applied inside each branch before its limit.
 - `min_similarity` is a cosine threshold of the vector branch only, applied before its limit; it never rejects a lexical hit.
 - Modes: text only → vector branch on the text embedding + lexical branch; text + image → vector branch on the mixed embedding + lexical branch; image only → vector branch only. If inference fails with text present, the response is lexical-only with `degraded: true`; image only with inference down answers `503`.
@@ -176,7 +176,7 @@ Both return the response of a text search. Its `cursor` goes to `POST /search/pr
 
 A vector is only compared with embeddings of its own profile. Search finds that profile as [the indexer does](SEARCH_WORKFLOWS.md#embedding-profile) and rejects a query vector of another one, which degrades a text search and answers `503` for an image. An ambiguous profile does the same, and `503` for similar products.
 
-Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. A useful threshold, one for text and another for images, needs the labelled set of step 7.
+Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. Images have no labelled queries yet.
 
 While the catalog is being indexed, vectors only find the products already embedded; a text search still finds the others by their words. Image queries go before indexing, one inference at a time, but wait for the one that is running. `embed-image` answers nothing during an inference, so its 20 seconds start up to one inference late, and search waits 30 seconds for its answer. Allow a little more in the client. Each request opens its own connection, because the service closes idle ones when an inference ends, also with a request waiting.
 
@@ -287,6 +287,53 @@ Cells show p50 / p95 in milliseconds. Each case has ten samples, so the nearest-
 
 The no-match query leaves the least room for inference and HTTP within the 300 ms target. Repeat the end-to-end measurement after step 5 on the deployment target. These timings exclude model inference and do not measure retrieval quality.
 
+The table predates the word similarity of the trigram fallback. A run with it on 2026-12-25 without writes measured `spnoge` at 16.7 / 24.1, 55.0 / 61.2 and 117.3 / 129.7 ms for 117, 5,000 and 20,000 products, and `zzqxvjk` at 19.7 / 37.8, 121.7 / 133.3 and 363.2 / 381.2 ms (444.1 / 467.7 with writes). Such a query reads the whole trigram index, so revisit it before the catalog reaches that size.
+
+### Search quality
+
+`apps/search/quality/queries.json` holds 179 labelled queries for the 117 catalog products, written from `catalog.json` before any search ran against them. `relevant` is what the query asks for (gain 3) and `related` is a near substitute (gain 1). Recall counts only `relevant`. Use the `dev` part for decisions. The `heldout` part only checks them, so don't tune on it. One person's reading of the catalog made the labels, and with 6 to 20 queries per type one query moves a number by 0.05 to 0.17.
+
+```sh
+node apps/search/quality/measure.mjs [--split dev|heldout] [--runs 5] [--details] <service url...>
+```
+
+The script reports recall@10, nDCG@10, the share of no-match queries that return anything, and p50/p95 over HTTP, per query type. Pass one service with `SEARCH_SEMANTIC_ENABLED` and one without to compare hybrid with lexical search.
+
+Measured on 2026-12-25 with `compose.mobile-staging.yml` on a laptop (Apple M2 Max, Docker with 12 CPUs and 8 GB, amd64 database image, the CPU limits of the file) with all 117 images embedded and indexing idle. These are not staging numbers. Each cell shows the trigram fallback on the whole document (`96bc86b`) → on the closest words (`eec3e99`).
+
+Queries used for the decision:
+
+| Queries | n | Lexical recall@10 | Lexical nDCG@10 | Hybrid recall@10 | Hybrid nDCG@10 | Lexical results per query |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Names | 20 | 1.000 | 0.941 | 1.000 | 0.985 | 1.6 |
+| Word order | 12 | 1.000 | 0.942 | 1.000 | 0.984 | 1.0 |
+| Typos | 20 | 1.000 | 0.955 → 0.991 | 1.000 | 0.919 → 1.000 | 58.0 → 2.3 |
+| Plurals | 8 | 1.000 | 0.930 → 0.978 | 0.958 → 1.000 | 0.935 → 0.996 | 40.9 → 3.9 |
+| Spanish | 16 | 0.219 → 0.250 | 0.191 → 0.217 | 0.656 → 0.969 | 0.394 → 0.766 | 67.3 → 14.3 |
+| Descriptions | 18 | 0.153 | 0.091 → 0.110 | 0.458 → 0.764 | 0.278 → 0.559 | 93.0 → 14.4 |
+| All of these | 94 | 0.705 → 0.710 | 0.653 → 0.673 | 0.834 → 0.949 | 0.731 → 0.870 | 45.5 → 6.5 |
+| No match | 16 | - | - | - | - | 45.4 → 12.8 |
+
+Held-out queries:
+
+| Queries | n | Lexical recall@10 | Lexical nDCG@10 | Hybrid recall@10 | Hybrid nDCG@10 | Lexical results per query |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Names | 10 | 1.000 | 0.965 | 1.000 | 1.000 | 1.2 |
+| Word order | 7 | 1.000 | 0.950 | 1.000 | 1.000 | 1.0 |
+| Typos | 14 | 1.000 | 0.882 → 0.961 | 0.929 → 1.000 | 0.808 → 0.930 | 74.2 → 5.1 |
+| Plurals | 6 | 0.833 | 0.824 → 0.804 | 0.833 | 0.833 | 49.3 → 1.2 |
+| Spanish | 10 | 0.300 → 0.200 | 0.192 → 0.180 | 0.450 → 1.000 | 0.331 → 0.972 | 65.0 → 30.7 |
+| Descriptions | 10 | 0.600 | 0.579 → 0.578 | 0.600 → 1.000 | 0.556 → 0.883 | 87.4 → 11.2 |
+| All of these | 57 | 0.789 → 0.772 | 0.725 → 0.740 | 0.798 → 0.982 | 0.740 → 0.940 | 50.5 → 9.1 |
+| No match | 12 | - | - | - | - | 65.9 → 15.8 |
+
+- The old fallback scored the whole name and description, so short documents won, and it kept every product that shared one trigram. `spnoge` returned 65 products with the sponge fifth, and `hamer` returned 47. Lexical search now returns the sponge first of 10, and only the hammer. Hybrid search ranks both first as well.
+- Most of the hybrid gain comes from not fusing weak guesses: `martillo` and `something to boil water` have no lexical match, and noise displaced their vector ranking.
+- On the held-out queries, lexical search alone loses a little on Spanish (`gafas de protección` no longer finds the goggles) and on plurals (`mugs` no longer lists the teacup). Both fell below the cutoff. It doesn't understand Spanish or descriptions, before or after.
+- No-match queries still return something: 94% of the `dev` ones and all held-out ones in lexical search, and all of them, with the whole catalog, in hybrid search. Calculated from the same scores, a floor of 0.25 in lexical search too would lower that to 31% on `dev`, but it loses recall on Spanish (0.219 to 0.188) and descriptions (0.153 to 0.014).
+- `motors` finds none of the three motors in either mode, because "gear motors" in two descriptions is an exact match and there is no stemming.
+- Latency didn't change: hybrid p50 82 ms and p95 98 ms, lexical 5 ms and 8 ms (`dev` queries with a match, 5 runs, one at a time).
+
 ### 4. Workflows
 
 - [x] 4.1 [Specify admission, cleanup, queues and reconciliation](SEARCH_WORKFLOWS.md) before implementation
@@ -311,4 +358,4 @@ The no-match query leaves the least room for inference and HTTP within the 300 m
 
 ### 7. KPIs
 
-- [ ] 7.1 KPI runs on the catalog corpus
+- [ ] 7.1 KPI runs on the catalog corpus. Text queries are labelled and measured on a laptop ([Search quality](#search-quality)). Image queries, the q4 and fp32 comparison and the deploy target are open
