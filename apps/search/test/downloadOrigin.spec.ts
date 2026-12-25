@@ -187,6 +187,36 @@ describe("redirects", () => {
     await expect(follow(start, signal)).rejects.toThrow("origin_denied");
     expect(lookup).toHaveBeenCalledTimes(2);
   });
+  it.each([
+    ["cancellation", "AbortError"],
+    ["the deadline", "fetch_timeout"],
+  ])("interrupts a pending second hop on %s", async (cause, expected) => {
+    const cancel = new AbortController();
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    const { redirects } = setupRedirects(["/stalled"]);
+    const connect = get.getMockImplementation();
+    get.mockImplementation((target, options, respond) => {
+      if (get.mock.calls.length === 1)
+        return connect?.(target, options, respond);
+      // Like node:https, a request only ends early through its own signal.
+      const req = new EventEmitter();
+      options.signal?.addEventListener("abort", () =>
+        req.emit("error", new Error("aborted")),
+      );
+      return req;
+    });
+    const result = follow(start, cancel.signal).catch((e: Error) => e);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    (cause === "cancellation" ? cancel : deadline).abort();
+    const error = await result;
+    expect(error).toBeInstanceOf(Error);
+    expect([(error as Error).name, (error as Error).message]).toContain(
+      expected,
+    );
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(redirects[0]?.destroyed).toBe(true);
+  });
   it("applies the size limit after a redirect", async () => {
     const { image } = setupRedirects(["/large"]);
     image.headers["content-length"] = String(MAX_BLOB_BYTES + 1);
@@ -208,6 +238,8 @@ describe("wildcard hosts", () => {
     "https://evilhf.co/x",
     "https://cdn.hf.co.evil.test/x",
     "https://cdn.hf.co./x",
+    "https://.hf.co/x",
+    "https://eu..hf.co/x",
   ])("denies %s", async (origin) => {
     await expect(wildcard(origin, signal)).rejects.toThrow("origin_denied");
     expect(get).not.toHaveBeenCalled();

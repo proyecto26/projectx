@@ -100,7 +100,7 @@ export function createOriginDownloader(hostnames: readonly string[]) {
       isIPv4(url.hostname) ||
       url.hostname.startsWith("[") ||
       !url.hostname.includes(".") ||
-      url.hostname.endsWith(".")
+      url.hostname.split(".").includes("")
     )
       throw new OriginError("origin_denied");
     return url;
