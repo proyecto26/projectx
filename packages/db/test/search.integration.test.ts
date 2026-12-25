@@ -2590,8 +2590,9 @@ describe("search sessions", () => {
     expect(ttl.minutes).toBeGreaterThan(14);
     expect(ttl.minutes).toBeLessThanOrEqual(15);
 
+    // The column rounds to milliseconds, so a plain now() can be in the future
     await sql(
-      "UPDATE search_session SET expires_at = now() AT TIME ZONE 'UTC' WHERE id = $1",
+      "UPDATE search_session SET expires_at = now() AT TIME ZONE 'UTC' - interval '1 millisecond' WHERE id = $1",
       [id],
     );
     expect(await sessions.find(id)).toBeNull();
