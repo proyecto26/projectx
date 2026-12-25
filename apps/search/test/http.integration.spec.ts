@@ -20,6 +20,9 @@ if (!configuredUrl) throw new Error("DATABASE_URL is not set");
 const testUrl = new URL(configuredUrl);
 testUrl.pathname = `${testUrl.pathname}_search_api_test`;
 const testName = testUrl.pathname.slice(1);
+// PostgreSQL cuts longer names, and could drop the configured database
+if (Buffer.byteLength(testName) > 63)
+  throw new Error(`${testName} is too long for a database name`);
 
 let app: INestApplication;
 let url: string;
@@ -166,6 +169,20 @@ describe("POST /search/products", () => {
       cursor: null,
       totalEstimate: 0,
     });
+  });
+
+  it("answers while the tables of the indexer are locked", async () => {
+    const lock = await pool.connect();
+    try {
+      await lock.query("BEGIN");
+      await lock.query(
+        "LOCK TABLE asset, product_asset IN ACCESS EXCLUSIVE MODE",
+      );
+      expect((await search({ q: "vase" })).products).toHaveLength(12);
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+    }
   });
 
   it("suggests without writing a session", async () => {
