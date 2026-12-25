@@ -1,31 +1,27 @@
 import { Layout, type LayoutProps } from "@projectx/ui";
-import type React from "react";
-import { useMatch } from "react-router";
+import { createContext, useContext } from "react";
 
 import { useAuth } from "@/providers";
 
-type PageLayoutProps = LayoutProps;
+const InsidePageLayout = createContext(false);
 
-export const PageLayout: React.FC<PageLayoutProps> = ({
-  children,
-  buyer,
-  ...props
-}) => {
+export function PageLayout({ children, ...props }: Omit<LayoutProps, "buyer">) {
   const { user, isAuthenticated } = useAuth();
-  const administration = useMatch("/admin/*");
-  const checkout = useMatch("/checkout/:referenceId");
-  const order = useMatch("/order/:orderId/*");
-  const history = useMatch("/orders");
+  // A page rendered inside a route layout already has navigation and a footer.
+  if (useContext(InsidePageLayout)) return <>{children}</>;
+
   return (
-    <Layout
-      buyer={Boolean(buyer || administration || checkout || order || history)}
-      isAuthenticated={isAuthenticated}
-      email={user?.email}
-      {...props}
-    >
-      {children}
-    </Layout>
+    <InsidePageLayout value={true}>
+      <Layout
+        buyer
+        isAuthenticated={isAuthenticated}
+        email={user?.email}
+        {...props}
+      >
+        {children}
+      </Layout>
+    </InsidePageLayout>
   );
-};
+}
 
 export default PageLayout;

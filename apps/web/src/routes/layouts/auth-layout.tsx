@@ -10,9 +10,7 @@ export default function AuthLayout() {
     <PageLayout
       email={user?.email}
       isAuthenticated={isAuthenticated}
-      title="ProjectX"
-      containerClassName="test flex justify-center items-center"
-      className="bg-gradient-to-b from-purple-600 to-indigo-700 dark:from-gray-900 dark:to-gray-800"
+      containerClassName="flex justify-center items-center"
     >
       <Outlet />
     </PageLayout>
