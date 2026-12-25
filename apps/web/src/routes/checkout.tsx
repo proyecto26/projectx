@@ -5,6 +5,7 @@ import {
   isRouteErrorResponse,
   type MetaFunction,
   redirectDocument,
+  useLocation,
   useRouteError,
 } from "react-router";
 import { useCart } from "react-use-cart";
@@ -99,8 +100,13 @@ export function ErrorBoundary() {
 }
 
 export default function Checkout({ loaderData }: Route.ComponentProps) {
+  const { key } = useLocation();
+  return <CheckoutAttempt key={key} referenceId={loaderData.referenceId} />;
+}
+
+// Scope lookup results and start guards to one navigation, including retries.
+function CheckoutAttempt({ referenceId }: { referenceId: string }) {
   const { items, emptyCart } = useCart();
-  const { referenceId } = loaderData;
   // Get the workflow running for this order with that referenceId
   const workflow = useOrderWorkflow(referenceId);
   const hasOrder = !!(workflow.state || workflow.result);
@@ -117,7 +123,9 @@ export default function Checkout({ loaderData }: Route.ComponentProps) {
   useEffect(() => {
     if (!workflow.isHydrated || findStartedRef.current) return;
     findStartedRef.current = true;
-    if (hasOrder || workflow.status !== "idle") {
+    if (!hasOrder && workflow.status === "error") {
+      workflow.clearError();
+    } else if (hasOrder || workflow.status !== "idle") {
       setLookup("found");
       return;
     }
