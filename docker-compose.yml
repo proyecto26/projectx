@@ -450,6 +450,8 @@ services:
     <<: *service-common
     container_name: ${COMPOSE_PROJECT_NAME:-projectx}-embed-image
     init: true
+    # It exits when one of its Temporal workers dies
+    restart: on-failure
     depends_on:
       db:
         condition: service_healthy
