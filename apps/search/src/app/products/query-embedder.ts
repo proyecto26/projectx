@@ -20,6 +20,18 @@ export class QueryEmbeddingError extends Error {}
 /** The model can't decode the image */
 export class UnreadableImageError extends Error {}
 
+/** Rejects once the time is up or the client left */
+const expiry = (deadline: AbortSignal) =>
+  new Promise<never>((_, reject) => {
+    const expire = () =>
+      reject(new QueryEmbeddingError("The profile took too long"));
+    if (deadline.aborted) expire();
+    else deadline.addEventListener("abort", expire, { once: true });
+  });
+
+const deadlineOf = (signal: AbortSignal, timeoutMs: number) =>
+  AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+
 /** Query vectors from the embedding services, in the profile of the catalog */
 export class QueryEmbedder {
   constructor(
@@ -36,16 +48,20 @@ export class QueryEmbedder {
   }
 
   async text(text: string, signal: AbortSignal): Promise<QueryVector> {
+    const deadline = deadlineOf(signal, this.timeouts.text);
     const { vectors, profileId } = await this.request(
       new URL("/embed/text", this.config.embedTextUrl),
       {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ texts: [text] }),
       },
-      this.timeouts.text,
-      signal,
+      deadline,
     );
-    return this.check(Array.isArray(vectors) ? vectors[0] : null, profileId);
+    return this.check(
+      Array.isArray(vectors) ? vectors[0] : null,
+      profileId,
+      deadline,
+    );
   }
 
   async image(
@@ -53,6 +69,7 @@ export class QueryEmbedder {
     contentType: string,
     signal: AbortSignal,
   ): Promise<QueryVector> {
+    const deadline = deadlineOf(signal, this.timeouts.image);
     const body = new FormData();
     body.append(
       "image",
@@ -62,16 +79,14 @@ export class QueryEmbedder {
     const { vector, profileId } = await this.request(
       new URL("/embed/image", this.config.embedImageUrl),
       { body },
-      this.timeouts.image,
-      signal,
+      deadline,
     );
-    return this.check(vector, profileId);
+    return this.check(vector, profileId, deadline);
   }
 
   private async request(
     url: URL,
     init: { headers?: Record<string, string>; body: string | FormData },
-    timeoutMs: number,
     signal: AbortSignal,
   ): Promise<Record<string, unknown>> {
     try {
@@ -79,7 +94,7 @@ export class QueryEmbedder {
         ...init,
         headers: { ...init.headers, ...NEW_CONNECTION },
         method: "POST",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+        signal,
       });
       if (!response.ok) {
         await response.body?.cancel();
@@ -107,8 +122,9 @@ export class QueryEmbedder {
   private async check(
     embedding: unknown,
     profileId: unknown,
+    deadline: AbortSignal,
   ): Promise<QueryVector> {
-    const expected = await this.profileId();
+    const expected = await Promise.race([this.profileId(), expiry(deadline)]);
     if (profileId !== expected)
       throw new QueryEmbeddingError(
         `The embedding service runs profile ${String(profileId)}, not ${expected}`,

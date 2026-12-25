@@ -6,6 +6,7 @@ import type { Response } from "express";
  */
 export function clientSignal(response: Response): AbortSignal {
   const gone = new AbortController();
+  if (response.destroyed) gone.abort();
   response.once("close", () => gone.abort());
   return gone.signal;
 }

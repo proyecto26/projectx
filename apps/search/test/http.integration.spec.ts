@@ -485,6 +485,17 @@ describe("semantic search", () => {
     expect(rows[0].session).not.toContain(PNG.toString("hex"));
   });
 
+  it("ends its lists when it is turned off", async () => {
+    embeddings.answer = () => vectors();
+    const { body } = await json("", { q: "vase", limit: 1 });
+    expect(body.mode).toBe("hybrid");
+    // This service shares the database and the secret, without the flag
+    expect(await post({ cursor: body.cursor })).toMatchObject({
+      status: 410,
+      body: { statusCode: 410, code: "SEARCH_EXPIRED" },
+    });
+  });
+
   it("rejects what isn't a small enough image, before any inference", async () => {
     const before = embeddings.calls.length;
     const oversized = Buffer.alloc(SEARCH_IMAGE_MAX_BYTES + 1);

@@ -323,7 +323,8 @@ export class ProductSearchService {
     const started = performance.now();
     const session = await this.sessions.find(position.sessionId);
     checkClient(signal);
-    if (!session)
+    // Turning semantic search off also ends the lists it ranked
+    if (!session || (session.mode !== "lexical" && !this.embedder))
       throw searchError(410, "SEARCH_EXPIRED", "The search has expired");
     const limit = request.limit ?? PAGE_SIZE;
     const page = await this.page(session, position.offset, limit);

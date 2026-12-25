@@ -20,7 +20,7 @@ async function setup(...args: Parameters<typeof embeddingServer>) {
   return new QueryEmbedder(
     { embedTextUrl: server.url, embedImageUrl: server.url, profileId: PROFILE },
     prisma,
-    { text: 50, image: 200 },
+    { text: 500, image: 500 },
   );
 }
 
@@ -73,6 +73,20 @@ describe("query embedder", () => {
     await expect(image()).rejects.toBeInstanceOf(UnreadableImageError);
     for (status of [503, 504])
       await expect(image()).rejects.toThrow(`answered ${status}`);
+  });
+
+  it("gives up when the profile can't be read in time", async () => {
+    server = await embeddingServer(() => ({
+      body: { vectors: [towards(1)], profileId: PROFILE },
+    }));
+    const embedder = new QueryEmbedder(
+      { embedTextUrl: server.url, embedImageUrl: server.url, profileId: 4 },
+      { $transaction: () => new Promise(() => {}) } as unknown as PrismaService,
+      { text: 100, image: 100 },
+    );
+    await expect(embedder.text("vase", live)).rejects.toThrow(
+      "The profile took too long",
+    );
   });
 
   it("gives up at its timeout, with the client and without a service", async () => {
