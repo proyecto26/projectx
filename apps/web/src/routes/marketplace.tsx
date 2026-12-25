@@ -1,5 +1,4 @@
 import type { ProductDto } from "@projectx/models";
-import { PHOTO_TYPES } from "@projectx/ui";
 import axios from "axios";
 import type { MetaFunction, ShouldRevalidateFunctionArgs } from "react-router";
 import { useNavigation, useRevalidator } from "react-router";
@@ -221,8 +220,8 @@ function SimilarResults({
   return (
     <MarketplacePage
       {...list}
-      // The cache can still have what an earlier visit found
-      {...(!page && { products: [], more: false })}
+      // The cache can still have what was found before the refusal
+      {...(list.failed && { products: [], more: false })}
       title={product ? `Similar to ${product.name}` : "Similar products"}
       subject={product && <ProductSubject id={similar} {...product} />}
       categories={categories}
@@ -260,31 +259,35 @@ function PhotoResults({
 }: LoaderDataOf<"photo">) {
   const { photo } = usePhoto();
   const { location: next } = useNavigation();
+  const revalidator = useRevalidator();
   const semanticSearch = useSemanticSearch();
   const maxBytes = semanticSearch?.imageMaxBytes ?? 0;
-  const file = semanticSearch && photo?.id === id ? photo.file : undefined;
-  // The server checks it again, after the upload this saves
-  const refused =
-    file && !PHOTO_TYPES.includes(file.type)
-      ? 415
-      : file && file.size > maxBytes
-        ? 413
-        : undefined;
+  const { file, refused } =
+    semanticSearch && photo?.id === id
+      ? photo
+      : { file: undefined, refused: undefined };
   const { list, status } = useSearchList({
     params: { photo: id, category },
     upload:
       file && !refused
         ? async (signal) => {
-            const { data } = await axios.post<SearchPage>(
-              "/photo-search",
-              file,
-              {
-                params: { category },
-                headers: { "Content-Type": file.type },
-                signal,
-              },
-            );
-            return data;
+            try {
+              await axios.get("/photo-search", { signal });
+              const { data } = await axios.post<SearchPage>(
+                "/photo-search",
+                file,
+                {
+                  params: { category },
+                  headers: { "Content-Type": file.type },
+                  signal,
+                },
+              );
+              return data;
+            } catch (error) {
+              // Semantic search is off: the root loader says so to the whole page
+              if (statusOf(error) === 404) void revalidator.revalidate();
+              throw error;
+            }
           }
         : null,
   });
@@ -297,11 +300,9 @@ function PhotoResults({
     <MarketplacePage
       {...list}
       // The page can outlive its photo for a moment
-      {...(!file && { products: [], more: false })}
+      {...((!file || list.failed) && { products: [], more: false })}
       title="Results for your photo"
-      subject={
-        semanticSearch && <PhotoSubject missing={missing} refused={!!refused} />
-      }
+      subject={semanticSearch && <PhotoSubject missing={missing} />}
       waiting={missing}
       loadingText="Comparing your photo with the catalog. This can take 10 seconds or more…"
       categories={categories}

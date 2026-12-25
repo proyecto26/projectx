@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
+import { createCookieSessionStorage } from "react-router";
 import { down, json, listen, range, startStack } from "./search-stack.mjs";
 import { startWeb } from "./start-web.mjs";
 
@@ -491,6 +492,109 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
       await page.getByText("Image search is unavailable right now.").waitFor();
       assert.equal(await page.locator("article").count(), 0);
       assert.equal(await preview.count(), 0);
+      assert.equal(await button("Show more products").count(), 0);
+      await page.close();
+    },
+  );
+
+  await t.test(
+    "an expired list doesn't send the photo once the flag is off",
+    async (t) => {
+      const { page, pick, results, button, preview } =
+        await visit("/marketplace");
+      await pick();
+      await results(12);
+      await page.getByText("Showing the best 12 matches").waitFor();
+      const off = await startStack(t);
+      const uploads = [];
+      await page.route(/\.data|\/photo-search/, async (route) => {
+        const request = route.request();
+        if (request.method() === "POST") uploads.push(request.url());
+        const url = request.url().replace(origin, off.origin);
+        await route.fulfill({ response: await route.fetch({ url }) });
+      });
+      control.answer = refuse(410, "SEARCH_EXPIRED");
+      await button("Show more products").click();
+      await page.getByText("Image search is unavailable right now.").waitFor();
+      await preview.waitFor({ state: "detached" });
+      assert.deepEqual(uploads, []);
+      assert.equal(images().length, 1);
+      assert.equal(await page.locator("article").count(), 0);
+      assert.equal(await button("Show more products").count(), 0);
+      await page.close();
+    },
+  );
+
+  await t.test("signing out forgets the photo", async () => {
+    const { page, pick, results, button, preview } =
+      await visit("/marketplace");
+    const storage = createCookieSessionStorage({
+      cookie: { name: "__auth", secrets: ["test-secret"] },
+    });
+    const session = await storage.getSession();
+    session.set("accessToken", "token");
+    session.set("user", { id: 1, email: "buyer@example.test" });
+    const value = (await storage.commitSession(session))
+      .split(";")[0]
+      .slice("__auth=".length);
+    await page
+      .context()
+      .addCookies([{ name: "__auth", value, url: origin, httpOnly: true }]);
+    await page.goto(`${origin}/marketplace`, { waitUntil: "networkidle" });
+    await pick();
+    await results(12);
+    await page.getByText("Showing the best 12 matches").waitFor();
+    await button("Account").click();
+    await page.evaluate(() => {
+      window.sameDocument = true;
+    });
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await page.waitForURL(/\/login/);
+    await page.goBack();
+    await page.getByText("Your photo isn’t kept").waitFor();
+    assert.ok(await page.evaluate(() => window.sameDocument));
+    assert.equal(await preview.count(), 0);
+    assert.equal(await page.locator("article").count(), 0);
+    assert.equal(images().length, 1);
+    await page.close();
+  });
+
+  await t.test("a refused replacement is never previewed", async () => {
+    const { page, pick, results, preview } = await visit("/marketplace");
+    await pick();
+    await results(12);
+    await preview.waitFor();
+    const asked = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    await page.route(/\.data/, async (route) => {
+      asked.resolve();
+      await released.promise;
+      await route.continue();
+    });
+    await pick(
+      { ...photo, buffer: Buffer.concat([PNG, Buffer.alloc(MAX_BYTES)]) },
+      "Change photo",
+    );
+    await asked.promise;
+    assert.equal(await preview.count(), 0);
+    released.resolve();
+    await page.getByRole("alert").getByText("up to 10 MB").waitFor();
+    assert.equal(await preview.count(), 0);
+    await page.close();
+  });
+
+  await t.test(
+    "an expired similar list that is refused goes away",
+    async () => {
+      const { page, results, button } = await visit("/marketplace?similar=7");
+      await results(12);
+      control.answer = (body, res) =>
+        body.cursor
+          ? refuse(410, "SEARCH_EXPIRED")(body, res)
+          : refuse(409, "PRODUCT_NOT_INDEXED")(body, res);
+      await button("Show more products").click();
+      await page.getByText("isn’t ready to compare yet").waitFor();
+      assert.equal(await page.locator("article").count(), 0);
       assert.equal(await button("Show more products").count(), 0);
       await page.close();
     },
