@@ -69,6 +69,7 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
       return send(200, { accessToken: "renewed", user: buyer });
     const state = { orderId: 17, status: "Pending", clientSecret: "fixture" };
     if (req.url === `/order/status/${ref}`) {
+      scenario.lookups++;
       if (kind === "lookup 401" && !renewed) return send(401);
       if (kind === "lookup 503") return send(503);
       if (!scenario.exists) return send(404);
@@ -78,6 +79,11 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
       let raw = "";
       for await (const part of req) raw += part;
       scenario.requests.push(JSON.parse(raw));
+      if (kind.startsWith("retry") && scenario.requests.length === 1) {
+        scenario.exists = kind === "retry existing";
+        if (scenario.exists) scenario.created++;
+        return send(500);
+      }
       if (kind === "start 401" && !renewed) return send(401);
       scenario.created++;
       scenario.exists = true;
@@ -136,6 +142,9 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
 
   for (const width of [390, 1440]) {
     for (const kind of [
+      "changed reference",
+      "retry existing",
+      "retry missing",
       "guest",
       "lookup 401",
       "start 401",
@@ -149,7 +158,14 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
         const ref = randomUUID();
         const existing = kind.startsWith("summary");
         const hasCart = !existing && kind !== "empty";
-        scenario = { ref, kind, exists: existing, requests: [], created: 0 };
+        scenario = {
+          ref,
+          kind,
+          exists: existing,
+          requests: [],
+          created: 0,
+          lookups: 0,
+        };
         const page = await browser.newPage({
           viewport: { width, height: 844 },
           isMobile: width === 390,
@@ -205,9 +221,57 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
               JSON.parse(localStorage.getItem("react-use-cart-shopping-cart"))
                 .items,
           );
-        await page.goto(`${origin}/checkout/${ref}`, {
-          waitUntil: "domcontentloaded",
-        });
+        if (kind === "changed reference") {
+          const previous = randomUUID();
+          let release;
+          const pending = new Promise((resolve) => {
+            release = resolve;
+          });
+          await page.route(`${api}/order/status/${previous}`, async (route) => {
+            if (route.request().method() === "OPTIONS") return route.fallback();
+            await pending;
+            await route.fulfill({
+              status: 404,
+              headers: { "Access-Control-Allow-Origin": origin },
+              json: {},
+            });
+          });
+          const started = page.waitForRequest(
+            (req) =>
+              req.url() === `${api}/order/status/${previous}` &&
+              req.method() === "GET",
+          );
+          await page.goto(`${origin}/checkout/${previous}`, {
+            waitUntil: "domcontentloaded",
+          });
+          await started;
+          const nextLookup = page.waitForRequest(
+            (req) =>
+              req.url() === `${api}/order/status/${ref}` &&
+              req.method() === "GET",
+          );
+          await page.evaluate((next) => {
+            return window.__reactRouterDataRouter.navigate(`/checkout/${next}`);
+          }, ref);
+          await nextLookup;
+          release();
+        } else
+          await page.goto(`${origin}/checkout/${ref}`, {
+            waitUntil: "domcontentloaded",
+          });
+        if (kind.startsWith("retry")) {
+          await page
+            .getByRole("heading", { name: "Checkout unavailable" })
+            .waitFor();
+          assert.equal((await cart()).length, 1);
+          await page
+            .locator("header button.btn-circle")
+            .filter({ hasText: "1" })
+            .click();
+          await page
+            .getByRole("button", { name: "Proceed to Checkout" })
+            .click();
+        }
         if (kind.endsWith("401")) {
           const signIn = page.getByRole("button", {
             name: "Sign in to continue",
@@ -233,6 +297,7 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
             !(await page.context().cookies()).some((c) => c.name === "__auth"),
           );
           if (hasCart) assert.equal((await cart()).length, 1);
+          await page.waitForLoadState("networkidle");
           await page.locator("input[name=email]").fill(buyer.email);
           await page.getByRole("button", { name: "Send Login Code" }).click();
           await page
@@ -249,12 +314,19 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
           return;
         }
         await page.waitForURL(`${origin}/order/17/summary`);
+        if (kind.startsWith("retry")) assert.equal(scenario.lookups, 2);
+        // Let route discovery finish before interrupting the document in WebKit.
+        await page.getByRole("heading", { name: "Order confirmed" }).waitFor();
         await page.reload();
         await page.getByRole("heading", { name: "Order confirmed" }).waitFor();
         assert.equal(scenario.created, existing ? 0 : 1);
         assert.equal(
           scenario.requests.length,
-          existing ? 0 : kind === "start 401" ? 2 : 1,
+          existing
+            ? 0
+            : kind === "start 401" || kind === "retry missing"
+              ? 2
+              : 1,
         );
         for (const body of scenario.requests) {
           assert.equal(body.referenceId, ref);
