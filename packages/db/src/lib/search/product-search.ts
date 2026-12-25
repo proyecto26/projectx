@@ -93,24 +93,40 @@ export function vectorProducts(
     LIMIT ${limit}`;
 }
 
+/** Weaker matches than this share of the best one are noise */
+const TRIGRAM_CUTOFF = 0.5;
+/**
+ * RRF gives a weak guess the same say as a good vector match, so with vectors
+ * only close spellings count. Alone, a weak guess is better than nothing.
+ */
+const TRIGRAM_FLOOR_WITH_VECTORS = 0.25;
+
+/**
+ * Scores a product by the words that look most like the query, so a long
+ * description doesn't hide them.
+ */
 export function trigramProducts(
   text: string,
   filters: SearchFilters,
   limit: number,
   fallback = false,
+  floor = 0,
 ) {
   // Keep the KNN ordering inside the cutoff. Resolve ties at the boundary by id.
   return Prisma.sql`
-    SELECT "productId", 1 - distance AS trigram FROM (
-      SELECT p.id AS "productId", p.search_text <-> ${text} AS distance
-      FROM product p
-      WHERE ${eligible(filters)}
-        ${fallback ? Prisma.sql`AND NOT EXISTS (SELECT FROM fts) AND (p.search_text <-> ${text}) < 1` : Prisma.empty}
-      ORDER BY distance FETCH FIRST ${limit} ROWS WITH TIES
-    ) nearest ORDER BY distance, "productId" LIMIT ${limit}`;
+    SELECT "productId", trigram FROM (
+      SELECT "productId", 1 - distance AS trigram, 1 - min(distance) OVER () AS best FROM (
+        SELECT p.id AS "productId", p.search_text <->>> ${text} AS distance
+        FROM product p
+        WHERE ${eligible(filters)}
+          ${fallback ? Prisma.sql`AND NOT EXISTS (SELECT FROM fts) AND (p.search_text <->>> ${text}) < 1` : Prisma.empty}
+        ORDER BY distance FETCH FIRST ${limit} ROWS WITH TIES
+      ) nearest
+    ) scored WHERE trigram >= GREATEST(best * ${TRIGRAM_CUTOFF}::float8, ${floor}::float8)
+    ORDER BY trigram DESC, "productId" LIMIT ${limit}`;
 }
 
-function lexicalProducts(text: string, filters: SearchFilters) {
+function lexicalProducts(text: string, filters: SearchFilters, floor: number) {
   return Prisma.sql`
     WITH fts AS (
       SELECT p.id AS "productId", ts_rank_cd(p.search_document, q.query) AS relevance
@@ -121,7 +137,7 @@ function lexicalProducts(text: string, filters: SearchFilters) {
     )
     SELECT "productId", relevance, 'fts' AS source FROM fts
     UNION ALL
-    SELECT "productId", trigram, 'trigram' FROM (${trigramProducts(text, filters, 200, true)}) fallback`;
+    SELECT "productId", trigram, 'trigram' FROM (${trigramProducts(text, filters, 200, true, floor)}) fallback`;
 }
 
 export function fusedProducts(
@@ -139,7 +155,7 @@ export function fusedProducts(
       FROM (${vector ?? emptyVector}) candidates
     ), lexical AS (
       SELECT *, (row_number() OVER (ORDER BY relevance DESC, "productId"))::int AS "lexicalRank"
-      FROM (${text ? lexicalProducts(text, filters) : emptyText}) candidates
+      FROM (${text ? lexicalProducts(text, filters, vector ? TRIGRAM_FLOOR_WITH_VECTORS : 0) : emptyText}) candidates
     )
     SELECT "productId", "assetId", generation, "storageKey", similarity,
            relevance AS "lexicalScore", source AS "lexicalSource", "vectorRank", "lexicalRank",

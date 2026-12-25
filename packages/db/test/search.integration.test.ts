@@ -2591,6 +2591,33 @@ describe("product fusion", () => {
     expect(await repo.searchProducts({ categories, text: "!!!" })).toEqual([]);
   });
 
+  it("ranks a typo by its closest words and leaves out the noise", async () => {
+    const typo = async (name: string, description: string) => {
+      const id = await product(name, { category: "Typos" });
+      await sql("UPDATE product SET description=$2 WHERE id=$1", [
+        id,
+        description,
+      ]);
+      return id;
+    };
+    const spark = await typo("Spark plug", "Model of a spark plug.");
+    await typo("Stapler", "Model of a stapler.");
+    const sponge = await typo(
+      "Glass sponge (Acanthascus koltuni)",
+      "Scan of a deep-sea glass sponge specimen from the invertebrate collection.",
+    );
+    const input = { categories: ["Typos"], text: "spnoge" };
+    // Next to a vector ranking, only close spellings count
+    for (const [search, expected] of [
+      [input, [sponge, spark]],
+      [{ ...input, vector: query() }, [sponge]],
+    ] as const) {
+      const hits = await repo.searchProducts(search);
+      expect(hits.map((hit) => hit.productId)).toEqual(expected);
+      expect(hits).toEqual((await exactProducts(pool, search)).expected);
+    }
+  });
+
   it("ignores stale thumbnails without hiding eligible lexical matches", async () => {
     const id = await product("Borealis", { category: "Stale" });
     const { fence } = await embeddedAsset(vector(22), "old", ["green"]);
