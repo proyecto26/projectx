@@ -1,4 +1,4 @@
-import type { ProductDto } from "@projectx/models";
+import type { ProductDto, ProductSearchMode } from "@projectx/models";
 
 export type CatalogPage = { products: ProductDto[]; total: number };
 
@@ -13,6 +13,8 @@ export type SearchPage = CatalogPage & {
   totalIsCapped: boolean;
   /** The search service, or a part of it, was unavailable */
   degraded: boolean;
+  /** Only a lexical list leaves products out, so only its `total` counts matches */
+  mode: ProductSearchMode;
   /** Null on the last page. A page can be short, or empty, and not be the last. */
   next: SearchPageParam | null;
 };

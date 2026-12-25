@@ -1,11 +1,17 @@
 import {
+  type ProductSearchErrorCode,
   type ProductSearchResponseDto,
   SEARCH_QUERY_MAX_LENGTH,
   SEARCH_SUGGESTIONS_MAX,
+  type SearchOptionsDto,
   type SearchProductsDto,
 } from "@projectx/models";
 import axios, { isAxiosError } from "axios";
-import { productAPIUrl, searchAPIUrl } from "@/config/app.config.server";
+import {
+  productAPIUrl,
+  searchAPIUrl,
+  semanticSearch,
+} from "@/config/app.config.server";
 import type { CatalogPage, SearchPage } from "@/types/catalog";
 
 const PAGE_SIZE = 12;
@@ -13,6 +19,8 @@ const PAGE_SIZE = 12;
 const SEARCH_TIMEOUT_MS = 6000;
 /** Shorter on the first page, because its fallback still has to answer */
 const FIRST_PAGE_TIMEOUT_MS = 3000;
+
+const PRODUCT_ID_MAX = 2 ** 31 - 1;
 
 export type CatalogFilters = { category?: string; search?: string };
 
@@ -27,6 +35,14 @@ export function readCatalogFilters({ searchParams }: URL): CatalogFilters {
     category: searchParams.get("category") || undefined,
     search: search || undefined,
   };
+}
+
+/** Product whose similar products a catalog URL asks for */
+export function readSimilar({ searchParams }: URL): number | undefined {
+  const id = Number(searchParams.get("similar"));
+  return Number.isInteger(id) && id > 0 && id <= PRODUCT_ID_MAX
+    ? id
+    : undefined;
 }
 
 export function readPageNumber({ searchParams }: URL): number {
@@ -57,13 +73,14 @@ export async function browseProducts(
   return data;
 }
 
-async function requestSearch(
-  body: SearchProductsDto,
+export async function requestSearch(
+  path: "" | "/image" | `/${number}/similar`,
+  body: SearchProductsDto | FormData,
   timeout: number,
   signal: AbortSignal,
 ): Promise<SearchPage> {
   const { data } = await axios.post<ProductSearchResponseDto>(
-    `${searchAPIUrl}/search/products`,
+    `${searchAPIUrl}/search/products${path}`,
     body,
     { timeout, signal },
   );
@@ -73,6 +90,7 @@ async function requestSearch(
     total: data.totalEstimate,
     totalIsCapped: data.totalIsCapped,
     degraded: data.degraded,
+    mode: data.mode,
     next: data.cursor ? { cursor: data.cursor } : null,
   };
 }
@@ -95,6 +113,7 @@ export async function searchFallback(
     total,
     totalIsCapped: false,
     degraded: true,
+    mode: "lexical",
     next:
       !suggest && products.length && page * PAGE_SIZE < total
         ? { page: page + 1 }
@@ -112,6 +131,7 @@ export async function searchProducts(
     const { search, category } = filters;
     try {
       return await requestSearch(
+        "",
         {
           q: search,
           ...(category && { categories: [category] }),
@@ -131,6 +151,42 @@ export async function searchProducts(
   return searchFallback(filters, 1, signal, suggest);
 }
 
+const REFUSALS: Partial<Record<ProductSearchErrorCode, number>> = {
+  PRODUCT_NOT_FOUND: 404,
+  PRODUCT_NOT_INDEXED: 409,
+  IMAGE_TOO_LARGE: 413,
+  UNSUPPORTED_IMAGE: 415,
+  INVALID_IMAGE: 422,
+};
+
+/** What the shopper can act on keeps its status, the rest is an outage */
+export function searchRefused(error: unknown): Response {
+  const code =
+    isAxiosError<{ code?: ProductSearchErrorCode }>(error) &&
+    error.response?.data?.code;
+  return new Response(null, { status: (code && REFUSALS[code]) || 503 });
+}
+
+/** Products whose image looks like the one of a product. It has no fallback. */
+export async function similarProducts(
+  id: number,
+  category: string | undefined,
+  signal: AbortSignal,
+): Promise<SearchPage> {
+  if (!semanticSearch) throw new Response(null, { status: 503 });
+  const options: SearchOptionsDto = category ? { categories: [category] } : {};
+  try {
+    return await requestSearch(
+      `/${id}/similar`,
+      options,
+      SEARCH_TIMEOUT_MS,
+      signal,
+    );
+  } catch (error) {
+    throw searchRefused(error);
+  }
+}
+
 /** Browsers may cache a 410 unless told otherwise */
 const searchExpired = () =>
   new Response(null, { status: 410, headers: { "Cache-Control": "no-store" } });
@@ -145,7 +201,7 @@ export async function searchNextPage(
 ): Promise<SearchPage> {
   if (!searchAPIUrl) throw searchExpired();
   try {
-    return await requestSearch({ cursor }, SEARCH_TIMEOUT_MS, signal);
+    return await requestSearch("", { cursor }, SEARCH_TIMEOUT_MS, signal);
   } catch (error) {
     const status = isAxiosError(error) ? error.response?.status : undefined;
     // 400 is a cursor signed with another secret

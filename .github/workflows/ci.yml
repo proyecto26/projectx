@@ -45,7 +45,7 @@ jobs:
       - name: Install the browser of the storefront tests
         run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Storefront search tests in the browser
-        run: node --test --test-concurrency=1 apps/web/product-search.test.mjs apps/web/mobile-search.test.mjs
+        run: node --test --test-concurrency=1 apps/web/product-search.test.mjs apps/web/photo-search.test.mjs apps/web/mobile-search.test.mjs
       - name: Check the published packages
         run: pnpm check:packages
 

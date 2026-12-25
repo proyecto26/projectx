@@ -1,15 +1,29 @@
 import type { ProductDto } from "@projectx/models";
 import { SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { Link, useNavigation, useSearchParams } from "react-router";
+import { type ReactNode, useEffect, useRef } from "react";
+import {
+  Link,
+  useLocation,
+  useNavigation,
+  useSearchParams,
+} from "react-router";
 import { BuyerProduct } from "./BuyerProduct";
 
-type CatalogProps = {
+export type CatalogProps = {
+  /** The search or the category by default */
+  title?: string;
+  /** What the products are compared with, for searches by photo or product */
+  subject?: ReactNode;
+  /** Nothing was searched, and `subject` says what to do */
+  waiting?: boolean;
+  loadingText?: string;
   products: ProductDto[];
   categories: string[];
   failed: boolean;
+  failure?: string;
   loading: boolean;
-  retry: () => void;
+  /** Without it, trying again wouldn't help */
+  retry?: () => void;
   more: boolean;
   /** The last "show more" failed; what was loaded is still good */
   moreFailed: boolean;
@@ -18,6 +32,8 @@ type CatalogProps = {
   total: number;
   /** More products than `total` may match */
   totalIsCapped?: boolean;
+  /** Products are ordered by likeness, and `total` doesn't count matches */
+  ranked?: boolean;
   /** Search answered without its ranking */
   degraded?: boolean;
 };
@@ -26,9 +42,14 @@ type CatalogProps = {
 const PAGE_SIZE = 12;
 
 export function MarketplacePage({
+  title,
+  subject,
+  waiting,
+  loadingText = "Loading products…",
   products,
   categories,
   failed,
+  failure = "Couldn’t load products.",
   loading,
   retry,
   more,
@@ -37,6 +58,7 @@ export function MarketplacePage({
   loadMore,
   total,
   totalIsCapped,
+  ranked,
   degraded,
 }: CatalogProps) {
   const [params, setParams] = useSearchParams();
@@ -64,6 +86,13 @@ export function MarketplacePage({
     if (document.activeElement === document.body)
       progress.current?.focus({ preventScroll: true });
   }, [more]);
+  const { key: visit, state } = useLocation();
+  const focusResults = state?.focusResults === true;
+  // Picking or removing a photo leaves its button behind
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per visit
+  useEffect(() => {
+    if (focusResults) heading.current?.focus({ preventScroll: true });
+  }, [visit, focusResults]);
   function change(key: string, value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -104,11 +133,16 @@ export function MarketplacePage({
             tabIndex={-1}
             className="font-extrabold text-2xl tracking-tight [overflow-wrap:anywhere] md:text-3xl"
           >
-            {query ? "Results for “" + query + "”" : category || "All products"}
+            {title ??
+              (query
+                ? "Results for “" + query + "”"
+                : category || "All products")}
           </h1>
           <output className="shrink-0 text-(--muted-foreground) text-sm">
             {!failed &&
               !pending &&
+              !waiting &&
+              !ranked &&
               `${count} ${total === 1 ? "item" : "items"}`}
           </output>
         </div>
@@ -151,6 +185,7 @@ export function MarketplacePage({
         </div>
         {filters}
       </dialog>
+      {subject}
       <div className="grid gap-8 lg:grid-cols-[210px_minmax(0,1fr)]">
         <aside className="hidden lg:block">
           <h2 className="mb-3 font-bold">Categories</h2>
@@ -158,19 +193,21 @@ export function MarketplacePage({
         </aside>
         <section aria-label="Products" aria-busy={pending} className="min-w-0">
           {pending ? (
-            <output>Loading products…</output>
+            <output>{loadingText}</output>
           ) : (
             <>
               {failed && (
                 <div role="alert" className="mb-4">
-                  Couldn’t load products.{" "}
-                  <button
-                    type="button"
-                    className="min-h-11 font-bold underline"
-                    onClick={retry}
-                  >
-                    Try again
-                  </button>
+                  {failure}{" "}
+                  {retry && (
+                    <button
+                      type="button"
+                      className="min-h-11 font-bold underline"
+                      onClick={retry}
+                    >
+                      Try again
+                    </button>
+                  )}
                 </div>
               )}
               {degraded && !failed && (
@@ -186,17 +223,17 @@ export function MarketplacePage({
                       if (loadingMore) return;
                       // This notice goes away when search is back
                       heading.current?.focus({ preventScroll: true });
-                      retry();
+                      retry?.();
                     }}
                   >
                     {loadingMore ? "Searching…" : "Try again"}
                   </button>
                 </div>
               )}
-              {!failed && !visible.length && !more && (
+              {!failed && !waiting && !visible.length && !more && (
                 <div className="py-16 text-center">
                   <h2 className="mb-4 font-bold text-xl">No products found</h2>
-                  {query && category && (
+                  {(query || subject) && category && (
                     <button
                       type="button"
                       className="mx-auto mb-2 block min-h-11 text-(--primary) underline"
@@ -225,10 +262,10 @@ export function MarketplacePage({
               </div>
               <div className="mt-8 text-center text-sm">
                 <output ref={progress} tabIndex={-1}>
-                  {more
+                  {more && !ranked
                     ? `Showing ${visible.length} of ${count} products`
-                    : visible.length > PAGE_SIZE &&
-                      (totalIsCapped
+                    : (more || visible.length > PAGE_SIZE) &&
+                      (more || totalIsCapped
                         ? `Showing the best ${visible.length} matches`
                         : `Showing all ${visible.length} products`)}
                 </output>

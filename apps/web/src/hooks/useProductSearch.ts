@@ -9,36 +9,49 @@ import type { SearchPage, SearchPageParam } from "@/types/catalog";
 
 const PRODUCT_SEARCH_QUERY_KEY = "product-search";
 
-const isExpired = (error: unknown) =>
-  isAxiosError(error) && error.response?.status === 410;
+export const statusOf = (error: unknown) =>
+  isAxiosError(error) ? error.response?.status : undefined;
+
+const isExpired = (error: unknown) => statusOf(error) === 410;
 
 export const useProductSearch = ({
-  search,
-  category,
+  params,
   firstPage,
+  upload,
 }: {
-  search: string;
-  category?: string;
+  /** What is searched, by text, product or photo. It identifies the list. */
+  params: {
+    search?: string;
+    similar?: number;
+    photo?: string;
+    category?: string;
+  };
   /** Page of the loader, null when it failed */
-  firstPage: SearchPage | null;
+  firstPage?: SearchPage | null;
+  /** Gets the first page of a photo, which the loader can't. Null without one. */
+  upload?: ((signal: AbortSignal) => Promise<SearchPage>) | null;
 }) => {
   const queryClient = useQueryClient();
+  const shown = JSON.stringify(params);
   const query = useInfiniteQuery({
-    queryKey: [PRODUCT_SEARCH_QUERY_KEY, search, category],
+    queryKey: [PRODUCT_SEARCH_QUERY_KEY, shown],
     queryFn: async ({ pageParam, signal }) => {
+      if (upload && !("cursor" in pageParam)) return upload(signal);
       const { data } = await axios.get<SearchPage>("/catalog-search", {
-        params: { search, category, ...pageParam },
+        params: { ...params, ...pageParam },
         signal,
       });
       return data;
     },
     initialPageParam: {} as SearchPageParam | Record<string, never>,
     getNextPageParam: (lastPage) => lastPage.next,
-    enabled: !!firstPage,
-    staleTime: 30000,
+    enabled: !!(firstPage || upload),
+    // Coming back to the results of a photo must not send it again
+    staleTime: upload ? Number.POSITIVE_INFINITY : 30000,
     // A new ranking must not move the list while the shopper reads it
     refetchOnWindowFocus: false,
-    retry: (failureCount, error) => failureCount < 1 && !isExpired(error),
+    retry: (failureCount, error) =>
+      !upload && failureCount < 1 && !isExpired(error),
     ...(firstPage && {
       initialData: { pages: [firstPage], pageParams: [{}] },
     }),
@@ -48,7 +61,7 @@ export const useProductSearch = ({
   // backend answers now: a cursor is useless while the search service is down
   useEffect(() => {
     if (!firstPage) return;
-    const queryKey = [PRODUCT_SEARCH_QUERY_KEY, search, category];
+    const queryKey = [PRODUCT_SEARCH_QUERY_KEY, shown];
     const cached = queryClient.getQueryData<InfiniteData<SearchPage>>(queryKey);
     if (cached?.pages[0]?.degraded === firstPage.degraded) return;
     let replaced = false;
@@ -63,9 +76,8 @@ export const useProductSearch = ({
     return () => {
       replaced = true;
     };
-  }, [queryClient, firstPage, search, category]);
+  }, [queryClient, firstPage, shown]);
 
-  const shown = JSON.stringify([search, category]);
   const current = useRef(shown);
   useEffect(() => {
     current.current = shown;

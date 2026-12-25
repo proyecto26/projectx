@@ -1,15 +1,21 @@
 import type { ProductDto } from "@projectx/models";
+import { PHOTO_TYPES } from "@projectx/ui";
 import axios from "axios";
 import type { MetaFunction, ShouldRevalidateFunctionArgs } from "react-router";
-import { useRevalidator } from "react-router";
+import { useNavigation, useRevalidator } from "react-router";
 import { productAPIUrl } from "@/config/app.config.server";
-import { useProductSearch } from "@/hooks/useProductSearch";
+import { statusOf, useProductSearch } from "@/hooks/useProductSearch";
 import { useProducts } from "@/hooks/useProducts";
-import { MarketplacePage } from "@/pages/MarketplacePage";
+import { useSemanticSearch } from "@/hooks/useSemanticSearch";
+import { type CatalogProps, MarketplacePage } from "@/pages/MarketplacePage";
+import { PhotoSubject, ProductSubject } from "@/pages/SearchSubject";
+import { usePhoto } from "@/providers";
 import {
   browseProducts,
   readCatalogFilters,
+  readSimilar,
   searchProducts,
+  similarProducts,
 } from "@/services/catalog.server";
 import type { CatalogPage, SearchPage } from "@/types/catalog";
 import type { Route } from "./+types/marketplace";
@@ -27,9 +33,20 @@ export const meta: MetaFunction = () => {
 
 /** `page` is null when the first page couldn't be loaded */
 type LoaderData = { categories: string[]; category?: string } & (
-  | { search: string; page: SearchPage | null }
-  | { search?: undefined; page: CatalogPage | null }
+  | { kind: "browse"; page: CatalogPage | null }
+  | { kind: "text"; search: string; page: SearchPage | null }
+  | {
+      kind: "similar";
+      similar: number;
+      product: Pick<ProductDto, "name" | "imageUrl"> | null;
+      page: SearchPage | null;
+      status?: number;
+    }
+  // Only the browser has the photo, so it asks for the products
+  | { kind: "photo"; photo: string }
 );
+
+type LoaderDataOf<Kind> = Extract<LoaderData, { kind: Kind }>;
 
 export const loader = async ({
   request,
@@ -37,6 +54,8 @@ export const loader = async ({
 }: Route.LoaderArgs): Promise<LoaderData> => {
   const { signal } = request;
   const { category, search } = readCatalogFilters(url);
+  const similar = readSimilar(url);
+  const photo = url.searchParams.get("photo");
   // Only the filter list needs them, so products are shown without them
   const categoriesRequest = axios
     .get<string[]>(`${productAPIUrl}/product/categories`, {
@@ -52,25 +71,63 @@ export const loader = async ({
       return [];
     });
 
+  if (photo)
+    return {
+      kind: "photo",
+      categories: await categoriesRequest,
+      category,
+      photo,
+    };
+  if (similar) {
+    const [result, product, categories] = await Promise.all([
+      similarProducts(similar, category, signal).then(
+        (page) => ({ page }),
+        (refused: unknown) => ({
+          page: null,
+          status: refused instanceof Response ? refused.status : undefined,
+        }),
+      ),
+      // Without it, the results only lack their picture and name
+      axios
+        .get<ProductDto>(`${productAPIUrl}/product/${similar}`, {
+          timeout: 5000,
+          signal,
+        })
+        .then(({ data: { name, imageUrl } }) => ({ name, imageUrl }))
+        .catch(() => null),
+      categoriesRequest,
+    ]);
+    return {
+      kind: "similar",
+      ...result,
+      categories,
+      category,
+      similar,
+      product,
+    };
+  }
   try {
     if (search) {
       const [page, categories] = await Promise.all([
         searchProducts({ category, search }, signal),
         categoriesRequest,
       ]);
-      return { page, categories, category, search };
+      return { kind: "text", page, categories, category, search };
     }
     const [page, categories] = await Promise.all([
       browseProducts({ category }, 1, signal),
       categoriesRequest,
     ]);
-    return { page, categories, category };
+    return { kind: "browse", page, categories, category };
   } catch (error) {
     console.error(
       "Marketplace loader error:",
       error instanceof Error ? error.message : error,
     );
-    return { page: null, categories: [], category, search };
+    const failed = { page: null, categories: [], category };
+    return search
+      ? { kind: "text", ...failed, search }
+      : { kind: "browse", ...failed };
   }
 };
 
@@ -80,7 +137,7 @@ export function shouldRevalidate({
   nextUrl,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs) {
-  const sorted = ["search", "category"].every(
+  const sorted = ["search", "similar", "photo", "category"].every(
     (key) => currentUrl.searchParams.get(key) === nextUrl.searchParams.get(key),
   );
   return sorted && currentUrl.search !== nextUrl.search
@@ -89,11 +146,45 @@ export function shouldRevalidate({
 }
 
 export default function Index({ loaderData }: Route.ComponentProps) {
-  return loaderData.search !== undefined ? (
-    <SearchResults {...loaderData} />
-  ) : (
-    <Catalog {...loaderData} />
-  );
+  switch (loaderData.kind) {
+    case "text":
+      return <SearchResults {...loaderData} />;
+    case "similar":
+      return <SimilarResults {...loaderData} />;
+    case "photo":
+      return <PhotoResults {...loaderData} />;
+    case "browse":
+      return <Catalog {...loaderData} />;
+  }
+}
+
+function useSearchList(search: Parameters<typeof useProductSearch>[0]) {
+  const { firstPage } = search;
+  const revalidator = useRevalidator();
+  const results = useProductSearch(search);
+  const pages = results.data?.pages ?? [];
+  const settledError = results.isError && !results.isFetching;
+  const list = {
+    products: pages.flatMap(({ products }) => products),
+    failed:
+      firstPage === null || (settledError && !results.isFetchNextPageError),
+    loading:
+      revalidator.state === "loading" ||
+      (firstPage !== null && results.isPending),
+    retry: () =>
+      firstPage === null
+        ? void revalidator.revalidate()
+        : void results.refetch(),
+    more: results.hasNextPage,
+    moreFailed: settledError && results.isFetchNextPageError,
+    loadingMore: results.isFetching,
+    loadMore: () => void results.loadMore(),
+    total: pages[0]?.total ?? 0,
+    totalIsCapped: pages[0]?.totalIsCapped,
+    ranked: !!pages[0] && pages[0].mode !== "lexical",
+    degraded: pages[0]?.degraded,
+  } satisfies Partial<CatalogProps>;
+  return { list, status: statusOf(results.error) };
 }
 
 function SearchResults({
@@ -101,37 +192,124 @@ function SearchResults({
   categories,
   category,
   search,
-}: Extract<LoaderData, { search: string }>) {
-  const revalidator = useRevalidator();
-  const results = useProductSearch({ search, category, firstPage: page });
-  const pages = results.data?.pages ?? [];
-  const settledError = results.isError && !results.isFetching;
+}: LoaderDataOf<"text">) {
+  const { list } = useSearchList({
+    params: { search, category },
+    firstPage: page,
+  });
+  return <MarketplacePage {...list} categories={categories} />;
+}
 
+const SIMILAR_FAILURES: Record<number, string> = {
+  404: "This product is no longer available.",
+  409: "This product isn’t ready to compare yet. Try again in a few minutes.",
+};
+
+function SimilarResults({
+  page,
+  status,
+  product,
+  categories,
+  category,
+  similar,
+}: LoaderDataOf<"similar">) {
+  const { list, status: later } = useSearchList({
+    params: { similar, category },
+    firstPage: page,
+  });
+  const failed = status ?? later;
   return (
     <MarketplacePage
-      products={pages.flatMap(({ products }) => products)}
+      {...list}
+      title={product ? `Similar to ${product.name}` : "Similar products"}
+      subject={product && <ProductSubject id={similar} {...product} />}
       categories={categories}
-      failed={!page || (settledError && !results.isFetchNextPageError)}
-      loading={revalidator.state === "loading" || (!!page && results.isPending)}
-      retry={() =>
-        page ? void results.refetch() : void revalidator.revalidate()
+      failure={
+        (failed && SIMILAR_FAILURES[failed]) ||
+        "Similar products are unavailable right now."
       }
-      more={results.hasNextPage}
-      moreFailed={settledError && results.isFetchNextPageError}
-      loadingMore={results.isFetching}
-      loadMore={() => void results.loadMore()}
-      total={pages[0]?.total ?? 0}
-      totalIsCapped={pages[0]?.totalIsCapped}
-      degraded={pages[0]?.degraded}
+      retry={failed === 404 ? undefined : list.retry}
     />
   );
 }
 
-function Catalog({
-  page,
+const MEGABYTE = 1024 * 1024;
+
+/** The first three need another photo, so there is nothing to try again */
+const photoFailure = (status: number | undefined, maxBytes: number) => {
+  switch (status) {
+    case 413:
+      return `This photo is too large. Use one of up to ${maxBytes / MEGABYTE} MB and 40 megapixels.`;
+    case 415:
+      return "This file can’t be searched. Use a JPEG, PNG or WebP photo without animation.";
+    case 422:
+      return "This photo can’t be read. Choose another one.";
+    case 429:
+      return "Image search is busy. Try again in a moment.";
+    default:
+      return "Image search is unavailable right now.";
+  }
+};
+
+function PhotoResults({
+  photo: id,
   categories,
   category,
-}: Extract<LoaderData, { search?: undefined }>) {
+}: LoaderDataOf<"photo">) {
+  const { photo } = usePhoto();
+  const navigating = useNavigation().state !== "idle";
+  const semanticSearch = useSemanticSearch();
+  const maxBytes = semanticSearch?.imageMaxBytes ?? 0;
+  const file = photo?.id === id ? photo.file : undefined;
+  // The server checks it again, after the upload this saves
+  const refused =
+    file && !PHOTO_TYPES.includes(file.type)
+      ? 415
+      : file && file.size > maxBytes
+        ? 413
+        : undefined;
+  const { list, status } = useSearchList({
+    params: { photo: id, category },
+    upload:
+      file && !refused
+        ? async (signal) => {
+            const { data } = await axios.post<SearchPage>(
+              "/photo-search",
+              file,
+              {
+                params: { category },
+                headers: { "Content-Type": file.type },
+                signal,
+              },
+            );
+            return data;
+          }
+        : null,
+  });
+  const failure = refused ?? status;
+  // A photo just picked arrives before its page
+  const missing = !file && !(photo && navigating);
+  return (
+    <MarketplacePage
+      {...list}
+      title="Results for your photo"
+      subject={semanticSearch && <PhotoSubject missing={missing} />}
+      waiting={missing}
+      loadingText="Comparing your photo with the catalog. This can take a few seconds…"
+      categories={categories}
+      failed={!semanticSearch || !!refused || list.failed}
+      failure={photoFailure(failure, maxBytes)}
+      loading={!!file && !refused && list.loading}
+      retry={
+        !semanticSearch || (failure && [413, 415, 422].includes(failure))
+          ? undefined
+          : list.retry
+      }
+    />
+  );
+}
+
+function Catalog({ page, categories, category }: LoaderDataOf<"browse">) {
   const revalidator = useRevalidator();
   const {
     data: productsData,
