@@ -1670,6 +1670,28 @@ describe("fencing", () => {
       expect(row).toEqual({ status: "failed", soon: true });
     });
 
+    it("a profile mismatch on the last dispatch can still be repaired", async () => {
+      const fence = await admit();
+      for (let i = 0; i < 4; i++)
+        await repo.beginAttempt([fence], dispatch(), 600);
+      const last = dispatch();
+      await repo.beginAttempt([fence], last, 600);
+      expect((await state(fence.assetId)).attempts).toBe(5);
+      await repo.exhaustAttempts([fence], last, "profile_mismatch");
+      // A retry after a lost response changes nothing
+      expect(
+        await repo.exhaustAttempts([fence], last, "profile_mismatch"),
+      ).toEqual([]);
+      expect((await state(fence.assetId)).attempts).toBe(4);
+      await sql("UPDATE asset SET next_attempt_at = now() WHERE id = $1", [
+        fence.assetId,
+      ]);
+      expect(
+        (await repo.beginAttempt([fence], dispatch(), 600, { profileId }))
+          .included,
+      ).toEqual([fence]);
+    });
+
     it("only the latest dispatch of a generation can give up on an item", async () => {
       const fence = await admit();
       const a = dispatch();

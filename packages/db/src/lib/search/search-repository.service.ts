@@ -1134,8 +1134,8 @@ export class SearchRepositoryService {
   /**
    * A dispatcher gave up (its retry budget spent, or a non-retryable outcome):
    * the items it dispatched that are still pending become terminal with
-   * `code`. A profile mismatch says nothing about the item, so repair still
-   * retries it once the workers run the right profile. Embedded items are
+   * `code`. A profile mismatch says nothing about the item, so its attempt is
+   * given back and repair retries it once the workers run the right profile. Embedded items are
    * untouched (success wins). Returns the fences that failed.
    */
   async exhaustAttempts(
@@ -1165,10 +1165,17 @@ export class SearchRepositoryService {
       const ownedIds = new Set(owned.map((r) => r.asset_id));
       const pending = open.filter((f) => ownedIds.has(f.assetId));
       if (pending.length > 0) {
+        const mismatch = code === "profile_mismatch";
+        // Without its row, a repeated call can't give the attempt back twice
+        if (mismatch)
+          await tx.$executeRaw`
+            DELETE FROM asset_dispatch WHERE dispatch_id = ${dispatchId}
+              AND asset_id = ANY(${pending.map((f) => f.assetId)}::int[])`;
         await tx.$executeRaw`
           UPDATE asset SET status = 'failed', error_code = ${code},
+            attempts = GREATEST(attempts - ${mismatch ? 1 : 0}::int, 0),
             error = ${`Dispatch ${dispatchId} gave up`.slice(0, 2000)},
-            next_attempt_at = CASE WHEN ${code === "profile_mismatch"}
+            next_attempt_at = CASE WHEN ${mismatch}
               THEN now() + ${REPAIR_AFTER}::interval END,
             updated_at = now()
           WHERE id = ANY(${pending.map((f) => f.assetId)}::int[])`;

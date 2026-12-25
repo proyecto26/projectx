@@ -31,7 +31,7 @@ A start updates existing schedules to the current version and profile and keeps 
 
 ### Losing Temporal
 
-PostgreSQL is the source of truth and Temporal's state can be discarded, as in staging. The search worker notices its missing schedules within a minute. Before it creates them, it makes the assets held by queued work due (`releaseDispatches`), because a bulk dispatch defers repair for eight hours. Deadlines of up to 32 minutes stay, so failures keep their backoff. The next repair scan resumes the work, which costs each of those assets one of its five attempts. Embedded assets stay as they are. The same happens if someone deletes a schedule. Active ingestions keep their workflow ID, so repair skips them.
+PostgreSQL is the source of truth and Temporal's state can be discarded, as in staging. The search worker notices its missing schedules within a minute. Before it creates them, it makes the assets held by queued work due (`releaseDispatches`), because a bulk dispatch defers repair for eight hours. Deadlines of up to 32 minutes stay, so failures keep their backoff. The next repair scan resumes the work, which costs each of those assets one of its five attempts. Embedded assets stay as they are. The same happens if someone deletes a schedule. Active ingestions keep their workflow ID, so repair skips them. A `runEmbeddingBatch` started on its own has another ID, and nothing starts one yet: before a feature does, protect its items here, because repair could spend their last attempt while the batch is queued.
 
 The search and `embed-image` processes exit when a Temporal worker dies. Give both a restart policy without a limit.
 
