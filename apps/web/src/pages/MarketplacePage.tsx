@@ -131,7 +131,7 @@ export function MarketplacePage({
           <h1
             ref={heading}
             tabIndex={-1}
-            className="font-extrabold text-2xl tracking-tight [overflow-wrap:anywhere] md:text-3xl"
+            className="font-extrabold text-2xl tracking-tight outline-none! [overflow-wrap:anywhere] md:text-3xl"
           >
             {title ??
               (query

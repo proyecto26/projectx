@@ -295,7 +295,7 @@ function PhotoResults({
       title="Results for your photo"
       subject={semanticSearch && <PhotoSubject missing={missing} />}
       waiting={missing}
-      loadingText="Comparing your photo with the catalog. This can take a few seconds…"
+      loadingText="Comparing your photo with the catalog. This can take 10 seconds or more…"
       categories={categories}
       failed={!semanticSearch || !!refused || list.failed}
       failure={photoFailure(failure, maxBytes)}

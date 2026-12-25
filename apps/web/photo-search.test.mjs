@@ -1,5 +1,8 @@
 // Build web first, then run node --test apps/web/photo-search.test.mjs.
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
 import { down, json, listen, range, startStack } from "./search-stack.mjs";
@@ -165,7 +168,7 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
   });
   t.after(() => browser.close());
 
-  async function visit(path, width = 1440) {
+  async function visit(url, width = 1440) {
     calls.search.length = calls.product.length = 0;
     control.answer = null;
     const page = await browser.newPage({
@@ -176,7 +179,7 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     t.after(() => assert.deepEqual(errors, []));
-    await page.goto(origin + path, { waitUntil: "networkidle" });
+    await page.goto(origin + url, { waitUntil: "networkidle" });
     const button = (name) => page.getByRole("button", { name });
     return {
       page,
@@ -207,8 +210,15 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     const view = await visit("/marketplace?category=Sports");
     const { page, pick, preview, results, button, focused } = view;
     const { asked, answer, release } = hold();
+    const file = path.join(
+      await mkdtemp(path.join(tmpdir(), "photo-")),
+      "a.png",
+    );
+    t.after(() => rm(path.dirname(file), { recursive: true }));
+    await writeFile(file, PNG);
     control.answer = answer;
-    await pick();
+    // From the disk: the browser reads the others from memory
+    await pick(file);
     await asked;
     await page.getByText("Comparing your photo with the catalog").waitFor();
     await focused("Results for your photo");
@@ -262,7 +272,8 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
   await t.test("a reload asks for the photo again", async () => {
     const { page, pick, results, button } = await visit("/marketplace");
     await pick();
-    await results(12);
+    // The catalog also has 12 products
+    await page.getByText("Showing the best 12 matches").waitFor();
     await page.reload({ waitUntil: "networkidle" });
     await page.getByText("Your photo isn’t kept").waitFor();
     assert.equal(await page.locator("article").count(), 0);

@@ -24,7 +24,7 @@ function Subject({
           src={image}
           alt={alt}
           onError={() => setFailed(image)}
-          className="size-20 shrink-0 rounded-lg bg-(--media) object-contain md:size-24"
+          className="size-20 shrink-0 rounded-lg bg-(--media) object-cover md:size-24"
         />
       )}
       <div className="min-w-0 [overflow-wrap:anywhere]">{children}</div>
