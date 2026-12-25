@@ -1,6 +1,6 @@
 import {
   Injectable,
-  type OnModuleDestroy,
+  type OnApplicationShutdown,
   type OnModuleInit,
 } from "@nestjs/common";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -18,7 +18,7 @@ export function createDatabaseAdapter(connectionString: string | undefined) {
 @Injectable()
 export class PrismaService
   extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
+  implements OnModuleInit, OnApplicationShutdown
 {
   constructor() {
     super({ adapter: createDatabaseAdapter(process.env.DATABASE_URL) });
@@ -27,7 +27,8 @@ export class PrismaService
     await this.$connect();
   }
 
-  async onModuleDestroy() {
+  /** The last hook: HTTP requests and workers have drained by then */
+  async onApplicationShutdown() {
     await this.$disconnect();
   }
 }

@@ -4,6 +4,8 @@ import { Prisma } from "../../../generated/prisma/client";
 import { PrismaService } from "../prisma.service";
 import {
   fusedProducts,
+  SEARCH_STATEMENT_TIMEOUT,
+  searchTransaction,
   trigramProducts,
   vectorProducts,
 } from "./product-search";
@@ -205,6 +207,9 @@ export type SearchFilters = {
   licenses?: string[];
   /** Product categories (product search only) */
   categories?: string[];
+  /** Estimated price range, inclusive (product search only) */
+  minPrice?: number;
+  maxPrice?: number;
 };
 
 export type AssetHit = {
@@ -1481,15 +1486,7 @@ export class SearchRepositoryService {
   }
 
   private productQuery<T>(query: Prisma.Sql): Promise<T[]> {
-    return this.prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRawUnsafe(
-          `SET LOCAL statement_timeout = '${SEARCH_STATEMENT_TIMEOUT}'`,
-        );
-        return tx.$queryRaw<T[]>(query);
-      },
-      { timeout: 6_000 },
-    );
+    return searchTransaction(this.prisma, (tx) => tx.$queryRaw<T[]>(query));
   }
 
   /** Both branches read the same snapshot, including the FTS fallback decision. */
@@ -1541,9 +1538,6 @@ export class SearchRepositoryService {
     );
   }
 }
-
-/** statement_timeout of a search transaction */
-export const SEARCH_STATEMENT_TIMEOUT = "5s";
 
 /** Upper bound for hnsw.max_scan_tuples: the scan cost cap a caller can't raise */
 export const MAX_SCAN_TUPLES = 100_000;

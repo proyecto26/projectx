@@ -6,6 +6,7 @@ import {
   BLOB_READ_TIMEOUT_MS,
   MAX_BLOB_BYTES,
 } from "@projectx/embeddings/ingestion";
+import { ConfigurationError } from "../../config";
 
 const MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -73,14 +74,14 @@ function open(url: URL, signal: AbortSignal) {
 }
 
 // "*.example.com" covers every subdomain and not example.com itself.
-function hostMatcher(hostnames: readonly string[]) {
+export function hostMatcher(hostnames: readonly string[]) {
   const exact = new Set<string>();
   const suffixes: string[] = [];
   for (const entry of hostnames) {
     const host = entry.trim().toLowerCase();
     if (!host.includes("*")) exact.add(host);
     else if (/^\*(\.[a-z0-9-]+){2,}$/.test(host)) suffixes.push(host.slice(1));
-    else throw new Error(`Invalid origin host wildcard: ${host}`);
+    else throw new ConfigurationError(`Invalid origin host wildcard: ${host}`);
   }
   return (host: string) =>
     exact.has(host) || suffixes.some((suffix) => host.endsWith(suffix));

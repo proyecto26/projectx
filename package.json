@@ -21,6 +21,7 @@
     "dev:embed-image": "EMBED_ROLE=image pnpm --filter @projectx/embeddings-app start:dev",
     "dev:order": "turbo run dev --filter=order",
     "dev:product": "turbo run dev --filter=product",
+    "dev:search": "turbo run dev --filter=@projectx/search",
     "dev:web": "turbo run dev --filter=web",
     "gen:service": "turbo gen nestjs-service",
     "gen:temporal-service": "turbo gen nestjs-temporal-service",
