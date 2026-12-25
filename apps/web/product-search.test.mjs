@@ -35,10 +35,11 @@ const json = (res, body, status = 200) => {
 /** 30 results in three pages, like the search service. `answer` can take over. */
 async function startStack(t) {
   const calls = { search: [], product: [] };
-  const control = { answer: null };
+  const control = { answer: null, categoriesDown: false };
   const product = await listen(t, (req, res) => {
     const url = new URL(req.url, "http://localhost");
-    if (url.pathname === "/product/categories") return json(res, ["Sports"]);
+    if (url.pathname === "/product/categories")
+      return json(res, ["Sports"], control.categoriesDown ? 503 : 200);
     calls.product.push(Object.fromEntries(url.searchParams));
     const page = Number(url.searchParams.get("page"));
     json(res, {
@@ -69,6 +70,13 @@ async function startStack(t) {
 
 const down = (_body, res) => {
   json(res, { statusCode: 503, code: "SEARCH_UNAVAILABLE" }, 503);
+  return true;
+};
+
+/** What a proxy may answer in place of the service */
+const maintenance = (_body, res) => {
+  res.writeHead(200, { "Content-Type": "text/html" });
+  res.end("<h1>Back soon</h1>");
   return true;
 };
 
@@ -120,6 +128,18 @@ test("search web route", { timeout: 60000 }, async (t) => {
     });
     assert.equal((await get("cursor=12")).status, 502);
     assert.equal(calls.product.length, 1);
+  });
+  await t.test("a 200 that isn't a result counts as an outage", async () => {
+    control.answer = maintenance;
+    const page = await (await get("search=golf")).json();
+    assert.deepEqual([page.products.length, page.degraded], [12, true]);
+    assert.equal((await get("cursor=12")).status, 502);
+  });
+  await t.test("suggestions stay bounded in an outage", async () => {
+    control.answer = down;
+    const page = await (await get("suggest=1&search=golf")).json();
+    assert.equal(calls.product[0].limit, "5");
+    assert.equal(page.next, null);
   });
   await t.test("a fallback list stays on the product service", async () => {
     const page = await (await get("search=golf&page=2")).json();
@@ -184,6 +204,7 @@ test("search results page", { timeout: 90000 }, async (t) => {
   async function visit(path) {
     calls.search.length = calls.product.length = 0;
     control.answer = null;
+    control.categoriesDown = false;
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
     });
@@ -230,6 +251,7 @@ test("search results page", { timeout: 90000 }, async (t) => {
     await page.waitForURL(/sort=asc/);
     await page.getByText("Result 30").waitFor();
     assert.deepEqual(await names(), resultNames(30).reverse());
+    assert.equal(calls.search.length, 3, "sorting must not search again");
     await page.close();
   });
 
@@ -254,6 +276,57 @@ test("search results page", { timeout: 90000 }, async (t) => {
       { cursor: "12" },
     ]);
     assert.equal(await page.getByRole("alert").count(), 0);
+    await page.close();
+  });
+
+  await t.test("leaving an expired search loads nothing else", async () => {
+    const { page, more, results } = await visit("/marketplace?search=golf");
+    const restarted = Promise.withResolvers();
+    control.answer = (body, res) => {
+      if (body.cursor === "12") {
+        json(res, { statusCode: 410, code: "SEARCH_EXPIRED" }, 410);
+        return true;
+      }
+      if (body.q !== "golf") return false;
+      restarted.resolve(); // Never answers
+      return true;
+    };
+    await more.click();
+    await restarted.promise;
+    const field = page.getByRole("searchbox");
+    await field.fill("tennis");
+    await field.press("Enter");
+    await page.getByRole("heading", { name: "tennis" }).waitFor();
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(500);
+    await results(12);
+    assert.deepEqual(calls.search.at(-1), { q: "tennis" });
+    await page.close();
+  });
+
+  await t.test("an outage replaces the ranking of a past visit", async () => {
+    const { page, more, names, results } = await visit(
+      "/marketplace?search=golf",
+    );
+    const field = page.getByRole("searchbox");
+    await field.fill("tennis");
+    await field.press("Enter");
+    await page.getByRole("heading", { name: "tennis" }).waitFor();
+    control.answer = down;
+    await field.fill("golf");
+    await field.press("Enter");
+    await page.getByText("Search is limited right now").waitFor();
+    assert.equal((await names())[0], "Result 201");
+    await more.click();
+    await results(13);
+    await page.close();
+  });
+
+  await t.test("results don't need the categories", async () => {
+    const { page, results } = await visit("/marketplace");
+    control.categoriesDown = true;
+    await page.goto(`${origin}/marketplace?search=golf`);
+    await results(12);
     await page.close();
   });
 

@@ -1,6 +1,7 @@
 import {
   type ProductSearchResponseDto,
   SEARCH_QUERY_MAX_LENGTH,
+  SEARCH_SUGGESTIONS_MAX,
   type SearchProductsDto,
 } from "@projectx/models";
 import axios, { isAxiosError } from "axios";
@@ -35,16 +36,24 @@ export function readPageNumber({ searchParams }: URL): number {
   return page;
 }
 
+/** A proxy can answer 200 with a page of its own */
+function checkPage(products: unknown, total: unknown) {
+  if (!Array.isArray(products) || typeof total !== "number")
+    throw new Error("Unexpected catalog response");
+}
+
 export async function browseProducts(
   filters: CatalogFilters,
   page: number,
   signal: AbortSignal,
+  limit = PAGE_SIZE,
 ): Promise<CatalogPage> {
   const { data } = await axios.get<CatalogPage>(`${productAPIUrl}/product`, {
-    params: { ...filters, page, limit: PAGE_SIZE },
+    params: { ...filters, page, limit },
     timeout: 5000,
     signal,
   });
+  checkPage(data?.products, data?.total);
   return data;
 }
 
@@ -58,6 +67,7 @@ async function requestSearch(
     body,
     { timeout, signal },
   );
+  checkPage(data?.products, data?.totalEstimate);
   return {
     products: data.products,
     total: data.totalEstimate,
@@ -72,15 +82,23 @@ export async function searchFallback(
   filters: CatalogFilters,
   page: number,
   signal: AbortSignal,
+  suggest = false,
 ): Promise<SearchPage> {
-  const { products, total } = await browseProducts(filters, page, signal);
+  const { products, total } = await browseProducts(
+    filters,
+    page,
+    signal,
+    suggest ? SEARCH_SUGGESTIONS_MAX : PAGE_SIZE,
+  );
   return {
     products,
     total,
     totalIsCapped: false,
     degraded: true,
     next:
-      products.length && page * PAGE_SIZE < total ? { page: page + 1 } : null,
+      !suggest && products.length && page * PAGE_SIZE < total
+        ? { page: page + 1 }
+        : null,
   };
 }
 
@@ -110,7 +128,7 @@ export async function searchProducts(
       );
     }
   }
-  return searchFallback(filters, 1, signal);
+  return searchFallback(filters, 1, signal, suggest);
 }
 
 /** Browsers may cache a 410 unless told otherwise */

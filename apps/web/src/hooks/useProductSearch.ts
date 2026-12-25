@@ -1,5 +1,10 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { isAxiosError } from "axios";
+import { useEffect, useRef } from "react";
 import type { SearchPage, SearchPageParam } from "@/types/catalog";
 
 const PRODUCT_SEARCH_QUERY_KEY = "product-search";
@@ -17,6 +22,7 @@ export const useProductSearch = ({
   /** Page of the loader, null when it failed */
   firstPage: SearchPage | null;
 }) => {
+  const queryClient = useQueryClient();
   const query = useInfiniteQuery({
     queryKey: [PRODUCT_SEARCH_QUERY_KEY, search, category],
     queryFn: async ({ pageParam, signal }) => {
@@ -38,12 +44,32 @@ export const useProductSearch = ({
     }),
   });
 
+  // The cache keeps the pages of an earlier visit, but the loader knows which
+  // backend answers now: a cursor is useless while the search service is down
+  useEffect(() => {
+    if (!firstPage) return;
+    const queryKey = [PRODUCT_SEARCH_QUERY_KEY, search, category];
+    const cached = queryClient.getQueryData<InfiniteData<SearchPage>>(queryKey);
+    if (cached?.pages[0]?.degraded !== firstPage.degraded)
+      queryClient.setQueryData(queryKey, {
+        pages: [firstPage],
+        pageParams: [{}],
+      });
+  }, [queryClient, firstPage, search, category]);
+
+  const shown = JSON.stringify([search, category]);
+  const current = useRef(shown);
+  useEffect(() => {
+    current.current = shown;
+  }, [shown]);
+
   /** An expired search runs again, so every page comes from one ranking */
   const loadMore = async () => {
     const { error } = await query.fetchNextPage();
-    if (!isExpired(error)) return;
+    if (!isExpired(error) || current.current !== shown) return;
     const { isSuccess } = await query.refetch();
-    if (isSuccess) await query.fetchNextPage();
+    // By now the shopper may be looking at another search
+    if (isSuccess && current.current === shown) await query.fetchNextPage();
   };
 
   return { ...query, loadMore };

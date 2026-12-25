@@ -1,6 +1,6 @@
 import type { ProductDto } from "@projectx/models";
 import axios from "axios";
-import type { MetaFunction } from "react-router";
+import type { MetaFunction, ShouldRevalidateFunctionArgs } from "react-router";
 import { useRevalidator } from "react-router";
 import { productAPIUrl } from "@/config/app.config.server";
 import { useProductSearch } from "@/hooks/useProductSearch";
@@ -37,20 +37,30 @@ export const loader = async ({
 }: Route.LoaderArgs): Promise<LoaderData> => {
   const { signal } = request;
   const { category, search } = readCatalogFilters(url);
-  const categoriesRequest = axios.get<string[]>(
-    `${productAPIUrl}/product/categories`,
-    { timeout: 5000, signal },
-  );
+  // Only the filter list needs them, so products are shown without them
+  const categoriesRequest = axios
+    .get<string[]>(`${productAPIUrl}/product/categories`, {
+      timeout: 5000,
+      signal,
+    })
+    .then(({ data }) => (Array.isArray(data) ? data : []))
+    .catch((error: unknown) => {
+      console.error(
+        "Categories error:",
+        error instanceof Error ? error.message : error,
+      );
+      return [];
+    });
 
   try {
     if (search) {
-      const [page, { data: categories }] = await Promise.all([
+      const [page, categories] = await Promise.all([
         searchProducts({ category, search }, signal),
         categoriesRequest,
       ]);
       return { page, categories, category, search };
     }
-    const [page, { data: categories }] = await Promise.all([
+    const [page, categories] = await Promise.all([
       browseProducts({ category }, 1, signal),
       categoriesRequest,
     ]);
@@ -63,6 +73,20 @@ export const loader = async ({
     return { page: null, categories: [], category, search };
   }
 };
+
+/** The sort only reorders what is loaded, so it doesn't search again */
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  const sorted = ["search", "category"].every(
+    (key) => currentUrl.searchParams.get(key) === nextUrl.searchParams.get(key),
+  );
+  return sorted && currentUrl.search !== nextUrl.search
+    ? false
+    : defaultShouldRevalidate;
+}
 
 export default function Index({ loaderData }: Route.ComponentProps) {
   return loaderData.search !== undefined ? (
