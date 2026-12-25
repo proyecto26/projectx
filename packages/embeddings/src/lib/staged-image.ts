@@ -91,7 +91,8 @@ function dominantColors(pixels: Buffer) {
  */
 export async function inspectImageHeader(bytes: Buffer) {
   const format = sniff(bytes);
-  const metadata = await sharp(bytes)
+  // Without its own limit, which would hide a large canvas behind a read error
+  const metadata = await sharp(bytes, { limitInputPixels: false })
     .metadata()
     .catch(() => {
       throw new StagedImageError("decode_failed");

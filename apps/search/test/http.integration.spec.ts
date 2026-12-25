@@ -505,6 +505,7 @@ describe("semantic search", () => {
       [Buffer.alloc(0), 400, "INVALID_SEARCH"],
       [oversized, 413, "IMAGE_TOO_LARGE"],
       [declaring(8000, 5001), 413, "IMAGE_TOO_LARGE"],
+      [declaring(17000, 17000), 413, "IMAGE_TOO_LARGE"],
       [Buffer.from("GIF89a"), 415, "UNSUPPORTED_IMAGE"],
       [PNG.subarray(0, 20), 422, "INVALID_IMAGE"],
     ] as const)
