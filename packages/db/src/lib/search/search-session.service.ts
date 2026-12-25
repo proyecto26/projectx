@@ -72,25 +72,32 @@ export class SearchSessionService {
     hits: readonly ProductSearchHit[],
   ): Promise<{ hit: ProductSearchHit; product: ProductDto }[]> {
     if (!hits.length) return [];
-    const rows = await searchTransaction(this.prisma, (tx) =>
-      tx.product.findMany({
-        where: {
-          id: { in: hits.map((hit) => hit.productId) },
-          status: "Available",
-        },
-        include: {
-          assets: {
-            where: {
-              role: "thumbnail",
-              asset: { status: "embedded", deletedAt: null },
-            },
-            select: {
-              assetId: true,
-              sourceImageUrl: true,
-              asset: { select: { ingestGeneration: true } },
-            },
+    const scoredIds = hits.flatMap(({ assetId }) => assetId ?? []);
+    const { rows, links } = await searchTransaction(
+      this.prisma,
+      async (tx) => ({
+        rows: await tx.product.findMany({
+          where: {
+            id: { in: hits.map((hit) => hit.productId) },
+            status: "Available",
           },
-        },
+        }),
+        // A lexical page must not wait for the tables of the indexer
+        links: scoredIds.length
+          ? await tx.productAsset.findMany({
+              where: {
+                role: "thumbnail",
+                assetId: { in: scoredIds },
+                asset: { status: "embedded", deletedAt: null },
+              },
+              select: {
+                productId: true,
+                assetId: true,
+                sourceImageUrl: true,
+                asset: { select: { ingestGeneration: true } },
+              },
+            })
+          : [],
       }),
     );
     const byId = new Map(rows.map((row) => [row.id, row]));
@@ -99,8 +106,9 @@ export class SearchSessionService {
       if (!row) return [];
       const scored =
         hit.assetId === null ||
-        row.assets.some(
+        links.some(
           (link) =>
+            link.productId === row.id &&
             link.assetId === hit.assetId &&
             link.sourceImageUrl === row.imageUrl &&
             link.asset.ingestGeneration === hit.generation,
