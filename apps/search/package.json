@@ -9,7 +9,6 @@
     "start:debug": "nest start --watch --exec \"node --watch --inspect=0.0.0.0:9233\"",
     "start:prod": "node dist/main",
     "dev": "nest start --watch",
-    "schedule:repair": "node dist/schedule-repair.js",
     "lint": "biome check .",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.mts",

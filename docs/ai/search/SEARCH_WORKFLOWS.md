@@ -6,11 +6,34 @@ Step 4.1 of [visual search](VISUAL_SEARCH.md). This is the contract for the sear
 
 Build with `pnpm turbo run build --filter=@projectx/search...` and run `pnpm --filter @projectx/search start:prod` (`pnpm dev:search` while developing). Text search needs `DATABASE_URL` and `SEARCH_CURSOR_SECRET`.
 
-Indexing also needs `TEMPORAL_HOST`, `S3_BUCKET`, `S3_REGION` and `SEARCH_PROFILE_ID`; without them it stays off and `/health` names the first one missing. Use the profile ID registered by the running embedding workers. The worker starts once that row exists and Temporal answers, retrying with a delay of up to a minute. Set `TEMPORAL_NAMESPACE` if it differs from `default`. Match the embedding workers' `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` and credentials (`S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` together or the default credential chain). Configure `SEARCH_ORIGIN_HOSTS` with comma-separated HTTPS hostnames or `*.example.com` wildcards before processing URL-backed assets. An empty list denies all origins and rejected items are terminal.
+Indexing also needs `TEMPORAL_HOST`, `S3_BUCKET`, `S3_REGION`, `EMBED_IMAGE_URL` and `SEARCH_ORIGIN_HOSTS`; without them it stays off and `/health` names the first one missing. It retries with a delay of up to a minute until everything it needs is there, and `/health` says what it waits for. Set `TEMPORAL_NAMESPACE` if it differs from `default`. Match the embedding workers' `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` and credentials (`S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` together or the default credential chain). `SEARCH_ORIGIN_HOSTS` takes comma-separated HTTPS hostnames or `*.example.com` wildcards. Images from other hosts are denied and end as terminal failures, so an empty list keeps indexing off.
 
 If the worker fails while running, the process drains and exits with code 1 for the restart policy. On SIGTERM, activities get 30 seconds to finish, and the shutdown waits at most 40 for the worker before it drains HTTP, so give the container a stop period of a minute. The worker runs at most five activities at once, because they share the database pool with HTTP.
 
-Start it with both embedding queues available. Check that the search queue has a poller and test a single `repairAssets` execution before enabling periodic work. Run `pnpm --filter @projectx/search schedule:repair` once to create `search-repair-assets` every five minutes. Overlapping ticks are skipped. Creation fails if the ID already exists. Pause the schedule in Temporal before changing profiles or stopping the workers. Update the schedule input to match the new profile before resuming. Worker startup never creates schedules.
+### Embedding profile
+
+The embedding services register their profile at startup, so a new environment can't know its ID. Search uses the registered profile while there is only one. With several it waits (`profile_ambiguous`) until `SEARCH_PROFILE_ID` names one, because a change of profile embeds the whole catalog again.
+
+A registered row doesn't prove which profile the workers run. Search asks `embed-image` (`GET /health` at `EMBED_IMAGE_URL`, with 25 seconds to answer, because an inference blocks the reply) before its worker starts, and again at the start of every reconciliation run and repair page. While that service is away or runs another profile, scans fail without admitting or claiming anything, and the next tick tries again. Work dispatched around a profile change can still fail as `profile_mismatch`. It stays due for repair, which retries it after 15 minutes under the profile search then uses.
+
+### Schedules
+
+Search creates its schedules when the worker starts and checks them every minute. Times are UTC. Overlapping ticks are skipped.
+
+| Schedule | When | Starts |
+|---|---|---|
+| `search-repair-assets` | Every 5 minutes | `repairAssets` |
+| `search-reconcile-products` | Every minute | `requestReconciliation({ full: false })` |
+| `search-reconcile-all` | 03:15 | `requestReconciliation({ full: true })` |
+| `search-sweep-orphans` | 04:15 | `sweepOrphans` |
+
+A start updates existing schedules to the current version and profile and keeps a pause made in Temporal. To stop periodic work, pause the schedule: a deleted one comes back within a minute. For a full scan now, run `temporal schedule trigger --schedule-id search-reconcile-all`.
+
+### Losing Temporal
+
+PostgreSQL is the source of truth and Temporal's state can be discarded, as in staging. The search worker notices its missing schedules within a minute. Before it creates them, it makes the assets held by queued work due (`releaseDispatches`), because a bulk dispatch defers repair for eight hours. Deadlines of up to 32 minutes stay, so failures keep their backoff. The next repair scan resumes the work, which costs each of those assets one of its five attempts. Embedded assets stay as they are. The same happens if someone deletes a schedule. Active ingestions keep their workflow ID, so repair skips them. A `runEmbeddingBatch` started on its own has another ID, and nothing starts one yet: before a feature does, protect its items here, because repair could spend their last attempt while the batch is queued.
+
+The search and `embed-image` processes exit when a Temporal worker dies. Give both a restart policy without a limit.
 
 ## Admit once per source revision
 
@@ -23,15 +46,15 @@ An activity calls `admitAsset` with a nonempty, stable admission key. Use a sour
 
 ## Ingest one generation
 
-The `ingestAsset` workflow receives a fence and the `requestGeneration` signal from reconciliation. It checks dispatch eligibility before publication and again before interactive embedding. Signals coalesce to the greatest generation. A newer request starts a fresh run at the next activity boundary. A generation advanced by publication uses the same dispatch ID for embedding.
+The `ingestAsset` workflow receives a fence and the `requestGeneration` signal from reconciliation. It checks dispatch eligibility before publication and again before embedding. Reconciliation passes `lane: "bulk"`, which a newer generation keeps: the first scan admits the whole catalog, and the five-minute timeout of the interactive queue is too short for that. Without a lane, embedding is interactive. Signals coalesce to the greatest generation. A newer request starts a fresh run at the next activity boundary. A generation advanced by publication uses the same dispatch ID for embedding.
 
-The search worker must supply `stageAndHash(fence, dispatchId)`. This activity has a 15-minute schedule-to-close limit across three attempts. Return `{ kind: "stored", generation, profileId }` after storage commits, `{ kind: "skipped" }` for obsolete work or `{ kind: "failed" }` after recording an item failure. Keep URLs, keys and image bytes out of workflow history. Worker startup stays disabled until the activity and repair are wired.
+The search worker must supply `stageAndHash(fence, dispatchId)`. This activity has a 15-minute schedule-to-close limit across three attempts. Return `{ kind: "stored", generation, profileId }` after storage commits, `{ kind: "skipped" }` for obsolete work or `{ kind: "failed" }` after recording an item failure. Keep URLs, keys and image bytes out of workflow history.
 
 ## Embed stored images
 
 Start `runEmbeddingBatch` on the search queue with `{ items, profileId, lane }` for a new dispatch of stored assets. Pass 1 to 500 distinct asset IDs with their generations. The default lane is `bulk`. The `interactive` lane accepts a single asset. This workflow starts its own dispatch. Ingestion or repair that already counted a dispatch must keep its ID across stages.
 
-Before each call to `embedAssets`, the workflow calls `beginEmbedding` on the search queue to refresh the repair deadline. It schedules only the included items. Infrastructure failures allow up to five schedules with the same dispatch ID and delays of 1, 2, 4 and 8 seconds. This covers a full day of six-hour bulk queue timeouts. A profile mismatch stops immediately. On exhaustion, `exhaustEmbedding` only affects work still owned by the dispatch. Cancellation leaves the deadline for repair.
+Before each call to `embedAssets`, the workflow calls `beginEmbedding` on the search queue to refresh the repair deadline. It schedules only the included items. Infrastructure failures allow up to five schedules with the same dispatch ID and delays of 1, 2, 4 and 8 seconds. This covers a full day of six-hour bulk queue timeouts. A profile mismatch stops immediately and is left to repair. On exhaustion, `exhaustEmbedding` only affects work still owned by the dispatch. Cancellation leaves the deadline for repair.
 
 After the activity completes, `embeddingOutcomes` reads the original page in input order, including items finished by a previous attempt. A recorded item failure goes to repair. The workflow returns database outcomes without vectors or object contents.
 
@@ -41,7 +64,7 @@ To exercise both embedding queues, generate the Prisma client, build the depende
 
 The search service owns the `search` queue, including reconcile, repair, batch orchestration and cleanup. Only `embedAssets` runs on the embedding queues. Use `embeddings-interactive` for a single interactive request and `embeddings-bulk` for batches. Pass up to 500 fences, the profile ID and the dispatch ID. Keep vectors and image bytes out of history.
 
-Use the [embedding activity contract](EMBEDDINGS_SERVICE.md#activity-contract) for timeouts, heartbeats and attempt accounting. Call `beginAttempt` before each stage with the same dispatch ID until a processed failure needs another attempt. Preserve that ID across queue timeouts and worker shutdown. Count only included fences. A workflow giving up calls `exhaustAttempts` for its own dispatch. Terminal rows stay out of scheduled repair.
+Use the [embedding activity contract](EMBEDDINGS_SERVICE.md#activity-contract) for timeouts, heartbeats and attempt accounting. Call `beginAttempt` before each stage with the same dispatch ID until a processed failure needs another attempt. Preserve that ID across queue timeouts and worker shutdown. Count only included fences. A workflow giving up on an embedding calls `exhaustAttempts` for its own dispatch. A publication ended by an outage, a restart or its time limit keeps its deadline instead, and repair retries it until its five attempts run out. Terminal rows stay out of scheduled repair.
 
 Before publication, call `inspectStagedImage(bytes)` from `@projectx/embeddings/ingestion` inside the activity. This entry point leaves inference in the embedding process. It checks JPEG, PNG and WebP signatures, rejects multiple pages reported by the decoder and enforces the 20 MiB and 40 million pixel limits. It decodes a preview and hashes the original bytes. Publish those same bytes with the detected media type.
 
@@ -53,7 +76,7 @@ Set a 15-minute schedule-to-close cap on each publication activity, including re
 
 Call `expireStaging(fence, stagingKey, dispatchId)` only when storage confirms that the selected private object is missing. A URL-backed asset can download again in the same dispatch. An upload with no origin becomes terminal with `staging_expired`. Reread the source after a lost response or a key change. A timeout or temporary storage failure keeps the key.
 
-The sweep pages through `assets/`. For objects older than one day by storage modification time, call `unreferencedObjects` after listing each page. Delete only returned keys. Skip deletion on database failure and accept already absent objects. A late copy after deletion has a new modification time and becomes eligible on a later sweep. Keys that lose their reference cannot be reused.
+The daily `sweepOrphans` workflow pages through `assets/`, 500 objects at a time in key order. For objects older than one day by storage modification time, call `unreferencedObjects` after listing each page, and once more for each key right before deleting it. Delete only returned keys that have the published format. Skip deletion on database failure and accept already absent objects. A late copy after deletion has a new modification time and becomes eligible on a later sweep. Keys that lose their reference cannot be reused.
 
 ## Find and claim repairs
 
@@ -65,7 +88,7 @@ Keep the page of fences for retries. Call `beginAttempt(items, dispatchId, defer
 
 ## Reconcile product thumbnails
 
-Use one active `reconcileProductAssets` run across the minute schedule, nightly scan and manual requests (planned command `pnpm search:reconcile`). Coalesce overlapping requests and retain a pending full-scan request until served. Database reads and writes happen in activities.
+Use one active `reconcileProductAssets` run, with the workflow ID `reconcile-product-assets`, across the minute schedule, nightly scan and manual requests. Schedules add a timestamp to their workflow IDs, so each tick runs `requestReconciliation`, which starts the scan. If one is already running, a full tick signals `requestFullScan` and an incremental one ends. Coalesce overlapping requests and retain a pending full-scan request until served. A failed run is retried every minute, up to 60 times, with its input, so a full scan survives a short outage. A run that fails with a full request pending continues as a full scan, which then has the same retries. Database reads and writes happen in activities.
 
 1. Read the committed watermark from `search_state`. Before the first page, capture the upper bound once as `(now() AT TIME ZONE 'UTC')::timestamp(3)` to match the UTC values Prisma writes to `product.updated_at` regardless of the database session's time zone. Scan `watermark - 5 minutes <= updated_at < upper` in ascending `(updated_at, id)` order. Page strictly after the last tuple. Preserve millisecond precision and both bounds across retries and continue-as-new. The five-minute overlap accommodates clock skew between the writer and database as well as late commits. The first run and nightly full scan omit the lower bound to catch older changes.
 2. Compare the current URL with the thumbnail link. For a changed URL, admit the asset and attach its fence using `attachThumbnail`. The link can exist before embedding succeeds. Repair can then finish the asset independently. For a removed image use `detachThumbnail`. Both methods lock the product and recheck its URL. Attachment then locks affected assets in ascending ID order. Never hold these locks while calling storage or Temporal.
@@ -82,9 +105,9 @@ The final transaction advances `reconcile:thumbnails` alongside the last retry c
 
 Start `reconcileProductAssets` with one shared workflow ID on the `search` queue. A `requestFullScan` signal sets a pending flag. The workflow finishes the current scan, then starts a full scan with fresh bounds using continue-as-new. Every 100 pages, or earlier if Temporal requests it, the workflow carries the current window, last committed cursor, progress counters and pending flag into a new run. The `reconciliationProgress` query reports the current scan's counters.
 
-A newly admitted asset starts or signals `ingestAsset` on `search` with ID `ingest-<assetId>`, input `{ assetId, generation }` and signal `requestGeneration(generation)`. Reused admissions only need a link. If the initial signal never reaches Temporal, the admission deadline lets repair recover it. Keep the worker offline until both handlers are registered.
+A newly admitted asset starts or signals `ingestAsset` on `search` with ID `ingest-<assetId>`, input `{ assetId, generation, lane: "bulk" }` and signal `requestGeneration(generation)`. Reused admissions only need a link. If the initial signal never reaches Temporal, the admission deadline lets repair recover it.
 
-Run `pnpm turbo run test --filter=@projectx/search` after generating the Prisma client. The tests exercise Temporal histories with repository doubles. They inspect the ingestion start and signal without executing ingestion. Database tests cover the checkpoint transaction separately.
+Run `pnpm turbo run test --filter=@projectx/search` after generating the Prisma client. The tests exercise Temporal histories with repository doubles. They inspect the ingestion start and signal without executing ingestion. Database tests cover the checkpoint transaction separately. `test/histories` holds recorded runs of earlier versions, which every change must replay: a deployment can find runs like these open.
 
 ## Delete one generation
 

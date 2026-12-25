@@ -55,7 +55,9 @@ async function reconcileOne(
       await getClient().workflow.signalWithStart("ingestAsset", {
         workflowId: `ingest-${assetId}`,
         taskQueue: "search",
-        args: [fence],
+        // The first scan admits the whole catalog, which would exhaust the
+        // short timeout of the interactive queue
+        args: [{ ...fence, lane: "bulk" }],
         signal: "requestGeneration",
         signalArgs: [generation],
       });

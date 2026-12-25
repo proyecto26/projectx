@@ -1,8 +1,10 @@
 import type { ThumbnailCursor, ThumbnailWindow } from "@projectx/db";
 import {
+  ActivityFailure,
   continueAsNew,
   defineQuery,
   defineSignal,
+  isCancellation,
   proxyActivities,
   setHandler,
   workflowInfo,
@@ -10,7 +12,7 @@ import {
 import type { ActivitiesService } from "../app/activities/activities.service";
 
 const { openThumbnailWindow } = proxyActivities<ActivitiesService>({
-  startToCloseTimeout: "30s",
+  startToCloseTimeout: "60s",
   retry: { maximumAttempts: 3 },
 });
 const { reconcileThumbnailPage } = proxyActivities<ActivitiesService>({
@@ -53,20 +55,32 @@ export async function reconcileProductAssets(
     pendingFull = true;
   });
   setHandler(reconciliationProgress, () => counts);
-  const window =
-    input.resume?.window ?? (await openThumbnailWindow(input.full ?? false));
-  let after = input.resume?.after ?? null;
-  for (let pages = 1; ; pages++) {
-    const page = await reconcileThumbnailPage(window, after);
-    for (const key of Object.keys(counts) as (keyof Counts)[])
-      counts[key] += page.counts[key];
-    if (!page.next) break;
-    after = page.next;
-    if (pages >= 100 || workflowInfo().continueAsNewSuggested) {
-      return continueAsNew<typeof reconcileProductAssets>({
-        resume: { window, after, counts, pendingFull },
-      });
+  try {
+    const window =
+      input.resume?.window ?? (await openThumbnailWindow(input.full ?? false));
+    let after = input.resume?.after ?? null;
+    for (let pages = 1; ; pages++) {
+      const page = await reconcileThumbnailPage(window, after);
+      for (const key of Object.keys(counts) as (keyof Counts)[])
+        counts[key] += page.counts[key];
+      if (!page.next) break;
+      after = page.next;
+      if (pages >= 100 || workflowInfo().continueAsNewSuggested) {
+        return continueAsNew<typeof reconcileProductAssets>({
+          resume: { window, after, counts, pendingFull },
+        });
+      }
     }
+  } catch (error) {
+    // The retry of a failed run starts from its input, which a signal never
+    // reaches. A run that already has the request there fails normally.
+    if (
+      !pendingFull ||
+      input.full ||
+      !(error instanceof ActivityFailure) ||
+      isCancellation(error)
+    )
+      throw error;
   }
   if (pendingFull)
     return continueAsNew<typeof reconcileProductAssets>({ full: true });

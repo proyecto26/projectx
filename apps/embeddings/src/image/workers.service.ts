@@ -64,6 +64,11 @@ export class WorkersService
   private connection?: NativeConnection;
   private windowTimer?: NodeJS.Timeout;
   private stopping = false;
+  private reportDeath!: () => void;
+  /** Resolves when a worker fails, which it can't recover from */
+  readonly died = new Promise<void>((resolve) => {
+    this.reportDeath = resolve;
+  });
   /** Writes that found the same generation already embedded */
   duplicateInferences = 0;
   private readonly fetches = new Limiter(2);
@@ -174,6 +179,11 @@ export class WorkersService
       activities: { embedAssets },
       maxConcurrentActivityTaskExecutions: slot.maxActivities,
       shutdownGraceTime: SHUTDOWN_GRACE,
+    }).catch((error: unknown) => {
+      // The next window check starts it again
+      slot.status = "STOPPED";
+      slot.error = String(error);
+      throw error;
     });
     slot.worker = worker;
     slot.status = "RUNNING";
@@ -188,6 +198,7 @@ export class WorkersService
         slot.status = "FAILED";
         slot.error = String(error);
         this.logger.error(`Worker on ${slot.queue} failed: ${slot.error}`);
+        this.reportDeath();
       },
     );
   }
