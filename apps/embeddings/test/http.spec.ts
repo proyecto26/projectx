@@ -122,10 +122,10 @@ describe("POST /embed/image", () => {
 
   it("answers an image that got its turn before the deadline", async () => {
     const slow = new FakeEmbedder({
-      onImage: () => new Promise((r) => setTimeout(r, 60)),
+      onImage: () => new Promise((r) => setTimeout(r, 300)),
     });
     const controller = new ImageController(slow, new PriorityPermit(), profile);
-    controller.deadlineMs = 20;
+    controller.deadlineMs = 200;
     await expect(controller.embedImage(image(), {})).resolves.toBeDefined();
   });
 
@@ -134,12 +134,12 @@ describe("POST /embed/image", () => {
     const embedder = new FakeEmbedder({
       onImage: () => {
         inferences += 1;
-        block(80);
+        block(400);
       },
     });
     const permit = new PriorityPermit();
     const controller = new ImageController(embedder, permit, profile);
-    controller.deadlineMs = 40;
+    controller.deadlineMs = 200;
     const first = controller.embedImage(image(), {});
     const second = controller.embedImage(image(), {});
     await expect(second).rejects.toBeInstanceOf(GatewayTimeoutException);
@@ -250,11 +250,11 @@ describe("POST /embed/text admission", () => {
     const embedQueries = embedder.embedQueries.bind(embedder);
     embedder.embedQueries = (texts) => {
       inferences += 1;
-      block(80);
+      block(400);
       return embedQueries(texts);
     };
     const controller = new TextController(embedder, profile);
-    controller.deadlineMs = 40;
+    controller.deadlineMs = 200;
     const first = controller.embedText({ texts: ["a"] }).catch(() => {});
     await expect(controller.embedText({ texts: ["b"] })).rejects.toBeInstanceOf(
       GatewayTimeoutException,
