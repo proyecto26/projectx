@@ -109,8 +109,10 @@ jobs:
             -e AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY_ID" -e AWS_SECRET_ACCESS_KEY="$S3_SECRET_ACCESS_KEY" \
             -v "$PWD/deployment/scripts/storage:/scripts:ro" \
             --entrypoint /bin/sh amazon/aws-cli:2.40.2 /scripts/setup-bucket.sh
-      - name: Build the packages the embeddings tests import
-        run: pnpm turbo run build --filter=@projectx/embeddings-app^...
+      - name: Build the packages the embeddings and search tests import
+        run: pnpm turbo run build --filter=@projectx/embeddings-app^... --filter=@projectx/search^...
+      - name: Search API tests against PostgreSQL
+        run: pnpm --filter @projectx/search test:integration
       - name: Embeddings contract tests against the repository and RustFS
         env:
           S3_TEST_ENDPOINT: http://localhost:9000
