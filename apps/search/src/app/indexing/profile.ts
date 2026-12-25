@@ -1,0 +1,73 @@
+import { type PrismaService, searchTransaction } from "@projectx/db";
+
+const HEALTH_TIMEOUT_MS = 5_000;
+
+/** `reason` is public in /health, the message goes to the log */
+export class IndexingNotReady extends Error {
+  constructor(
+    readonly reason:
+      | "profile_unavailable"
+      | "profile_ambiguous"
+      | "embedding_worker_unavailable"
+      | "profile_mismatch",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The configured profile, or the registered one while there is only one */
+export async function registeredProfile(
+  prisma: PrismaService,
+  configured: number | undefined,
+) {
+  // Bounded, because a shutdown waits for it
+  const [profile, other] = await searchTransaction(prisma, (tx) =>
+    tx.embeddingProfile.findMany({
+      where: { id: configured },
+      select: { id: true },
+      take: 2,
+    }),
+  );
+  if (other)
+    throw new IndexingNotReady(
+      "profile_ambiguous",
+      "Several embedding profiles are registered, set SEARCH_PROFILE_ID",
+    );
+  if (!profile)
+    throw new IndexingNotReady(
+      "profile_unavailable",
+      "The embedding profile isn't registered yet",
+    );
+  return profile.id;
+}
+
+/**
+ * Asks the image embedding service which profile it runs. A registered row
+ * doesn't prove it, and work dispatched to another profile ends as a terminal
+ * failure.
+ */
+export async function checkEmbeddingWorker(
+  url: string,
+  profileId: number,
+): Promise<void> {
+  let running: unknown;
+  try {
+    const response = await fetch(new URL("/health", url), {
+      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    running = ((await response.json()) as { profileId?: unknown } | null)
+      ?.profileId;
+  } catch (error) {
+    throw new IndexingNotReady(
+      "embedding_worker_unavailable",
+      `The image embedding service isn't ready: ${String(error)}`,
+    );
+  }
+  if (running !== profileId)
+    throw new IndexingNotReady(
+      "profile_mismatch",
+      `The image embedding service runs profile ${String(running)}, not ${profileId}`,
+    );
+}

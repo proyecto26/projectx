@@ -7,23 +7,31 @@ import {
   Logger,
   type OnApplicationBootstrap,
 } from "@nestjs/common";
-import { PrismaService, searchTransaction } from "@projectx/db";
+import { PrismaService, SearchRepositoryService } from "@projectx/db";
 import { S3StagingStore } from "@projectx/embeddings/ingestion";
+import { Client } from "@temporalio/client";
 import { NativeConnection, Worker } from "@temporalio/worker";
 
 import { ConfigurationError } from "../../config";
 import { searchActivities, searchConfig } from "../../worker";
+import {
+  checkEmbeddingWorker,
+  IndexingNotReady,
+  registeredProfile,
+} from "./profile";
+import { ensureSchedules } from "./schedules";
 
 export type IndexingStatus = {
   status: "not_configured" | "retrying" | "running" | "stopped" | "failed";
-  /** The missing setting, or what the next attempt waits for */
+  /** The missing setting, or what indexing waits for */
   reason?: string;
 };
 
 type IndexingConfig = ReturnType<typeof searchConfig>;
 
 const MAX_RETRY_MS = 60_000;
-const NAMESPACE_TIMEOUT_MS = 10_000;
+const TEMPORAL_TIMEOUT_MS = 10_000;
+const SCHEDULE_CHECK_MS = 60_000;
 /** Longer than `shutdownGraceTime`, which only asks the activities to stop */
 const SHUTDOWN_TIMEOUT_MS = 40_000;
 /** They share the 10 database connections of Prisma with the HTTP requests */
@@ -92,18 +100,27 @@ export class IndexingWorkerService
         started = await this.start(config);
       } catch (error) {
         if (signal.aborted) continue;
+        if (error instanceof IndexingNotReady)
+          this.status = { status: "retrying", reason: error.reason };
         this.logger.warn(`Indexing retries in ${wait} ms: ${String(error)}`);
         await delay(wait, undefined, { signal }).catch(() => {});
       }
     }
 
-    const { connection, worker } = started;
+    const { connection, worker, profileId } = started;
     this.worker = worker;
     const running = worker.run();
     // Only a worker that ran and stopped releases its connection
     if (signal.aborted) worker.shutdown();
     this.status = { status: "running" };
-    this.logger.log("Indexing is running");
+    this.logger.log(`Indexing is running with profile ${profileId}`);
+    const finished = new AbortController();
+    const schedules = this.maintainSchedules(
+      connection,
+      config.namespace,
+      profileId,
+      AbortSignal.any([signal, finished.signal]),
+    );
     try {
       await running;
       this.status = { status: "stopped" };
@@ -112,9 +129,42 @@ export class IndexingWorkerService
       this.logger.error(`The search worker died: ${String(error)}`);
       if (!signal.aborted) this.reportDeath();
     } finally {
+      finished.abort();
+      await schedules;
       await connection.close().catch((error: unknown) => {
         this.logger.warn(`Temporal connection: ${String(error)}`);
       });
+    }
+  }
+
+  /**
+   * Creates the schedules once the worker runs and puts them back when the
+   * Temporal server lost them, which happens on every restart in staging.
+   */
+  private async maintainSchedules(
+    connection: NativeConnection,
+    namespace: string,
+    profileId: number,
+    signal: AbortSignal,
+  ) {
+    const client = new Client({ connection, namespace });
+    const repository = new SearchRepositoryService(this.prisma);
+    for (let refresh = true; !signal.aborted; ) {
+      try {
+        await connection.withDeadline(Date.now() + TEMPORAL_TIMEOUT_MS, () =>
+          ensureSchedules(client, profileId, refresh, async () => {
+            const released = await repository.releaseDispatches();
+            this.logger.log(`Creating schedules, ${released} assets are due`);
+          }),
+        );
+        refresh = false;
+        if (!signal.aborted) this.status = { status: "running" };
+      } catch (error) {
+        if (signal.aborted) return;
+        this.status = { status: "running", reason: "schedules_unavailable" };
+        this.logger.warn(`The schedules need another try: ${String(error)}`);
+      }
+      await delay(SCHEDULE_CHECK_MS, undefined, { signal }).catch(() => {});
     }
   }
 
@@ -122,13 +172,11 @@ export class IndexingWorkerService
   private async start(config: IndexingConfig) {
     const { signal } = this.stopping;
     this.status = { status: "retrying", reason: "profile_unavailable" };
-    // Bounded, because a shutdown waits for it
-    await searchTransaction(this.prisma, (tx) =>
-      tx.embeddingProfile.findUniqueOrThrow({
-        where: { id: config.profileId },
-        select: { id: true },
-      }),
-    );
+    const profileId = await registeredProfile(this.prisma, config.profileId);
+    signal.throwIfAborted();
+    const checkWorker = () =>
+      checkEmbeddingWorker(config.embedImageUrl, profileId);
+    await checkWorker();
     signal.throwIfAborted();
     this.status = { status: "retrying", reason: "temporal_unavailable" };
     const connection = await NativeConnection.connect({
@@ -138,7 +186,7 @@ export class IndexingWorkerService
       signal.throwIfAborted();
       // Worker.create leaks its workflow threads when it can't reach the
       // namespace, and this runs again until it can
-      await connection.withDeadline(Date.now() + NAMESPACE_TIMEOUT_MS, () =>
+      await connection.withDeadline(Date.now() + TEMPORAL_TIMEOUT_MS, () =>
         connection.workflowService.describeNamespace({
           namespace: config.namespace,
         }),
@@ -152,13 +200,14 @@ export class IndexingWorkerService
         activities: searchActivities(
           this.prisma,
           new S3StagingStore(config.storage),
-          config.profileId,
+          profileId,
           config.originHosts,
+          checkWorker,
         ),
         maxConcurrentActivityTaskExecutions: MAX_ACTIVITIES,
         shutdownGraceTime: "30s",
       });
-      return { connection, worker };
+      return { connection, worker, profileId };
     } catch (error) {
       await connection.close().catch(() => {});
       throw error;

@@ -43,7 +43,11 @@ function validId(n: number) {
 
 /** Reconciliation starts ingest-<assetId> with the same fence and signal. */
 export async function ingestAsset(
-  input: Fence & { repairProfileId?: number },
+  input: Fence & {
+    repairProfileId?: number;
+    /** Background work waits in the bulk queue, behind interactive requests */
+    lane?: "bulk";
+  },
 ): Promise<void> {
   if (
     !validId(input?.assetId) ||
@@ -69,7 +73,11 @@ export async function ingestAsset(
     return requested > generation;
   };
   const next = () =>
-    continueAsNew<typeof ingestAsset>({ assetId, generation: requested });
+    continueAsNew<typeof ingestAsset>({
+      assetId,
+      generation: requested,
+      ...(input.lane && { lane: input.lane }),
+    });
   if (superseded()) return next();
 
   const fence = { assetId, generation };
@@ -104,7 +112,10 @@ export async function ingestAsset(
         {
           items: [{ assetId, generation }],
           profileId: publication.profileId,
-          lane: input.repairProfileId !== undefined ? "bulk" : "interactive",
+          lane:
+            input.repairProfileId !== undefined
+              ? "bulk"
+              : (input.lane ?? "interactive"),
         },
         dispatchId,
         superseded,

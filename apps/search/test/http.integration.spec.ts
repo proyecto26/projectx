@@ -74,7 +74,7 @@ beforeAll(async () => {
 
   // Without its settings indexing stays off, and text search works
   process.env.DATABASE_URL = testUrl.toString();
-  delete process.env.SEARCH_PROFILE_ID;
+  delete process.env.EMBED_IMAGE_URL;
   class RootModule {}
   const search = AppModule.forConfig({
     port: 0,
@@ -101,7 +101,7 @@ describe("GET /health", () => {
       database: "up",
       indexing: {
         status: "not_configured",
-        reason: "Missing SEARCH_PROFILE_ID",
+        reason: "Missing EMBED_IMAGE_URL",
       },
     });
   });

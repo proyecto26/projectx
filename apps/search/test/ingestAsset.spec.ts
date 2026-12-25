@@ -52,6 +52,7 @@ describe("ingestAsset", () => {
   async function run(
     { embedAssets, ...activities }: ReturnType<typeof fixture>,
     check: () => Promise<void>,
+    lane = "interactive",
   ) {
     const connection = env.nativeConnection;
     const search = await Worker.create({
@@ -62,7 +63,7 @@ describe("ingestAsset", () => {
     });
     const image = await Worker.create({
       connection,
-      taskQueue: "embeddings-interactive",
+      taskQueue: `embeddings-${lane}`,
       activities: { embedAssets },
     });
     await image.runUntil(() => search.runUntil(check));
@@ -144,6 +145,38 @@ describe("ingestAsset", () => {
       expect(Number(stage?.scheduleToCloseTimeout?.seconds)).toBe(900);
       await Worker.runReplayHistory({ workflowBundle }, history);
     });
+  }, 60000);
+
+  it("keeps reconciled work in the bulk queue, also in the run of a newer request", async () => {
+    const workflowId = "bulk";
+    const a = fixture();
+    a.stageAndHash.mockImplementationOnce(async () => {
+      await env.client.workflow
+        .getHandle(workflowId)
+        .signal(requestGeneration, 2);
+      return { kind: "stored", generation: 1, profileId: 7 };
+    });
+    await run(
+      a,
+      async () => {
+        const handle = await env.client.workflow.start(ingestAsset, {
+          workflowId,
+          taskQueue,
+          args: [{ ...fence, lane: "bulk" }],
+        });
+        await handle.result();
+        expect(a.embedAssets).toHaveBeenCalledOnce();
+        expect(a.embedAssets).toHaveBeenCalledWith(
+          expect.objectContaining({ items: [{ ...fence, generation: 2 }] }),
+        );
+        await Worker.runReplayHistory(
+          { workflowBundle },
+          await handle.fetchHistory(),
+          workflowId,
+        );
+      },
+      "bulk",
+    );
   }, 60000);
 
   it("keeps the highest signal during publication and rechecks the fence in the new run", async () => {

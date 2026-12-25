@@ -2,11 +2,24 @@ import type { PrismaService } from "@projectx/db";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IndexingWorkerService } from "../src/app/indexing/indexing-worker.service";
+import { ensureSchedules } from "../src/app/indexing/schedules";
 
 vi.mock("@temporalio/worker", () => ({
   NativeConnection: { connect: vi.fn() },
   Worker: { create: vi.fn() },
 }));
+// Node's own version ignores the fake timers
+vi.mock("node:timers/promises", () => ({
+  setTimeout: (ms: number, _value: unknown, options: { signal: AbortSignal }) =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, ms);
+      options.signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(options.signal.reason);
+      });
+    }),
+}));
+vi.mock("../src/app/indexing/schedules", () => ({ ensureSchedules: vi.fn() }));
 
 /** A worker that runs until it's shut down or killed */
 function fakeWorker() {
@@ -30,7 +43,7 @@ function fakeWorker() {
 }
 
 function setup() {
-  const findUniqueOrThrow = vi.fn(async () => ({ id: 7 }));
+  const findProfiles = vi.fn(async () => [{ id: 7 }]);
   const describeNamespace = vi.fn(async () => ({}));
   const connection = {
     close: vi.fn(async () => {}),
@@ -46,7 +59,7 @@ function setup() {
     $transaction: (work: (tx: unknown) => Promise<unknown>) =>
       work({
         $executeRawUnsafe: async () => 0,
-        embeddingProfile: { findUniqueOrThrow },
+        embeddingProfile: { findMany: findProfiles },
       }),
   } as unknown as PrismaService);
   return {
@@ -54,7 +67,7 @@ function setup() {
     worker,
     connection,
     describeNamespace,
-    findUniqueOrThrow,
+    findProfiles,
   };
 }
 
@@ -62,7 +75,12 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   vi.stubEnv("DATABASE_URL", "postgres://localhost/test");
   vi.stubEnv("TEMPORAL_HOST", "localhost:7233");
-  vi.stubEnv("SEARCH_PROFILE_ID", "7");
+  vi.stubEnv("SEARCH_PROFILE_ID", "");
+  vi.stubEnv("EMBED_IMAGE_URL", "http://embed-image:8086");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ profileId: 7 })),
+  );
   vi.stubEnv("S3_BUCKET", "assets");
   vi.stubEnv("S3_REGION", "us-east-1");
   vi.stubEnv("S3_ACCESS_KEY_ID", "");
@@ -71,17 +89,18 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
 describe("indexing worker", () => {
   it("stays off, with a reason, when its settings are missing", async () => {
-    vi.stubEnv("SEARCH_PROFILE_ID", "");
+    vi.stubEnv("EMBED_IMAGE_URL", "");
     const { service } = setup();
     service.onApplicationBootstrap();
     expect(service.status).toEqual({
       status: "not_configured",
-      reason: "Missing SEARCH_PROFILE_ID",
+      reason: "Missing EMBED_IMAGE_URL",
     });
     await service.beforeApplicationShutdown();
     expect(NativeConnection.connect).not.toHaveBeenCalled();
@@ -89,21 +108,21 @@ describe("indexing worker", () => {
 
   it("reports a bad origin wildcard instead of retrying", async () => {
     vi.stubEnv("SEARCH_ORIGIN_HOSTS", "huggingface.co,*.co");
-    const { service, findUniqueOrThrow } = setup();
+    const { service, findProfiles } = setup();
     service.onApplicationBootstrap();
     expect(service.status).toEqual({
       status: "not_configured",
       reason: "Invalid origin host wildcard: *.co",
     });
     await service.beforeApplicationShutdown();
-    expect(findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(findProfiles).not.toHaveBeenCalled();
   });
 
   it("polls nothing until the profile is registered, then drains on shutdown", async () => {
-    const { service, worker, connection, findUniqueOrThrow } = setup();
-    findUniqueOrThrow.mockRejectedValueOnce(new Error("not found"));
+    const { service, worker, connection, findProfiles } = setup();
+    findProfiles.mockResolvedValueOnce([]);
     service.onApplicationBootstrap();
-    await vi.waitFor(() => expect(findUniqueOrThrow).toHaveBeenCalled());
+    await vi.waitFor(() => expect(findProfiles).toHaveBeenCalled());
     expect(service.status).toEqual({
       status: "retrying",
       reason: "profile_unavailable",
@@ -114,6 +133,46 @@ describe("indexing worker", () => {
     expect(service.status.status).toBe("stopped");
     expect(worker.run).not.toHaveBeenCalled();
     expect(connection.close).not.toHaveBeenCalled();
+  });
+
+  it("polls nothing while the embedding worker runs another profile", async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({ profileId: 8 }));
+    const { service } = setup();
+    service.onApplicationBootstrap();
+    await vi.waitFor(() =>
+      expect(service.status).toEqual({
+        status: "retrying",
+        reason: "profile_mismatch",
+      }),
+    );
+    expect(NativeConnection.connect).not.toHaveBeenCalled();
+    await service.beforeApplicationShutdown();
+  });
+
+  it("puts the schedules back every minute and reports when it can't", async () => {
+    vi.mocked(ensureSchedules).mockRejectedValueOnce(new Error("unavailable"));
+    const { service } = setup();
+    service.onApplicationBootstrap();
+    await vi.waitFor(() =>
+      expect(service.status).toEqual({
+        status: "running",
+        reason: "schedules_unavailable",
+      }),
+    );
+    // Existing schedules are updated until that works once
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(service.status).toEqual({ status: "running" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(
+      vi.mocked(ensureSchedules).mock.calls.map((call) => call.slice(1, 3)),
+    ).toEqual([
+      [7, true],
+      [7, true],
+      [7, false],
+    ]);
+    await service.beforeApplicationShutdown();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(ensureSchedules).toHaveBeenCalledTimes(3);
   });
 
   it("closes the connection of a worker that couldn't start", async () => {
@@ -138,14 +197,13 @@ describe("indexing worker", () => {
   });
 
   it("goes no further when the shutdown arrives while it starts", async () => {
-    const { service, connection, findUniqueOrThrow, describeNamespace } =
-      setup();
-    const profile = Promise.withResolvers<{ id: number }>();
-    findUniqueOrThrow.mockReturnValueOnce(profile.promise);
+    const { service, connection, findProfiles, describeNamespace } = setup();
+    const profile = Promise.withResolvers<{ id: number }[]>();
+    findProfiles.mockReturnValueOnce(profile.promise);
     service.onApplicationBootstrap();
-    await vi.waitFor(() => expect(findUniqueOrThrow).toHaveBeenCalled());
+    await vi.waitFor(() => expect(findProfiles).toHaveBeenCalled());
     const stopped = service.beforeApplicationShutdown();
-    profile.resolve({ id: 7 });
+    profile.resolve([{ id: 7 }]);
     await stopped;
     expect(NativeConnection.connect).not.toHaveBeenCalled();
     expect(service.status.status).toBe("stopped");
