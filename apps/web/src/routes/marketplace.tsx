@@ -183,7 +183,16 @@ function useSearchList(search: Parameters<typeof useProductSearch>[0]) {
     ranked: !!pages[0] && pages[0].mode !== "lexical",
     degraded: pages[0]?.degraded,
   } satisfies Partial<CatalogProps>;
-  return { list, status: statusOf(results.error) };
+  const status = statusOf(results.error);
+  // A refused first page ends the list, also while it is asked for again. An
+  // expired one (410) stays until its replacement arrives.
+  const refused =
+    results.isError && !results.isFetchNextPageError && status !== 410;
+  const ended: Partial<CatalogProps> = {
+    ...((refused || firstPage === null) && { products: [], more: false }),
+    ...(refused && results.isFetching && { loading: true }),
+  };
+  return { list, status, ended };
 }
 
 function SearchResults({
@@ -212,7 +221,11 @@ function SimilarResults({
   category,
   similar,
 }: LoaderDataOf<"similar">) {
-  const { list, status: later } = useSearchList({
+  const {
+    list,
+    status: later,
+    ended,
+  } = useSearchList({
     params: { similar, category },
     firstPage: page,
   });
@@ -220,8 +233,7 @@ function SimilarResults({
   return (
     <MarketplacePage
       {...list}
-      // The cache can still have what was found before the refusal
-      {...(list.failed && { products: [], more: false })}
+      {...ended}
       title={product ? `Similar to ${product.name}` : "Similar products"}
       subject={product && <ProductSubject id={similar} {...product} />}
       categories={categories}
@@ -266,13 +278,17 @@ function PhotoResults({
     semanticSearch && photo?.id === id
       ? photo
       : { file: undefined, refused: undefined };
-  const { list, status } = useSearchList({
+  const { list, status, ended } = useSearchList({
     params: { photo: id, category },
     upload:
       file && !refused
         ? async (signal) => {
             try {
-              await axios.get("/photo-search", { signal });
+              await axios.get("/photo-search", {
+                signal,
+                // Not the login page of a proxy
+                validateStatus: (code) => code === 204,
+              });
               const { data } = await axios.post<SearchPage>(
                 "/photo-search",
                 file,
@@ -299,8 +315,9 @@ function PhotoResults({
   return (
     <MarketplacePage
       {...list}
+      {...ended}
       // The page can outlive its photo for a moment
-      {...((!file || list.failed) && { products: [], more: false })}
+      {...(!file && { products: [], more: false })}
       title="Results for your photo"
       subject={semanticSearch && <PhotoSubject missing={missing} />}
       waiting={missing}
@@ -308,7 +325,7 @@ function PhotoResults({
       categories={categories}
       failed={!semanticSearch || !!refused || (!!file && list.failed)}
       failure={photoFailure(failure, maxBytes)}
-      loading={!!file && !refused && list.loading}
+      loading={!!file && !refused && !!(ended.loading ?? list.loading)}
       retry={
         !semanticSearch || (failure && [413, 415, 422].includes(failure))
           ? undefined
