@@ -10,7 +10,12 @@ export type ProductSearchErrorCode =
   | "INVALID_SEARCH"
   | "INVALID_CURSOR"
   | "SEARCH_EXPIRED"
-  | "SEARCH_UNAVAILABLE";
+  | "SEARCH_UNAVAILABLE"
+  | "IMAGE_TOO_LARGE"
+  | "UNSUPPORTED_IMAGE"
+  | "INVALID_IMAGE"
+  | "PRODUCT_NOT_FOUND"
+  | "PRODUCT_NOT_INDEXED";
 
 /** Where a product stood in the ranking. A branch that didn't match it is null. */
 export class ProductSearchScoreDto {
@@ -46,7 +51,8 @@ export class ProductSearchScoreDto {
 
 export class ProductSearchTimingsDto {
   @ApiProperty({
-    description: "Query embedding, null when no inference ran",
+    description:
+      "Wait for the query embedding, also when it failed. Null when none was asked for",
     type: Number,
     nullable: true,
   })

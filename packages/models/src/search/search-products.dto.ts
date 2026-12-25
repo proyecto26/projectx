@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { Transform } from "class-transformer";
+import { plainToInstance, Transform } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
@@ -7,38 +7,27 @@ import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from "class-validator";
 
 export const SEARCH_QUERY_MAX_LENGTH = 200;
 export const SEARCH_PAGE_MAX = 48;
 export const SEARCH_SUGGESTIONS_MAX = 5;
+/** Largest image of `POST /search/products/image` */
+export const SEARCH_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 /** PostgreSQL text can't hold a NUL character */
 const cleanText = (value: unknown) =>
   typeof value === "string" ? value.replaceAll("\0", "").trim() : value;
 
-/**
- * Body of `POST /search/products`. A new search sends `q` and its filters; the
- * next page sends only the `cursor` of the previous one, and maybe `limit`.
- */
-export class SearchProductsDto {
-  @ApiPropertyOptional({
-    description: "Text to search, required without a cursor",
-    maxLength: SEARCH_QUERY_MAX_LENGTH,
-    type: String,
-  })
-  @IsOptional()
-  @Transform(({ value }) => cleanText(value))
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(SEARCH_QUERY_MAX_LENGTH)
-  q?: string;
-
+/** The filters and page size of any new search */
+export class SearchOptionsDto {
   @ApiPropertyOptional({
     description: "Product categories, any of them",
     type: [String],
@@ -83,6 +72,24 @@ export class SearchProductsDto {
   @Min(1)
   @Max(SEARCH_PAGE_MAX)
   limit?: number;
+}
+
+/**
+ * Body of `POST /search/products`. A new search sends `q` and its filters; the
+ * next page sends only the `cursor` of the previous one, and maybe `limit`.
+ */
+export class SearchProductsDto extends SearchOptionsDto {
+  @ApiPropertyOptional({
+    description: "Text to search, required without a cursor",
+    maxLength: SEARCH_QUERY_MAX_LENGTH,
+    type: String,
+  })
+  @IsOptional()
+  @Transform(({ value }) => cleanText(value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(SEARCH_QUERY_MAX_LENGTH)
+  q?: string;
 
   @ApiPropertyOptional({
     description: "Opaque cursor returned by the previous page",
@@ -101,4 +108,27 @@ export class SearchProductsDto {
   @IsOptional()
   @IsBoolean()
   suggest?: boolean;
+}
+
+/** What isn't a JSON object stays as it is, and fails the validation */
+const parseOptions = (value: unknown) => {
+  try {
+    return plainToInstance(SearchOptionsDto, JSON.parse(String(value)));
+  } catch {
+    return value;
+  }
+};
+
+/** Text part of the `POST /search/products/image` form, next to the `image` file */
+export class SearchByImageDto {
+  @ApiPropertyOptional({
+    description: "SearchOptionsDto as JSON",
+    example: '{"categories":["Home"],"maxPrice":50}',
+    type: String,
+  })
+  @IsOptional()
+  @Transform(({ value }) => parseOptions(value))
+  @IsObject()
+  @ValidateNested()
+  options?: SearchOptionsDto;
 }

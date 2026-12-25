@@ -9,21 +9,21 @@ import { ActivitiesService } from "./app/activities/activities.service";
 import { hostMatcher } from "./app/activities/download-origin";
 import { createStageAndHash } from "./app/activities/stage-and-hash";
 import { createSweepPage } from "./app/activities/sweep-page";
-import { ConfigurationError, requireEnv } from "./config";
+import {
+  ConfigurationError,
+  profileIdOf,
+  requireEnv,
+  requireUrl,
+} from "./config";
 
 /** What indexing needs. Text search runs without it. */
 export function searchConfig(env: NodeJS.ProcessEnv) {
   const required = (key: string) => requireEnv(env, key);
   required("DATABASE_URL");
-  // Optional: the id only exists once the embedding services registered it
-  const id = env.SEARCH_PROFILE_ID?.trim();
-  if (id && (!/^[1-9][0-9]*$/.test(id) || Number(id) > 2147483647))
-    throw new ConfigurationError("Invalid SEARCH_PROFILE_ID");
+  const profileId = profileIdOf(env);
   if (Boolean(env.S3_ACCESS_KEY_ID) !== Boolean(env.S3_SECRET_ACCESS_KEY))
     throw new ConfigurationError("Incomplete S3 credentials");
-  const embedImageUrl = required("EMBED_IMAGE_URL");
-  if (!URL.canParse(embedImageUrl))
-    throw new ConfigurationError("Invalid EMBED_IMAGE_URL");
+  const embedImageUrl = requireUrl(env, "EMBED_IMAGE_URL");
   // Required, because a denied origin is a terminal failure of the asset
   const originHosts = required("SEARCH_ORIGIN_HOSTS")
     .split(",")
@@ -34,7 +34,7 @@ export function searchConfig(env: NodeJS.ProcessEnv) {
   // Retrying never fixes a bad wildcard, so report it as configuration
   hostMatcher(originHosts);
   return {
-    profileId: id ? Number(id) : undefined,
+    profileId,
     embedImageUrl,
     address: required("TEMPORAL_HOST"),
     namespace: env.TEMPORAL_NAMESPACE || "default",
