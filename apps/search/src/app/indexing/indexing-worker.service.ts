@@ -1,0 +1,138 @@
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  type BeforeApplicationShutdown,
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+} from "@nestjs/common";
+import { PrismaService } from "@projectx/db";
+import { S3StagingStore } from "@projectx/embeddings/ingestion";
+import { NativeConnection, Worker } from "@temporalio/worker";
+
+import { ConfigurationError } from "../../config";
+import { searchActivities, searchConfig } from "../../worker";
+
+export type IndexingStatus = {
+  status: "not_configured" | "retrying" | "running" | "stopped" | "failed";
+  /** The missing setting, or what the next attempt waits for */
+  reason?: string;
+};
+
+type IndexingConfig = ReturnType<typeof searchConfig>;
+
+const MAX_RETRY_MS = 60_000;
+
+/**
+ * Runs the `search` queue next to the HTTP API. It starts in the background
+ * and keeps retrying, so text search never waits for Temporal, storage or the
+ * embedding profile. Nothing is polled before the profile exists.
+ */
+@Injectable()
+export class IndexingWorkerService
+  implements OnApplicationBootstrap, BeforeApplicationShutdown
+{
+  private readonly logger = new Logger(IndexingWorkerService.name);
+  private readonly stopping = new AbortController();
+  private worker?: Worker;
+  private lifecycle: Promise<void> = Promise.resolve();
+  private reportDeath!: () => void;
+  /** Resolves when a running worker fails, which it can't recover from */
+  readonly died = new Promise<void>((resolve) => {
+    this.reportDeath = resolve;
+  });
+  status: IndexingStatus = { status: "stopped" };
+
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+
+  onApplicationBootstrap() {
+    let config: IndexingConfig;
+    try {
+      config = searchConfig(process.env);
+    } catch (error) {
+      if (!(error instanceof ConfigurationError)) throw error;
+      this.status = { status: "not_configured", reason: error.message };
+      this.logger.warn(`Indexing is off: ${error.message}`);
+      return;
+    }
+    this.lifecycle = this.run(config);
+  }
+
+  async beforeApplicationShutdown() {
+    this.stopping.abort();
+    // The Temporal runtime also handles the signal and may be ahead
+    if (this.worker?.getState() === "RUNNING") this.worker.shutdown();
+    await this.lifecycle;
+  }
+
+  private async run(config: IndexingConfig) {
+    const { signal } = this.stopping;
+    let started: Awaited<ReturnType<typeof this.start>> | undefined;
+    for (let wait = 1_000; !started; wait = Math.min(wait * 2, MAX_RETRY_MS)) {
+      if (signal.aborted) {
+        this.status = { status: "stopped" };
+        return;
+      }
+      try {
+        started = await this.start(config);
+      } catch (error) {
+        this.logger.warn(`Indexing retries in ${wait} ms: ${String(error)}`);
+        await delay(wait, undefined, { signal }).catch(() => {});
+      }
+    }
+
+    const { connection, worker } = started;
+    this.worker = worker;
+    const running = worker.run();
+    // Only a worker that ran and stopped releases its connection
+    if (signal.aborted) worker.shutdown();
+    this.status = { status: "running" };
+    this.logger.log("Indexing is running");
+    try {
+      await running;
+      this.status = { status: "stopped" };
+    } catch (error) {
+      this.status = { status: "failed" };
+      this.logger.error(`The search worker died: ${String(error)}`);
+      if (!signal.aborted) this.reportDeath();
+    } finally {
+      await connection.close().catch((error: unknown) => {
+        this.logger.warn(`Temporal connection: ${String(error)}`);
+      });
+    }
+  }
+
+  /** The worker is created after its profile, which every embedding refers to */
+  private async start(config: IndexingConfig) {
+    this.status = { status: "retrying", reason: "profile_unavailable" };
+    await this.prisma.embeddingProfile.findUniqueOrThrow({
+      where: { id: config.profileId },
+      select: { id: true },
+    });
+    this.status = { status: "retrying", reason: "temporal_unavailable" };
+    const connection = await NativeConnection.connect({
+      address: config.address,
+    });
+    try {
+      const worker = await Worker.create({
+        connection,
+        namespace: config.namespace,
+        taskQueue: "search",
+        workflowsPath: join(__dirname, "../../workflows"),
+        activities: searchActivities(
+          this.prisma,
+          new S3StagingStore(config.storage),
+          config.profileId,
+          config.originHosts,
+        ),
+        maxConcurrentActivityTaskExecutions: 10,
+        shutdownGraceTime: "30s",
+      });
+      return { connection, worker };
+    } catch (error) {
+      await connection.close().catch(() => {});
+      throw error;
+    }
+  }
+}
