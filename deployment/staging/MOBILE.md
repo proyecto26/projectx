@@ -22,14 +22,15 @@ docker compose -f compose.mobile-staging.yml exec search curl -s http://localhos
 
 `indexing.status` must be `running` with no `reason`. Search finds the embedding profile itself. Set the optional `SEARCH_PROFILE_ID` only when it reports `profile_ambiguous`. Restarting Temporal erases its state. Search creates its schedules again within a minute and resumes the unfinished images, see [Losing Temporal](../../docs/ai/search/SEARCH_WORKFLOWS.md#losing-temporal).
 
-Count the products with a current embedding, 117 with the current fixture:
+Count the products with a current embedding, 117 with the current fixture. Each registered profile has its own row:
 
 ```sh
 docker compose -f compose.mobile-staging.yml exec db psql -U projectx -d projectx -c "
-SELECT count(*) FROM product p
+SELECT e.profile_id, count(*) FROM product p
 JOIN product_asset l ON l.product_id = p.id AND l.role = 'thumbnail' AND l.source_image_url = p.image_url
 JOIN asset a ON a.id = l.asset_id AND a.status = 'embedded' AND a.deleted_at IS NULL
-JOIN asset_embedding e ON e.asset_id = a.id AND e.ingest_generation = a.ingest_generation"
+JOIN asset_embedding e ON e.asset_id = a.id AND e.ingest_generation = a.ingest_generation
+GROUP BY e.profile_id"
 ```
 
 ## Stop and test
