@@ -1,0 +1,338 @@
+// Build web first, then run node --test apps/web/checkout-session.test.mjs.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+import test from "node:test";
+import { chromium, webkit } from "playwright";
+import { createCookieSessionStorage } from "react-router";
+
+const buyer = { id: 1, email: "buyer@example.test" };
+const secret = randomUUID();
+
+async function startWeb(t, api) {
+  const web = spawn(
+    process.execPath,
+    ["node_modules/@react-router/serve/bin.cjs", "build/server/index.js"],
+    {
+      cwd: import.meta.dirname,
+      stdio: ["ignore", "pipe", "inherit"],
+      env: {
+        HOST: "127.0.0.1",
+        NODE_ENV: "development",
+        ENVIRONMENT: "development",
+        SESSION_SECRET: secret,
+        AUTH_API_URL: api,
+        ORDER_API_URL: api,
+        PRODUCT_API_URL: api,
+        STRIPE_PUBLISHABLE_KEY: "pk_test_disabled",
+      },
+    },
+  );
+  t.after(() => {
+    web.kill();
+  });
+  const lines = createInterface({ input: web.stdout });
+  for await (const line of lines) {
+    const port = line.match(
+      /\[react-router-serve\] http:\/\/localhost:(\d+)/,
+    )?.[1];
+    if (port) {
+      web.stdout.resume();
+      return `http://127.0.0.1:${port}`;
+    }
+  }
+  throw new Error("Could not start the built web app");
+}
+
+// Exercise the real route, session cookie, cart and workflow client. Only the
+// API responses are fixtures. No Stripe or email calls leave this process.
+test("checkout session recovery", { timeout: 120000 }, async (t) => {
+  let scenario;
+  const server = createServer(async (req, res) => {
+    const send = (status, body = {}) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "authorization, content-type",
+    );
+    if (req.method === "OPTIONS") return send(200);
+    const { kind, ref } = scenario;
+    const renewed = req.headers.authorization === "Bearer renewed";
+    if (req.url === "/auth/login") return send(200);
+    if (req.url === "/auth/verify-code")
+      return send(200, { accessToken: "renewed", user: buyer });
+    const state = { orderId: 17, status: "Pending", clientSecret: "fixture" };
+    if (req.url === `/order/status/${ref}`) {
+      scenario.lookups++;
+      if (kind === "lookup 401" && !renewed) return send(401);
+      if (kind === "lookup 503") return send(503);
+      if (!scenario.exists) return send(404);
+      return send(200, state);
+    }
+    if (req.url === "/order" && req.method === "POST") {
+      let raw = "";
+      for await (const part of req) raw += part;
+      scenario.requests.push(JSON.parse(raw));
+      if (kind.startsWith("retry") && scenario.requests.length === 1) {
+        scenario.exists = kind === "retry existing";
+        if (scenario.exists) scenario.created++;
+        return send(500);
+      }
+      if (kind === "start 401" && !renewed) return send(401);
+      scenario.created++;
+      scenario.exists = true;
+      return send(201, {
+        orderId: 17,
+        referenceId: ref,
+        clientSecret: "fixture",
+      });
+    }
+    if (req.url === `/order/stream/${ref}`) {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      // The Order API sends an initial snapshot. A heartbeat alone would
+      // trigger fallback polling when a receipt reload closes the stream.
+      res.write(`data: ${JSON.stringify({ type: "state", state })}\n\n`);
+      return;
+    }
+    if (req.url === "/order/summary/17") {
+      if (kind === "summary 401" && !renewed) return send(401);
+      if (kind === "summary 503") return send(503);
+      return send(200, {
+        id: 17,
+        referenceId: ref,
+        status: "Confirmed",
+        items: [],
+        subtotal: 22,
+        shippingCost: 10,
+        totalPrice: 32,
+      });
+    }
+    return send(503);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const api = `http://127.0.0.1:${server.address().port}`;
+  const origin = await startWeb(t, api);
+  const engine = process.env.CHECKOUT_BROWSER ?? "chromium";
+  assert.ok(engine === "chromium" || engine === "webkit");
+  const browser = await (engine === "webkit" ? webkit : chromium).launch({
+    executablePath:
+      process.env[`PLAYWRIGHT_${engine.toUpperCase()}_EXECUTABLE_PATH`],
+  });
+  t.after(() => browser.close());
+  const storage = createCookieSessionStorage({
+    cookie: { name: "__auth", secrets: [secret] },
+  });
+  const session = await storage.getSession();
+  session.set("accessToken", "original");
+  session.set("user", buyer);
+  const cookie = (await storage.commitSession(session))
+    .split(";")[0]
+    .slice("__auth=".length);
+
+  for (const width of [390, 1440]) {
+    for (const kind of [
+      "changed reference",
+      "retry existing",
+      "retry missing",
+      "guest",
+      "lookup 401",
+      "start 401",
+      "summary 401",
+      "missing",
+      "empty",
+      "lookup 503",
+      "summary 503",
+    ]) {
+      await t.test(`${width}px ${kind}`, async (run) => {
+        const ref = randomUUID();
+        const existing = kind.startsWith("summary");
+        const hasCart = !existing && kind !== "empty";
+        scenario = {
+          ref,
+          kind,
+          exists: existing,
+          requests: [],
+          created: 0,
+          lookups: 0,
+        };
+        const page = await browser.newPage({
+          viewport: { width, height: 844 },
+          isMobile: width === 390,
+          hasTouch: width === 390,
+        });
+        const errors = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        run.after(async () => {
+          await page.context().close();
+          assert.deepEqual(errors, []);
+        });
+        page.setDefaultTimeout(8000);
+        await page.route("**/*", (route) =>
+          [origin, api].includes(new URL(route.request().url()).origin)
+            ? route.continue()
+            : route.abort(),
+        );
+        if (kind !== "guest")
+          await page
+            .context()
+            .addCookies([
+              { name: "__auth", url: origin, value: cookie, httpOnly: true },
+            ]);
+        if (hasCart)
+          await page.addInitScript(() => {
+            const key = "react-use-cart-shopping-cart";
+            if (sessionStorage.getItem("cart-seeded")) return;
+            sessionStorage.setItem("cart-seeded", "true");
+            if (!localStorage.getItem(key))
+              localStorage.setItem(
+                key,
+                JSON.stringify({
+                  id: "shopping-cart",
+                  items: [
+                    {
+                      id: "117",
+                      price: 22,
+                      name: "Glass marble",
+                      quantity: 1,
+                      itemTotal: 22,
+                    },
+                  ],
+                  isEmpty: false,
+                  totalItems: 1,
+                  totalUniqueItems: 1,
+                  cartTotal: 22,
+                }),
+              );
+          });
+        const cart = () =>
+          page.evaluate(
+            () =>
+              JSON.parse(localStorage.getItem("react-use-cart-shopping-cart"))
+                .items,
+          );
+        if (kind === "changed reference") {
+          const previous = randomUUID();
+          let release;
+          const pending = new Promise((resolve) => {
+            release = resolve;
+          });
+          await page.route(`${api}/order/status/${previous}`, async (route) => {
+            if (route.request().method() === "OPTIONS") return route.fallback();
+            await pending;
+            await route.fulfill({
+              status: 404,
+              headers: { "Access-Control-Allow-Origin": origin },
+              json: {},
+            });
+          });
+          const started = page.waitForRequest(
+            (req) =>
+              req.url() === `${api}/order/status/${previous}` &&
+              req.method() === "GET",
+          );
+          await page.goto(`${origin}/checkout/${previous}`, {
+            waitUntil: "domcontentloaded",
+          });
+          await started;
+          const nextLookup = page.waitForRequest(
+            (req) =>
+              req.url() === `${api}/order/status/${ref}` &&
+              req.method() === "GET",
+          );
+          await page.evaluate((next) => {
+            return window.__reactRouterDataRouter.navigate(`/checkout/${next}`);
+          }, ref);
+          await nextLookup;
+          release();
+        } else
+          await page.goto(`${origin}/checkout/${ref}`, {
+            waitUntil: "domcontentloaded",
+          });
+        if (kind.startsWith("retry")) {
+          await page
+            .getByRole("heading", { name: "Checkout unavailable" })
+            .waitFor();
+          assert.equal((await cart()).length, 1);
+          await page
+            .locator("header button.btn-circle")
+            .filter({ hasText: "1" })
+            .click();
+          await page
+            .getByRole("button", { name: "Proceed to Checkout" })
+            .click();
+        }
+        if (kind.endsWith("401")) {
+          const signIn = page.getByRole("button", {
+            name: "Sign in to continue",
+          });
+          await signIn.waitFor();
+          assert.equal(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth - innerWidth,
+            ),
+            0,
+          );
+          assert.equal(scenario.created, 0);
+          if (hasCart) assert.equal((await cart()).length, 1);
+          const invalid = await page.request.post(page.url(), {
+            form: { intent: "sign-in", csrf: "invalid" },
+          });
+          assert.equal(invalid.status(), 403);
+          await signIn.click();
+        }
+        if (kind === "guest" || kind.endsWith("401")) {
+          await page.waitForURL(`${origin}/login?checkout=${ref}`);
+          assert.ok(
+            !(await page.context().cookies()).some((c) => c.name === "__auth"),
+          );
+          if (hasCart) assert.equal((await cart()).length, 1);
+          await page.waitForLoadState("networkidle");
+          await page.locator("input[name=email]").fill(buyer.email);
+          await page.getByRole("button", { name: "Send Login Code" }).click();
+          await page
+            .locator("input[type=number]")
+            .first()
+            .pressSequentially("123456");
+        }
+        if (kind === "empty" || kind.endsWith("503")) {
+          await page
+            .getByRole("heading", { name: "Checkout unavailable" })
+            .waitFor();
+          assert.equal(scenario.requests.length, 0);
+          if (hasCart) assert.equal((await cart()).length, 1);
+          return;
+        }
+        await page.waitForURL(`${origin}/order/17/summary`);
+        if (kind.startsWith("retry")) assert.equal(scenario.lookups, 2);
+        // Let route discovery finish before interrupting the document in WebKit.
+        await page.getByRole("heading", { name: "Order confirmed" }).waitFor();
+        await page.reload();
+        await page.getByRole("heading", { name: "Order confirmed" }).waitFor();
+        assert.equal(scenario.created, existing ? 0 : 1);
+        assert.equal(
+          scenario.requests.length,
+          existing
+            ? 0
+            : kind === "start 401" || kind === "retry missing"
+              ? 2
+              : 1,
+        );
+        for (const body of scenario.requests) {
+          assert.equal(body.referenceId, ref);
+          assert.deepEqual(body.items, [{ productId: 117, quantity: 1 }]);
+        }
+      });
+    }
+  }
+});

@@ -28,9 +28,10 @@ export default [
     route("product/:id", "./routes/product.$id.tsx"),
 
     // Orders
+    route("orders", "./routes/order/history.tsx"),
     ...prefix("order/:orderId", [
       route("detail", "./routes/order/detail.tsx"),
-      route("history", "./routes/order/history.tsx"),
+      route("history", "./routes/order/legacy-history.ts"),
       route("summary", "./routes/order/summary.tsx"),
       route("confirmation", "./routes/order/confirmation.tsx"),
     ]),

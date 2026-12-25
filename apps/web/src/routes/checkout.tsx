@@ -1,8 +1,20 @@
+import { WorkflowClientError } from "@proyecto26/temporal-workflow-client";
 import { useEffect, useRef, useState } from "react";
-import type { MetaFunction } from "react-router";
+import {
+  Form,
+  isRouteErrorResponse,
+  type MetaFunction,
+  redirectDocument,
+  useLocation,
+  useRouteError,
+} from "react-router";
 import { useCart } from "react-use-cart";
+import { useAuthenticityToken } from "remix-utils/csrf/react";
 import invariant from "tiny-invariant";
-import { CheckoutPage } from "../pages/CheckoutPage";
+import { getAuthSession } from "@/cookies/auth.server";
+import { csrf } from "@/cookies/session.server";
+import { CheckoutPage, CheckoutUnavailable } from "../pages/CheckoutPage";
+import expiredCheckoutStyles from "../pages/expired-checkout.css?url";
 
 import { type OrderWorkflowInput, useOrderWorkflow } from "../providers";
 import type { Route } from "./+types/checkout";
@@ -20,21 +32,81 @@ export const meta: MetaFunction = () => {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const loader = async ({ params }: Route.LoaderArgs) => {
+export const loader = async ({ params, request }: Route.LoaderArgs) => {
   invariant(params?.referenceId, "referenceId is required");
   const { referenceId } = params;
   // It ends up in authenticated requests to the API
   if (!UUID_PATTERN.test(referenceId)) {
     throw new Response("Order not found", { status: 404 });
   }
+  const session = await getAuthSession(request);
+  if (!session.getAuthAccessToken())
+    throw redirectDocument(`/login?checkout=${referenceId}`);
   return {
     referenceId,
   };
 };
 
+// Clear the expired identity before login so cached workflows from the old
+// session cannot resume while the buyer requests a new code.
+export async function action({ request, params }: Route.ActionArgs) {
+  const { referenceId } = params;
+  if (!UUID_PATTERN.test(referenceId))
+    throw new Response(null, { status: 404 });
+  const form = await request.formData();
+  if (request.method !== "POST" || form.get("intent") !== "sign-in")
+    throw new Response(null, { status: 400 });
+  try {
+    await csrf.validate(form, request.headers);
+  } catch {
+    throw new Response(null, { status: 403 });
+  }
+  const session = await getAuthSession(request);
+  return redirectDocument(`/login?checkout=${referenceId}`, {
+    status: 303,
+    headers: { "Set-Cookie": await session.destroySession() },
+  });
+}
+
+function ExpiredCheckout() {
+  const token = useAuthenticityToken();
+  return (
+    <section role="alert" className="mx-auto max-w-lg space-y-4 px-4 py-12">
+      <link rel="stylesheet" href={expiredCheckoutStyles} />
+      <h1 className="font-bold text-2xl">Your session expired</h1>
+      <p>Sign in with the same account to return to this checkout.</p>
+      <Form method="post">
+        <input type="hidden" name="csrf" value={token} />
+        <button
+          className="btn btn-primary min-h-11"
+          name="intent"
+          value="sign-in"
+          type="submit"
+        >
+          Sign in to continue
+        </button>
+      </Form>
+    </section>
+  );
+}
+
+// A failed summary fetch belongs to the active checkout route.
+export function ErrorBoundary() {
+  const error = useRouteError();
+  if (isRouteErrorResponse(error) && error.status === 401) {
+    return <ExpiredCheckout />;
+  }
+  return <CheckoutUnavailable />;
+}
+
 export default function Checkout({ loaderData }: Route.ComponentProps) {
+  const { key } = useLocation();
+  return <CheckoutAttempt key={key} referenceId={loaderData.referenceId} />;
+}
+
+// Scope lookup results and start guards to one navigation, including retries.
+function CheckoutAttempt({ referenceId }: { referenceId: string }) {
   const { items, emptyCart } = useCart();
-  const { referenceId } = loaderData;
   // Get the workflow running for this order with that referenceId
   const workflow = useOrderWorkflow(referenceId);
   const hasOrder = !!(workflow.state || workflow.result);
@@ -51,7 +123,9 @@ export default function Checkout({ loaderData }: Route.ComponentProps) {
   useEffect(() => {
     if (!workflow.isHydrated || findStartedRef.current) return;
     findStartedRef.current = true;
-    if (hasOrder || workflow.status !== "idle") {
+    if (!hasOrder && workflow.status === "error") {
+      workflow.clearError();
+    } else if (hasOrder || workflow.status !== "idle") {
       setLookup("found");
       return;
     }
@@ -87,9 +161,18 @@ export default function Checkout({ loaderData }: Route.ComponentProps) {
     if (isOrderCreated) emptyCart();
   }, [isOrderCreated, emptyCart]);
 
+  const error = workflow.error ?? lookupError;
+  if (
+    [error, workflow.cancelOrder.error].some(
+      (cause) => cause instanceof WorkflowClientError && cause.status === 401,
+    )
+  ) {
+    return <ExpiredCheckout />;
+  }
+
   return (
     <CheckoutPage
-      error={workflow.error ?? lookupError}
+      error={error}
       isLoading={
         !workflow.isHydrated ||
         workflow.status === "starting" ||
