@@ -67,7 +67,7 @@ v1 scope:
 ## Storage
 
 - Prefixes: `staging/<uuid>` (private; app deletes on publish or terminal failure, 7-day lifecycle rule as backstop), `assets/<asset id>-<generation>-<sha256>.<ext>` (anonymous read). Uploads and URL downloads go to staging; validation (type sniffing, size, decode) and hashing happen there; publish = server-side copy to `assets/`, then delete staging. Terminal validation failures delete the staging object; transient failures keep it for repair.
-- Query images (search by image) are temporary and never indexed: stored under `query/`, tracked in a `query_upload` row (key, expires_at = now + 1 h). Requests check `expires_at` before using one; a scheduled cleanup every 10 minutes deletes expired objects and rows. Store lifecycle rules (days) on `query/` and `staging/` are only a backstop, so retention doesn't depend on the store. "Add to dataset" is a separate, explicit action that runs ingestion.
+- Query images (search by image) are never stored or indexed (decided 2026-12-25): search keeps the upload in memory, sends it to `embed-image` and drops it. The session holds the ranking, so later pages don't need the image, only a digest of it in `query_hash`. The `query/` prefix and the `query_upload` table are unused. Store lifecycle rules (days) on `staging/` are only a backstop, so retention doesn't depend on the store. "Add to dataset" is a separate, explicit action that runs ingestion.
 - Env: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (compose refuses to start without the credentials, so RustFS never falls back to its default ones). `storage-setup` (AWS CLI) creates the bucket, a bucket policy with anonymous `s3:GetObject` on `assets/*` only, and lifecycle rules: `staging/` 7 days, `query/` 1 day. Verified: `assets/` 200 anonymously, `staging/` and `query/` 403, setup idempotent.
 
 ## Temporal payload boundaries
@@ -85,7 +85,7 @@ The model runs in TypeScript with `@huggingface/transformers` (ONNX, CPU); no Py
 - `embed-text`: text-only session, 2 threads, `POST /embed/text` for text queries. Nothing else runs there, so text latency doesn't depend on image work (measured p95 133 ms with image inference saturating 4 threads on the dev laptop; 83 ms with 2).
 - `embed-image`: vision + text session, 4 threads, one inference at a time under a priority permit: image and mixed queries (`POST /embed/image`) > `embeddings-interactive` > `embeddings-bulk`, granted per item, starvation-bounded, cancellable, with heartbeats while waiting. Two activity-only `@temporalio/worker` workers in the process.
 
-Gate: text query p95 under 150 ms end to end with ingestion running, re-measured on the deploy target. Fallback: fewer image threads, then bulk ingestion only in `BULK_INGESTION_WINDOW`; the one-minute indexing promise then holds for interactive ingestion only. Image queries take ~7–12 s on CPU (a loading state in the UI, 20 s timeout). One image lane embeds ~0.17–0.35 images/s, so the 100k backfill (deferred) is a long, resumable background job.
+Gate: text query p95 under 150 ms end to end with ingestion running, re-measured on the deploy target. Fallback: fewer image threads, then bulk ingestion only in `BULK_INGESTION_WINDOW`; the one-minute indexing promise then holds for interactive ingestion only. Image queries take ~7–12 s on CPU (a loading state in the UI). `embed-image` gives up after 20 s and search after 30 s, see [Semantic search](#semantic-search). One image lane embeds ~0.17–0.35 images/s, so the 100k backfill (deferred) is a long, resumable background job.
 
 Degraded modes, explicit in the response (`mode`, `degraded`):
 - Text-only or mixed query and `embed-text` / `embed-image` unavailable: lexical-only ranking (lexical branch alone), `mode: lexical`, `degraded: true`. The session stores that ranking, so later pages stay consistent; a new search tries inference again.
@@ -119,7 +119,7 @@ Eligibility (product `status = 'Available'`, category, license, colors, `min_sim
 ## Product search contract (marketplace)
 
 - Ownership: a new `apps/search` (NestJS) owns asset/asset_embedding/profile and the S3 bucket. The product service stays the source of truth for products, prices and availability.
-- `POST /search/products` returns `ProductSearchResponseDto`; the request, limits and error codes are under [HTTP API](#http-api). It does not reuse `ProductListResponseDto`, whose `total` is exact.
+- `POST /search/products` and the vector endpoints return `ProductSearchResponseDto`; the request, limits and error codes are under [HTTP API](#http-api). It does not reuse `ProductListResponseDto`, whose `total` is exact.
 - Pagination reads from a search session: the first request computes the full ranked list (at most 200 products) once and stores it in `search_session` (TTL 15 min); later pages slice that stored list, so ranking never changes between pages and nothing is skipped or duplicated, whatever happens to inference in between. A list that fits in its first page is not stored. Each insert deletes up to 100 expired sessions, so there is no cleanup schedule. An expired session returns `410 { code: "SEARCH_EXPIRED" }` and the UI re-runs the search. Each page revalidates its slice: a result scored on its thumbnail is kept only if the asset still has the stored `ingest_generation`, is `embedded` and not deleted, is still the product's thumbnail, and the product is still available (lexical-only results check only the product). Dropped results are counted in `removedSinceSearch`; the order of the remaining ones is unchanged, so a stale score is never shown next to new content. Product rows (price, availability) are read fresh for each page.
 - Thumbnails: results render the product's own `imageUrl`. The MVP catalog pins its images to dataset revisions, so that URL shows the bytes that were scored. Serving the stored thumbnail, and refreshing bytes that change behind the same URL, are deferred (2026-12-25).
 - Search results use "load more" (cursor) in the UI; numbered pages with an exact total stay for plain browsing on `/product`. It searches only assets linked through `product_asset` (see Search queries). `totalEstimate` is the session's list length, capped at 200 with `totalIsCapped`.
@@ -143,7 +143,7 @@ Internal network only: no authentication, no CORS origins and no per-address rat
 | `suggest` | boolean | search as you type: no session, so `cursor` is always null |
 | `cursor` | string | the next page; send it alone or with `limit` |
 
-The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cursor` (null on the last page), `totalEstimate`, `totalIsCapped`, `mode`, `degraded`, `partial`, `removedSinceSearch` and `timings { embedMs, queryMs }`. A page can hold fewer products than `limit`, even none, and still have a next one: only `cursor` says where the list ends. `mode` is `lexical` until query vectors arrive.
+The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cursor` (null on the last page), `totalEstimate`, `totalIsCapped`, `mode`, `degraded`, `partial`, `removedSinceSearch` and `timings { embedMs, queryMs }`. A page can hold fewer products than `limit`, even none, and still have a next one: only `cursor` says where the list ends. `mode` is `lexical`, `hybrid` or `vector`, and `degraded` is true on every page of a text search that ran without its query vector.
 
 | Status | `code` | Meaning |
 |---|---|---|
@@ -152,6 +152,34 @@ The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cu
 | 400 | `INVALID_CURSOR` | not a cursor of this service |
 | 410 | `SEARCH_EXPIRED` | run the search again |
 | 503 | `SEARCH_UNAVAILABLE` | the database failed or took more than five seconds |
+
+#### Semantic search
+
+`SEARCH_SEMANTIC_ENABLED=true` turns on everything in this section. It is `false` by default: every search is lexical, no query reaches the embedding services and the two endpoints below answer a plain `404` without `code`. Only the staging stack sets it, for evaluation, because the activation gates (loaded latency on the deploy target, the retrieval gate) are open. It needs `EMBED_TEXT_URL` and `EMBED_IMAGE_URL`, and the process stops without them.
+
+- Text: `POST /search/products` is the same request. Search asks `embed-text` for the query vector, waits at most one second and answers `mode: "hybrid"`. Without a vector the answer is `mode: "lexical"`, `degraded: true`. `suggest` never asks for one.
+- Image: `POST /search/products/image`, `multipart/form-data` with one `image` file and an optional `options` text field, the JSON of `{ categories, minPrice, maxPrice, limit }` with the limits of the table above. The image is a still JPEG, PNG or WebP of at most 10 MiB and 40 million pixels, checked by its content. `mode` is `vector`.
+- Similar products: `POST /search/products/:id/similar` with the same options as an optional JSON body. It ranks by the stored embedding of the product, without inference, and leaves the product out. `mode` is `vector`.
+
+Both return the response of a text search. Its `cursor` goes to `POST /search/products`, which also answers their later pages.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 400 | `INVALID_SEARCH` | no image, or the fields don't work together |
+| 404 | `PRODUCT_NOT_FOUND` | no product has this ID |
+| 409 | `PRODUCT_NOT_INDEXED` | the product has no image, or it isn't embedded yet |
+| 413 | `IMAGE_TOO_LARGE` | too many bytes or pixels |
+| 415 | `UNSUPPORTED_IMAGE` | another format, or an animated one |
+| 422 | `INVALID_IMAGE` | the image can't be read |
+| 503 | `SEARCH_UNAVAILABLE` | also when `embed-image` is away, busy or runs another profile |
+
+A vector is only compared with embeddings of its own profile. Search finds that profile as [the indexer does](SEARCH_WORKFLOWS.md#embedding-profile) and rejects a query vector of another one, which degrades a text search and answers `503` for an image. An ambiguous profile does the same, and `503` for similar products.
+
+Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. A useful threshold, one for text and another for images, needs the labelled set of step 7.
+
+While the catalog is being indexed, vectors only find the products already embedded; a text search still finds the others by their words. Image queries go before indexing, one inference at a time, but wait for the one that is running. `embed-image` answers nothing during an inference, so its 20 seconds start up to one inference late, and search waits 30 seconds for its answer. Allow a little more in the client. Each request opens its own connection, because the service closes idle ones when an inference ends, also with a request waiting.
+
+Measured with the staging limits (`embed-text` 1 CPU, `embed-image` 2 CPUs, all services on the same 4 cores of a laptop) while indexing: text searches took 91 ms p50 and 111 ms p95 over HTTP (670 requests, none degraded). Image searches took 7.3 to 15.1 seconds one at a time (17 of 17 answered, a 4.8 MB photo included). Of four at once, two were answered and two got `503` after 29 seconds. Without indexing an image takes 7.5 seconds.
 
 When the client closes the connection, the service skips the remaining queries and the session. A statement already running ends on its own or at its timeout.
 
@@ -270,7 +298,8 @@ The no-match query leaves the least room for inference and HTTP within the 300 m
 
 - [x] 5.1 Define how the API returns the scored thumbnail and revalidates its link before implementation
 - [x] 5.2a `POST /search/products` for text queries: lexical ranking, price range, sessions, suggestions
-- [ ] 5.2b Query vectors, image queries, asset search, `coverage`, scrape with SSRF tests
+- [x] 5.2b Query vectors, image queries and similar products behind `SEARCH_SEMANTIC_ENABLED`; activation waits for 7.1 and the loaded latency on the deploy target
+- [ ] 5.2c Text with an image, asset search, `coverage`, scrape with SSRF tests
 
 ### 6. UI
 
