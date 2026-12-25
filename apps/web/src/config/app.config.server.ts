@@ -22,3 +22,5 @@ export const productAPIUrl = getRequiredServerEnvVar(
   "PRODUCT_API_URL",
   "http://localhost:8083",
 );
+/** Optional: without it, text searches use the product service */
+export const searchAPIUrl = process.env.SEARCH_API_URL;

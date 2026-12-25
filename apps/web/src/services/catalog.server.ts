@@ -1,0 +1,137 @@
+import {
+  type ProductSearchResponseDto,
+  SEARCH_QUERY_MAX_LENGTH,
+  type SearchProductsDto,
+} from "@projectx/models";
+import axios, { isAxiosError } from "axios";
+import { productAPIUrl, searchAPIUrl } from "@/config/app.config.server";
+import type { CatalogPage, SearchPage } from "@/types/catalog";
+
+const PAGE_SIZE = 12;
+/** The search service gives up on a statement after five seconds */
+const SEARCH_TIMEOUT_MS = 6000;
+/** Shorter on the first page, because its fallback still has to answer */
+const FIRST_PAGE_TIMEOUT_MS = 3000;
+
+export type CatalogFilters = { category?: string; search?: string };
+
+/** What a catalog URL asks for. Without `search` it's plain browsing. */
+export function readCatalogFilters({ searchParams }: URL): CatalogFilters {
+  const search = searchParams
+    .get("search")
+    ?.replaceAll("\0", "")
+    .trim()
+    .slice(0, SEARCH_QUERY_MAX_LENGTH);
+  return {
+    category: searchParams.get("category") || undefined,
+    search: search || undefined,
+  };
+}
+
+export function readPageNumber({ searchParams }: URL): number {
+  const page = Number(searchParams.get("page") ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100000)
+    throw new Response(null, { status: 400 });
+  return page;
+}
+
+export async function browseProducts(
+  filters: CatalogFilters,
+  page: number,
+  signal: AbortSignal,
+): Promise<CatalogPage> {
+  const { data } = await axios.get<CatalogPage>(`${productAPIUrl}/product`, {
+    params: { ...filters, page, limit: PAGE_SIZE },
+    timeout: 5000,
+    signal,
+  });
+  return data;
+}
+
+async function requestSearch(
+  body: SearchProductsDto,
+  timeout: number,
+  signal: AbortSignal,
+): Promise<SearchPage> {
+  const { data } = await axios.post<ProductSearchResponseDto>(
+    `${searchAPIUrl}/search/products`,
+    body,
+    { timeout, signal },
+  );
+  return {
+    products: data.products,
+    total: data.totalEstimate,
+    totalIsCapped: data.totalIsCapped,
+    degraded: data.degraded,
+    next: data.cursor ? { cursor: data.cursor } : null,
+  };
+}
+
+/** Matches the words as written, newest first: no ranking and no typos */
+export async function searchFallback(
+  filters: CatalogFilters,
+  page: number,
+  signal: AbortSignal,
+): Promise<SearchPage> {
+  const { products, total } = await browseProducts(filters, page, signal);
+  return {
+    products,
+    total,
+    totalIsCapped: false,
+    degraded: true,
+    next:
+      products.length && page * PAGE_SIZE < total ? { page: page + 1 } : null,
+  };
+}
+
+/** First page of a text search. An outage of the service only degrades it. */
+export async function searchProducts(
+  filters: CatalogFilters,
+  signal: AbortSignal,
+  suggest = false,
+): Promise<SearchPage> {
+  if (searchAPIUrl) {
+    const { search, category } = filters;
+    try {
+      return await requestSearch(
+        {
+          q: search,
+          ...(category && { categories: [category] }),
+          ...(suggest && { suggest }),
+        },
+        FIRST_PAGE_TIMEOUT_MS,
+        signal,
+      );
+    } catch (error) {
+      if (signal.aborted) throw error;
+      console.error(
+        "Search service error, using the product service:",
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+  return searchFallback(filters, 1, signal);
+}
+
+/** Browsers may cache a 410 unless told otherwise */
+const searchExpired = () =>
+  new Response(null, { status: 410, headers: { "Cache-Control": "no-store" } });
+
+/**
+ * Next page of a search. A cursor only means something to the search service,
+ * so there is no fallback: 410 asks for a new search, 502 for a retry.
+ */
+export async function searchNextPage(
+  cursor: string,
+  signal: AbortSignal,
+): Promise<SearchPage> {
+  if (!searchAPIUrl) throw searchExpired();
+  try {
+    return await requestSearch({ cursor }, SEARCH_TIMEOUT_MS, signal);
+  } catch (error) {
+    const status = isAxiosError(error) ? error.response?.status : undefined;
+    // 400 is a cursor signed with another secret
+    if (status === 410 || status === 400) throw searchExpired();
+    throw new Response(null, { status: 502 });
+  }
+}

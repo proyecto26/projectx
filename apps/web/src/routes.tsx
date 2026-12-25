@@ -8,6 +8,7 @@ import {
 
 export default [
   route("catalog-page", "./routes/catalog-page.ts"),
+  route("catalog-search", "./routes/catalog-search.ts"),
   layout("./routes/layouts/auth-layout.tsx", [
     route("login", "./routes/login.tsx"),
   ]),
