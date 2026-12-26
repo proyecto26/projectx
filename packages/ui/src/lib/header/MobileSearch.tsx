@@ -1,5 +1,6 @@
 import { Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Form, Link, useMatch, useSearchParams } from "react-router";
 import { PhotoSearchButton } from "./PhotoSearchButton";
 
@@ -16,14 +17,16 @@ async function catalogMatches(params: URLSearchParams, signal: AbortSignal) {
 
 export function MobileSearch({
   compact = false,
+  desktop = false,
   placeholder = "Search products",
   lookup = catalogMatches,
 }: {
   compact?: boolean;
+  desktop?: boolean;
   placeholder?: string;
   lookup?: typeof catalogMatches;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const [params] = useSearchParams();
@@ -35,17 +38,40 @@ export function MobileSearch({
   const [matches, setMatches] = useState<Match[] | "error" | null>(null);
   const query = value.trim();
 
+  const dismiss = useCallback(() => {
+    flushSync(() => setOpen(false));
+    trigger.current?.focus({ preventScroll: true });
+  }, []);
+
   useEffect(() => {
     if (!open) return;
-    const modal = dialog.current;
-    const desktop = window.matchMedia("(min-width: 48rem)");
-    const close = () => modal?.close();
-    desktop.addEventListener("change", close);
-    return () => {
-      desktop.removeEventListener("change", close);
-      close();
+    const header = trigger.current?.closest("header");
+    const content = header?.parentElement?.querySelectorAll<HTMLElement>(
+      ":scope > :is(main, footer):not([inert])",
+    );
+    content?.forEach((node) => {
+      node.inert = true;
+    });
+    const media = window.matchMedia("(min-width: 48rem)");
+    const resize = () => {
+      if (!desktop && media.matches) setOpen(false);
     };
-  }, [open]);
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        dismiss();
+      }
+    };
+    document.addEventListener("keydown", handleEscape);
+    media.addEventListener("change", resize);
+    return () => {
+      content?.forEach((node) => {
+        node.inert = false;
+      });
+      document.removeEventListener("keydown", handleEscape);
+      media.removeEventListener("change", resize);
+    };
+  }, [open, desktop, dismiss]);
 
   useEffect(() => {
     if (!open || !query) return;
@@ -72,128 +98,114 @@ export function MobileSearch({
         type="button"
         ref={trigger}
         aria-label="Open search"
-        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={panelId}
         onClick={() => {
+          if (open) return dismiss();
           setValue(initial);
           setMatches(null);
-          setOpen(true);
-          dialog.current?.showModal();
+          flushSync(() => setOpen(true));
           field.current?.focus({ preventScroll: true });
         }}
         className={
           compact
-            ? "grid size-11 place-items-center rounded-full hover:bg-(--muted) md:hidden"
-            : "order-last flex h-11 w-full items-center gap-2 rounded-xl border border-(--input-border) bg-(--muted) px-4 text-(--muted-foreground) md:hidden"
+            ? `grid size-11 place-items-center rounded-full hover:bg-(--muted) ${desktop ? "" : "md:hidden"}`
+            : `order-last ${open ? "hidden" : "flex"} h-11 w-full items-center gap-2 rounded-xl border border-(--input-border) bg-(--muted) px-4 text-(--muted-foreground) md:hidden`
         }
       >
         <Search size={20} aria-hidden />
         {!compact && <span className="truncate">{initial || placeholder}</span>}
       </button>
-      <dialog
+      <div
+        id={panelId}
         data-mobile-search=""
-        ref={dialog}
-        aria-label="Search products"
-        onClose={() => {
-          setOpen(false);
-          trigger.current?.focus({ preventScroll: true });
-        }}
-        className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-transparent p-0 text-(--foreground) backdrop:bg-transparent"
+        hidden={!open}
+        className="absolute inset-x-0 top-full z-50 text-(--foreground)"
       >
         <button
           type="button"
           tabIndex={-1}
           aria-label="Dismiss search"
-          className="absolute inset-0 w-full touch-none"
-          onClick={() => dialog.current?.close()}
-        />
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-[calc(3.75rem+env(safe-area-inset-top))] bottom-0 bg-black/35 dark:bg-black/50"
+          className="absolute inset-x-0 top-0 h-dvh w-full touch-none bg-black/35 dark:bg-black/50"
+          onClick={dismiss}
         />
         <Form
           action="/marketplace"
           method="get"
           role="search"
-          onSubmit={() => dialog.current?.close()}
-          className="relative mt-[calc(3.75rem+env(safe-area-inset-top))] max-h-[55dvh] overflow-y-auto overscroll-contain border-(--border) border-y bg-(--background) px-4 py-3 shadow-lg"
+          onSubmit={dismiss}
+          className="relative max-h-[55dvh] overflow-y-auto overscroll-contain border-(--border) border-y bg-(--background) px-4 py-3 shadow-lg"
         >
           {category && <input type="hidden" name="category" value={category} />}
-          <div className="flex items-center gap-2">
-            <div className="flex min-w-0 flex-1 items-center rounded-xl border border-(--input-border) bg-(--muted) focus-within:ring-(--primary) focus-within:ring-2">
+          <div className="mx-auto max-w-3xl">
+            <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-center rounded-xl border border-(--input-border) bg-(--muted) focus-within:ring-(--primary) focus-within:ring-2">
+                <button
+                  type="submit"
+                  aria-label="Search"
+                  className="grid size-11 shrink-0 place-items-center text-(--primary)"
+                >
+                  <Search size={20} />
+                </button>
+                <input
+                  ref={field}
+                  value={value}
+                  onChange={(event) => {
+                    if (event.target.value.trim() !== query) setMatches(null);
+                    setValue(event.target.value);
+                  }}
+                  type="search"
+                  name="search"
+                  enterKeyHint="search"
+                  aria-label="Search products"
+                  placeholder={placeholder}
+                  className="h-11 min-w-0 flex-1 border-0 bg-transparent pr-3 text-base placeholder:text-(--muted-foreground) focus:shadow-none! focus:outline-none! focus:ring-0!"
+                />
+                <PhotoSearchButton onPick={dismiss} />
+              </div>
               <button
-                type="submit"
-                aria-label="Search"
-                className="grid size-11 shrink-0 place-items-center text-(--primary)"
+                type="button"
+                aria-label="Close search"
+                onClick={dismiss}
+                className="grid size-11 place-items-center rounded-full hover:bg-(--muted)"
               >
-                <Search size={20} />
+                <X size={22} />
               </button>
-              <input
-                ref={field}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Escape" &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault();
-                    dialog.current?.close();
-                  }
-                }}
-                value={value}
-                onChange={(event) => {
-                  if (event.target.value.trim() !== query) setMatches(null);
-                  setValue(event.target.value);
-                }}
-                type="search"
-                name="search"
-                enterKeyHint="search"
-                aria-label="Search products"
-                placeholder={placeholder}
-                className="h-11 min-w-0 flex-1 border-0 bg-transparent pr-3 text-base placeholder:text-(--muted-foreground) focus:shadow-none! focus:outline-none! focus:ring-0!"
-              />
-              <PhotoSearchButton onPick={() => dialog.current?.close()} />
             </div>
-            <button
-              type="button"
-              aria-label="Close search"
-              onClick={() => dialog.current?.close()}
-              className="grid size-11 place-items-center rounded-full hover:bg-(--muted)"
-            >
-              <X size={22} />
-            </button>
+            {query && (
+              <div className="mt-2 text-sm">
+                <output className="text-(--muted-foreground)">
+                  {matches === null
+                    ? "Searching…"
+                    : matches === "error"
+                      ? "Suggestions unavailable"
+                      : !matches.length
+                        ? "No matching products"
+                        : "Suggested products"}
+                </output>
+                {Array.isArray(matches) &&
+                  matches.map((product) => (
+                    <Link
+                      key={product.id}
+                      to={`/product/${product.id}`}
+                      onClick={dismiss}
+                      className="flex min-h-11 items-center gap-3 rounded-lg px-2 hover:bg-(--muted)"
+                    >
+                      <Search aria-hidden size={16} />
+                      <span className="truncate">{product.name}</span>
+                    </Link>
+                  ))}
+                <button
+                  type="submit"
+                  className="block min-h-11 w-full truncate border-(--border) border-t text-left font-semibold text-(--primary)"
+                >
+                  Search for “{query}”
+                </button>
+              </div>
+            )}
           </div>
-          {query && (
-            <div className="mt-2 text-sm">
-              <output className="text-(--muted-foreground)">
-                {matches === null
-                  ? "Searching…"
-                  : matches === "error"
-                    ? "Suggestions unavailable"
-                    : !matches.length
-                      ? "No matching products"
-                      : "Suggested products"}
-              </output>
-              {Array.isArray(matches) &&
-                matches.map((product) => (
-                  <Link
-                    key={product.id}
-                    to={`/product/${product.id}`}
-                    onClick={() => dialog.current?.close()}
-                    className="flex min-h-11 items-center gap-3 rounded-lg px-2 hover:bg-(--muted)"
-                  >
-                    <Search aria-hidden size={16} />
-                    <span className="truncate">{product.name}</span>
-                  </Link>
-                ))}
-              <button
-                type="submit"
-                className="block min-h-11 w-full truncate border-(--border) border-t text-left font-semibold text-(--primary)"
-              >
-                Search for “{query}”
-              </button>
-            </div>
-          )}
         </Form>
-      </dialog>
+      </div>
     </>
   );
 }

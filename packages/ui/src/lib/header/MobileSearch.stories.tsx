@@ -19,7 +19,7 @@ const meta = {
   },
   render: (args) => (
     <div className="buyer min-h-screen">
-      <header className="flex flex-wrap items-center justify-between px-4 py-2">
+      <header className="relative flex flex-wrap items-center justify-between px-4 py-2">
         <strong className="flex h-11 items-center text-xl">ProjectX</strong>
         <RoutedSearch {...args} />
       </header>
@@ -35,7 +35,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Catalog: Story = {};
-export const Profile: Story = { args: { compact: true } };
+export const Profile: Story = { args: { compact: true, desktop: true } };
 export const Dark: Story = {
   decorators: [
     (Story) => (

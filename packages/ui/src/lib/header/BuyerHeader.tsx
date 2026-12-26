@@ -1,12 +1,19 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
 import { Layers, Moon, Search, Sun, UserRound } from "lucide-react";
-import { Form, Link, useMatch, useSearchParams } from "react-router";
+import {
+  Form,
+  Link,
+  useLocation,
+  useMatch,
+  useSearchParams,
+} from "react-router";
 import { saveCookie } from "../../utils";
 import { ShoppingCartDrawer } from "../drawers";
 import { MobileSearch } from "./MobileSearch";
 import { PhotoSearchButton } from "./PhotoSearchButton";
 
 export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
+  const { pathname } = useLocation();
   const compact = useMatch("/profile");
 
   const [params] = useSearchParams();
@@ -20,11 +27,11 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
     saveCookie("theme", next);
   }
   return (
-    <header className="border-(--border) border-b pt-[env(safe-area-inset-top)]">
+    <header className="relative border-(--border) border-b pt-[env(safe-area-inset-top)]">
       <div className="mx-auto flex max-w-[1280px] flex-wrap items-center gap-1 px-4 py-2 md:gap-4 md:py-4">
         <Link
           to="/marketplace"
-          className="mr-auto flex min-h-11 items-center gap-1 font-extrabold text-xl tracking-tight md:mr-6"
+          className={`mr-auto flex min-h-11 items-center gap-1 font-extrabold text-xl tracking-tight ${compact ? "" : "md:mr-6"}`}
         >
           <Layers
             className={
@@ -35,30 +42,34 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
           />
           ProjectX
         </Link>
-        <Form
-          role="search"
-          method="get"
-          action="/marketplace"
-          className="relative mx-auto hidden max-w-xl flex-1 md:block"
-        >
-          {category && <input type="hidden" name="category" value={category} />}
-          <Search
-            size={19}
-            aria-hidden
-            className="absolute top-3.5 left-4 text-(--muted-foreground)"
-          />
-          <input
-            key={search}
-            defaultValue={search}
-            type="search"
-            name="search"
-            aria-label="Search products"
-            placeholder="Search products"
-            className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground) has-[~button]:pr-12"
-          />
-          <PhotoSearchButton className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)" />
-        </Form>
-        <MobileSearch compact={!!compact} />
+        {!compact && (
+          <Form
+            role="search"
+            method="get"
+            action="/marketplace"
+            className="relative mx-auto hidden max-w-xl flex-1 md:block"
+          >
+            {category && (
+              <input type="hidden" name="category" value={category} />
+            )}
+            <Search
+              size={19}
+              aria-hidden
+              className="absolute top-3.5 left-4 text-(--muted-foreground)"
+            />
+            <input
+              key={search}
+              defaultValue={search}
+              type="search"
+              name="search"
+              aria-label="Search products"
+              placeholder="Search products"
+              className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground) has-[~button]:pr-12"
+            />
+            <PhotoSearchButton className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)" />
+          </Form>
+        )}
+        <MobileSearch key={pathname} compact={!!compact} desktop={!!compact} />
         <button
           type="button"
           onClick={toggle}

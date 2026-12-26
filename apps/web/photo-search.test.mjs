@@ -439,7 +439,7 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     await button("Open search").tap();
     await pick();
     await page.waitForURL(/\/marketplace\?photo=/);
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.locator("[data-mobile-search]").waitFor({ state: "hidden" });
     await results(12);
     await focused("Results for your photo");
     await page.close();
