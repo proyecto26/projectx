@@ -9,7 +9,7 @@ test("staging accepts its public HTTPS form behind HTTP and rejects other origin
     NODE_ENV: "production",
     STAGING_WEB_HOST: host,
     SESSION_SECRET: secret,
-    STRIPE_PUBLISHABLE_KEY: "pk_test_disabled",
+    STRIPE_PUBLISHABLE_KEY: "pk_test_fixture0000000000",
     AUTH_API_URL: "http://localhost:8081",
     ORDER_API_URL: "http://localhost:8082",
     PRODUCT_API_URL: "http://localhost:8083",
