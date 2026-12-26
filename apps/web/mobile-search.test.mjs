@@ -21,6 +21,11 @@ test("mobile search", { timeout: 90000 }, async (t) => {
   };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
+    if (url.pathname === "/order/history") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ orders: [] }));
+      return;
+    }
     const query = url.searchParams.get("search");
     if (url.pathname === "/product/1") {
       res.setHeader("Content-Type", "application/json");
@@ -193,6 +198,9 @@ test("mobile search", { timeout: 90000 }, async (t) => {
           .context()
           .addCookies([{ name: "__auth", value: cookie, url: origin }]);
         await page.goto(`${origin}/order/1/history`, { waitUntil: "load" });
+        await page
+          .getByRole("heading", { name: "Order history", exact: true })
+          .waitFor();
         await page.waitForFunction(
           () => !!window.__reactRouterDataRouter?.state.initialized,
         );
