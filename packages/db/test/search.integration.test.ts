@@ -1242,12 +1242,14 @@ describe("fencing", () => {
         )
       )[0].external_id;
 
+    // TIMESTAMP(3) can round now() past the start of the next transaction.
+    const dueNow = (items: Fence[]) =>
+      sql(
+        "UPDATE asset SET next_attempt_at = now() - interval '1 second' WHERE id = ANY($1)",
+        [items.map((item) => item.assetId)],
+      );
+
     describe("repair scan", () => {
-      const dueNow = (items: Fence[]) =>
-        sql(
-          "UPDATE asset SET next_attempt_at = now() - interval '1 second' WHERE id = ANY($1)",
-          [items.map((item) => item.assetId)],
-        );
       const repair = (items: Fence[], id = dispatch()) =>
         repo.beginAttempt(items, id, 600, { profileId });
 
@@ -1683,9 +1685,7 @@ describe("fencing", () => {
         await repo.exhaustAttempts([fence], last, "profile_mismatch"),
       ).toEqual([]);
       expect((await state(fence.assetId)).attempts).toBe(4);
-      await sql("UPDATE asset SET next_attempt_at = now() WHERE id = $1", [
-        fence.assetId,
-      ]);
+      await dueNow([fence]);
       expect(
         (await repo.beginAttempt([fence], dispatch(), 600, { profileId }))
           .included,
