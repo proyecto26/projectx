@@ -235,7 +235,15 @@ function SimilarResults({
       {...list}
       {...ended}
       title={product ? `Similar to ${product.name}` : "Similar products"}
-      subject={product && <ProductSubject id={similar} {...product} />}
+      subject={
+        product && (
+          <ProductSubject
+            id={similar}
+            {...product}
+            found={(ended.products ?? list.products).length > 0}
+          />
+        )
+      }
       emptyText="No similar products found"
       categories={categories}
       failure={

@@ -474,6 +474,7 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     };
     await page.getByRole("link", { name: "Find similar products" }).click();
     await page.getByText("No similar products found").waitFor();
+    assert.equal(await page.getByText("You may also like").count(), 0);
     await page.getByRole("link", { name: "View all products" }).waitFor();
     await page.close();
   });

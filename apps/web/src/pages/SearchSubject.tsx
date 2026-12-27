@@ -74,14 +74,16 @@ export function ProductSubject({
   id,
   name,
   imageUrl,
+  found,
 }: {
   id: number;
   name: string;
   imageUrl?: string;
+  found: boolean;
 }) {
   return (
     <Subject image={imageUrl}>
-      <p>You may also like these products.</p>
+      {found && <p>You may also like these products.</p>}
       <Link to={`/product/${id}`} className={ACTION}>
         Back to {name}
       </Link>
