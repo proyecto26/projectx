@@ -2447,12 +2447,9 @@ describe("queries", () => {
       const { fence } = await embeddedAsset(vector(500, image), `like-${id}`);
       const url = await imageUrlOf(id);
       expect((await repo.attachThumbnail(id, fence, url)).ok).toBe(true);
+      const [pending] = await repo.pendingTexts(profileId, id - 1, 1);
       if (text !== undefined)
-        await repo.writeTextEmbedding(
-          { productId: id, textHash: "0".repeat(32) },
-          profileId,
-          vector(600, text),
-        );
+        await repo.writeTextEmbedding(pending, profileId, vector(600, text));
       return id;
     };
     const ball = await like("Golf ball", 0, 0);
@@ -2504,6 +2501,9 @@ describe("queries", () => {
     await sql("UPDATE product SET name = 'Low whistle' WHERE id = $1", [id]);
     const [changed] = await next();
     expect(changed.text).toMatch(/^Low whistle/);
+    // An older text can't replace the current one
+    await repo.writeTextEmbedding(pending, profileId, vector(1));
+    expect(await next()).toEqual([changed]);
     await repo.writeTextEmbedding(changed, profileId, vector(2));
     expect(await next()).toEqual([]);
 

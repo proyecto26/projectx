@@ -383,11 +383,10 @@ describe("semantic search", () => {
         `https://example.com/${n}.webp`,
       );
       if (!attached.ok) throw new Error(attached.reason);
-      await repository.writeTextEmbedding(
-        { productId: ids[`VASE-${n}`] as number, textHash: "0".repeat(32) },
-        profile,
-        vector,
-      );
+      const id = ids[`VASE-${n}`] as number;
+      const [text] = await repository.pendingTexts(profile, id - 1, 1);
+      if (!text) throw new Error("Expected a pending text");
+      await repository.writeTextEmbedding(text, profile, vector);
     }
     await prisma.$disconnect();
 

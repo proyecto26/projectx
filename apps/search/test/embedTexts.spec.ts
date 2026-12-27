@@ -54,15 +54,21 @@ describe("embedTexts", () => {
     );
   });
 
-  it("keeps what it saved before a failure", async () => {
-    const f = fixture(3);
-    f.embedder.text
-      .mockResolvedValueOnce({ embedding: [1], profileId: 7 })
-      .mockRejectedValueOnce(new Error("embed-text answered 503"));
-    await expect(f.run()).rejects.toThrow("503");
-    expect([...f.saved]).toEqual([1]);
+  it("isn't held back by a text that always fails", async () => {
+    const f = fixture(4);
+    f.embedder.text.mockImplementation(async (text) => {
+      if (text === "Product 2") throw new Error("embed-text answered 400");
+      return { embedding: [1], profileId: 7 };
+    });
     expect(await f.run()).toBeNull();
-    expect(f.embedder.text).toHaveBeenCalledTimes(4);
+    expect([...f.saved]).toEqual([1, 3, 4]);
+  });
+
+  it("fails when nothing works, for a retry", async () => {
+    const f = fixture(3);
+    f.embedder.text.mockRejectedValue(new Error("embed-text answered 503"));
+    await expect(f.run()).rejects.toThrow("503");
+    expect(f.saved.size).toBe(0);
   });
 
   it("does nothing while semantic search is off", async () => {

@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { Prisma } from "../../../generated/prisma/client";
 import { PrismaService } from "../prisma.service";
 import {
+  EMBEDDED_TEXT,
   fusedProducts,
   pendingTexts,
   productEmbeddings,
@@ -1590,7 +1591,7 @@ export class SearchRepositoryService {
     );
   }
 
-  /** Nothing to write when the product was deleted meanwhile */
+  /** Writes nothing when the product was deleted or its text changed meanwhile */
   async writeTextEmbedding(
     { productId, textHash }: Omit<PendingText, "text">,
     profileId: number,
@@ -1598,8 +1599,8 @@ export class SearchRepositoryService {
   ): Promise<void> {
     await this.prisma.$executeRaw`
       INSERT INTO product_text_embedding (product_id, profile_id, text_hash, embedding)
-      SELECT id, ${profileId}, ${textHash}, ${toVector(embedding)}::halfvec(768)
-      FROM product WHERE id = ${productId}
+      SELECT p.id, ${profileId}, ${textHash}, ${toVector(embedding)}::halfvec(768)
+      FROM product p WHERE p.id = ${productId} AND md5(${EMBEDDED_TEXT}) = ${textHash}
       ON CONFLICT (product_id, profile_id) DO UPDATE
       SET text_hash = EXCLUDED.text_hash, embedding = EXCLUDED.embedding`;
   }

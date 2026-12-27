@@ -47,8 +47,12 @@ export class QueryEmbedder {
     return registeredProfile(this.prisma, this.config.profileId);
   }
 
-  async text(text: string, signal: AbortSignal): Promise<QueryVector> {
-    const deadline = deadlineOf(signal, this.timeouts.text);
+  async text(
+    text: string,
+    signal: AbortSignal,
+    timeoutMs = this.timeouts.text,
+  ): Promise<QueryVector> {
+    const deadline = deadlineOf(signal, timeoutMs);
     const { vectors, profileId } = await this.request(
       new URL("/embed/text", this.config.embedTextUrl),
       {

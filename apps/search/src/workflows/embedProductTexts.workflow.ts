@@ -8,7 +8,7 @@ import type { createEmbedTexts } from "../app/activities/embed-texts";
 const { embedTexts } = proxyActivities<{
   embedTexts: ReturnType<typeof createEmbedTexts>;
 }>({
-  startToCloseTimeout: "5m",
+  startToCloseTimeout: "10m",
   heartbeatTimeout: "30s",
   // The next tick goes on with what is left
   retry: { maximumAttempts: 3 },

@@ -193,9 +193,15 @@ The image alone isn't enough. The catalog has isolated renders without a scene, 
 | Text | 0.799 | 79% |
 | **Mean of image and text** | **0.857** | **92%** |
 
-The floor comes from the same 24 products, where 0.75 to 0.77 score the same, so it is a starting point and not a calibrated threshold. With it, 12 of the 117 products have no similar ones.
+The table has no floor. With it nDCG@8 is 0.785, because it also drops some similar products, the first result stays at 92%, and lists have 5.1 products on average. The floor comes from the same 24 products, where 0.75 to 0.77 score about the same, so it is a starting point and not a calibrated threshold. With it, 12 of the 117 products have no similar ones. `apps/search/quality/similar.json` has the labels. To measure a running service:
 
-`product_text_embedding` holds the text vectors, with the md5 of the text they came from. The `search-embed-texts` schedule runs `embedProductTexts` every minute while the worker is up, which embeds the products without a current vector through `embed-text`, one at a time. It does nothing while `SEARCH_SEMANTIC_ENABLED` is off. Until a changed text is embedded again, its previous vector is used.
+```bash
+node apps/search/quality/measure-similar.mjs <service url>
+```
+
+`product_text_embedding` holds the text vectors, with the md5 of the text they came from. The `search-embed-texts` schedule runs `embedProductTexts` every minute while the worker is up, which embeds the products without a current vector through `embed-text`, one at a time. A text that fails waits for the next minute without holding back the others. It does nothing while `SEARCH_SEMANTIC_ENABLED` is off. Until a changed text is embedded again, its previous vector is used.
+
+After the first deploy, wait until every product has a row before judging the lists: until then a product without one answers `409`, and is missing from the lists of the others. `/health` doesn't show this. Before going back to a version without the schedule, pause `search-embed-texts`, because an older worker can't run its workflow. The table can stay.
 
 While the catalog is being indexed, vectors only find the products already embedded; a text search still finds the others by their words. Image queries go before indexing, one inference at a time, but wait for the one that is running. `embed-image` answers nothing during an inference, so its 20 seconds start up to one inference late, and search waits 30 seconds for its answer. Allow a little more in the client. Each request opens its own connection, because the service closes idle ones when an inference ends, also with a request waiting.
 
