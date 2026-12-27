@@ -64,7 +64,7 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
               name="search"
               aria-label="Search products"
               placeholder="Search products"
-              className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground) has-[~button]:pr-12"
+              className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground) has-[~a]:pr-12 has-[~button]:pr-12"
             />
             <PhotoSearchButton className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)" />
           </Form>

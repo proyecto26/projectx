@@ -10,9 +10,13 @@ import {
 /** What image search reads. iOS turns its HEIC photos into one of them. */
 export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-/** Starts a search with the photo. Without it, the buttons aren't shown. */
-export const PhotoSearchContext: Context<((photo: File) => void) | null> =
-  createContext(null);
+/**
+ * Starts a search with the photo, or the URL to log in at first. Without it,
+ * the buttons aren't shown.
+ */
+export const PhotoSearchContext: Context<
+  ((photo: File) => void) | string | null
+> = createContext<((photo: File) => void) | string | null>(null);
 
 export function PhotoSearchButton({
   className = "grid size-11 shrink-0 place-items-center rounded-xl text-(--primary)",
@@ -28,6 +32,22 @@ export function PhotoSearchButton({
   const search = use(PhotoSearchContext);
   const input = useRef<HTMLInputElement>(null);
   if (!search) return null;
+  if (typeof search === "string")
+    return (
+      // A document, so an identity gateway can redirect it off-site
+      <a
+        href={search}
+        aria-label="Log in to search by photo"
+        title="Log in to search by photo"
+        className={className}
+      >
+        {children ? (
+          "Log in to search by photo"
+        ) : (
+          <Camera size={20} aria-hidden />
+        )}
+      </a>
+    );
   return (
     <>
       <button
