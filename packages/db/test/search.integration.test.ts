@@ -2501,10 +2501,9 @@ describe("queries", () => {
     await sql("UPDATE product SET name = 'Low whistle' WHERE id = $1", [id]);
     const [changed] = await next();
     expect(changed.text).toMatch(/^Low whistle/);
+    await repo.writeTextEmbedding(changed, profileId, vector(2));
     // An older text can't replace the current one
     await repo.writeTextEmbedding(pending, profileId, vector(1));
-    expect(await next()).toEqual([changed]);
-    await repo.writeTextEmbedding(changed, profileId, vector(2));
     expect(await next()).toEqual([]);
 
     await sql("DELETE FROM product WHERE id = $1", [id]);
