@@ -44,6 +44,13 @@ export function searchSchedules(profileId: number) {
       MINUTE,
     ),
     schedule(
+      "search-embed-texts",
+      { intervals: [{ every: MINUTE }] },
+      "embedProductTexts",
+      [],
+      MINUTE,
+    ),
+    schedule(
       "search-reconcile-all",
       { calendars: [{ hour: 3, minute: 15 }] },
       "requestReconciliation",

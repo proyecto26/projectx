@@ -74,7 +74,7 @@ export class SemanticSearchController {
   @ApiOperation({
     summary: "Search products by image",
     description:
-      "Ranks products by how much their image looks like the uploaded one, which isn't stored. Takes up to 30 seconds.",
+      "The 8 products whose image looks most like the uploaded one, which isn't stored. Takes up to 30 seconds.",
   })
   @ApiConsumes("multipart/form-data")
   @ApiBody({
@@ -116,7 +116,7 @@ export class SemanticSearchController {
   @ApiOperation({
     summary: "Find similar products",
     description:
-      "Ranks products by how much their image looks like the one of a product, which is left out",
+      "Up to 8 products like this one in image and text. None when nothing is close enough",
   })
   @ApiNotFoundResponse({ description: "PRODUCT_NOT_FOUND" })
   @ApiConflictResponse({ description: "PRODUCT_NOT_INDEXED" })

@@ -43,8 +43,11 @@ function setup(
   const stored = new Map<string, SearchSessionInput>();
   const repository = {
     searchProducts: vi.fn(async () => results),
-    productEmbedding: vi.fn(
-      async (): Promise<{ embedding: number[] | null } | null> => vector,
+    productEmbeddings: vi.fn(
+      async (): Promise<{
+        image: number[] | null;
+        text: number[] | null;
+      } | null> => ({ image: vector.embedding, text: [2] }),
     ),
   };
   const sessions = {
@@ -307,17 +310,24 @@ describe("semantic search", () => {
       timings: { embedMs: null },
     });
     expect(repository.searchProducts).toHaveBeenLastCalledWith({
-      vector,
-      minSimilarity: 0.4,
+      vector: { ...vector, textEmbedding: [2] },
+      minSimilarity: 0.76,
+      limit: 8,
       excludeProductId: 7,
     });
     expect(embedder.image).not.toHaveBeenCalled();
 
-    repository.productEmbedding.mockResolvedValueOnce({ embedding: null });
-    await expect(service.similar(7, {}, live)).rejects.toMatchObject(
-      failure(409, "PRODUCT_NOT_INDEXED"),
-    );
-    repository.productEmbedding.mockResolvedValueOnce(null);
+    for (const missing of [{ image: null }, { text: null }]) {
+      repository.productEmbeddings.mockResolvedValueOnce({
+        image: [1],
+        text: [2],
+        ...missing,
+      });
+      await expect(service.similar(7, {}, live)).rejects.toMatchObject(
+        failure(409, "PRODUCT_NOT_INDEXED"),
+      );
+    }
+    repository.productEmbeddings.mockResolvedValueOnce(null);
     const unknown = failure(404, "PRODUCT_NOT_FOUND");
     await expect(service.similar(7, {}, live)).rejects.toMatchObject(unknown);
     for (const id of [0, -1, 2 ** 31])

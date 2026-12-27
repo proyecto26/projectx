@@ -160,7 +160,7 @@ The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cu
 
 - Text: `POST /search/products` is the same request. Search asks `embed-text` for the query vector, waits at most one second and answers `mode: "hybrid"`. Without a vector the answer is `mode: "lexical"`, `degraded: true`. `suggest` never asks for one.
 - Image: `POST /search/products/image`, `multipart/form-data` with one `image` file and an optional `options` text field, the JSON of `{ categories, minPrice, maxPrice, limit }` with the limits of the table above. The image is a still JPEG, PNG or WebP of at most 10 MiB and 40 million pixels, checked by its content. `mode` is `vector`.
-- Similar products: `POST /search/products/:id/similar` with the same options as an optional JSON body. It ranks by the stored embedding of the product, without inference, and leaves the product out. `mode` is `vector`.
+- Similar products: `POST /search/products/:id/similar` with the same options as an optional JSON body. It ranks by the stored image and text vectors of the product, without inference, and leaves the product out ([Similar products](#similar-products)). `mode` is `vector`.
 
 Both return the response of a text search. Its `cursor` goes to `POST /search/products`, which also answers their later pages.
 
@@ -168,7 +168,7 @@ Both return the response of a text search. Its `cursor` goes to `POST /search/pr
 |---|---|---|
 | 400 | `INVALID_SEARCH` | no image, or the fields don't work together |
 | 404 | `PRODUCT_NOT_FOUND` | no product has this ID |
-| 409 | `PRODUCT_NOT_INDEXED` | the product has no image, or it isn't embedded yet |
+| 409 | `PRODUCT_NOT_INDEXED` | the product has no image, or its image or text isn't embedded yet |
 | 413 | `IMAGE_TOO_LARGE` | too many bytes or pixels |
 | 415 | `UNSUPPORTED_IMAGE` | another format, or an animated one |
 | 422 | `INVALID_IMAGE` | the image can't be read |
@@ -176,7 +176,26 @@ Both return the response of a text search. Its `cursor` goes to `POST /search/pr
 
 A vector is only compared with embeddings of its own profile. Search finds that profile as [the indexer does](SEARCH_WORKFLOWS.md#embedding-profile) and rejects a query vector of another one, which degrades a text search and answers `503` for an image. An ambiguous profile does the same, and `503` for similar products.
 
-Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. Images have no labelled queries yet.
+Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. Images have no labelled queries yet. So a list without words, by photo or by product, has at most 8 products.
+
+### Similar products
+
+`similarity` is the mean of two cosines: image with image, and text with text (`name. category. description`, its first 500 characters). Products need 0.76, and the best 8 are returned, or none.
+
+The image alone isn't enough. The catalog has isolated renders without a scene, so any two products are alike (0.71 on average): a golf ball scored 0.813 with a glass marble and 0.809 with a teacup. Measured on 24 products of the 12 categories, whose similar products were written down from the names before any ranking was seen:
+
+| Ranking | nDCG@8 | First result is similar |
+| --- | ---: | ---: |
+| Image | 0.631 | 67% |
+| Image, plus 0.05 in the same category | 0.720 | 71% |
+| Image and the name against images, RRF | 0.671 | 71% |
+| Image and text, RRF | 0.793 | 79% |
+| Text | 0.799 | 79% |
+| **Mean of image and text** | **0.857** | **92%** |
+
+The floor comes from the same 24 products, where 0.75 to 0.77 score the same, so it is a starting point and not a calibrated threshold. With it, 12 of the 117 products have no similar ones.
+
+`product_text_embedding` holds the text vectors, with the md5 of the text they came from. The `search-embed-texts` schedule runs `embedProductTexts` every minute while the worker is up, which embeds the products without a current vector through `embed-text`, one at a time. It does nothing while `SEARCH_SEMANTIC_ENABLED` is off. Until a changed text is embedded again, its previous vector is used.
 
 While the catalog is being indexed, vectors only find the products already embedded; a text search still finds the others by their words. Image queries go before indexing, one inference at a time, but wait for the one that is running. `embed-image` answers nothing during an inference, so its 20 seconds start up to one inference late, and search waits 30 seconds for its answer. Allow a little more in the client. Each request opens its own connection, because the service closes idle ones when an inference ends, also with a request waiting.
 

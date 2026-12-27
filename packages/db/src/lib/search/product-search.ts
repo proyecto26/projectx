@@ -58,8 +58,8 @@ const CURRENT_THUMBNAIL = Prisma.sql`
   AND e.ingest_generation = a.ingest_generation
   AND a.status = 'embedded' AND a.deleted_at IS NULL`;
 
-/** One row for an existing product, with a null embedding until it is indexed */
-export function productEmbedding(productId: number, profileId: number) {
+/** One row for an existing product, with null vectors until it is indexed */
+export function productEmbeddings(productId: number, profileId: number) {
   return Prisma.sql`
     SELECT (
       SELECT e.embedding::text
@@ -67,25 +67,56 @@ export function productEmbedding(productId: number, profileId: number) {
       JOIN asset a ON a.id = pa.asset_id
       JOIN asset_embedding e ON e.asset_id = a.id AND e.profile_id = ${profileId}
       WHERE pa.product_id = p.id AND ${CURRENT_THUMBNAIL}
-    ) AS embedding
+    ) AS image, (
+      SELECT t.embedding::text FROM product_text_embedding t
+      WHERE t.product_id = p.id AND t.profile_id = ${profileId}
+    ) AS text
     FROM product p WHERE p.id = ${productId}`;
 }
 
-// uq_product_asset_thumbnail and (asset_id, profile_id) give at most one score per product.
+/** embed-text takes at most 2048 bytes, and a character has up to four */
+const EMBEDDED_TEXT_CHARS = 500;
+
+/** Products whose text was never embedded in a profile, or changed since */
+export function pendingTexts(
+  profileId: number,
+  afterId: number,
+  limit: number,
+) {
+  return Prisma.sql`
+    SELECT p.id AS "productId", source.text, md5(source.text) AS "textHash"
+    FROM product p
+    CROSS JOIN LATERAL (
+      SELECT left(concat_ws('. ', p.name, p.category, p.description), ${EMBEDDED_TEXT_CHARS}::int) AS text
+    ) source
+    LEFT JOIN product_text_embedding t ON t.product_id = p.id AND t.profile_id = ${profileId}
+    WHERE p.id > ${afterId} AND source.text ~ '[^[:space:]]'
+      AND t.text_hash IS DISTINCT FROM md5(source.text)
+    ORDER BY p.id LIMIT ${limit}`;
+}
+
+/**
+ * uq_product_asset_thumbnail and (asset_id, profile_id) give at most one score
+ * per product. With `text`, the score is the mean likeness of image and text.
+ */
 export function vectorProducts(
   vector: string,
   profileId: number,
   filters: SearchFilters,
   limit: number,
+  text?: string,
 ) {
+  const imageLikeness = Prisma.sql`1 - (e.embedding <=> ${vector}::halfvec(768))`;
   return Prisma.sql`
     SELECT * FROM (
       SELECT p.id AS "productId", a.id AS "assetId", e.ingest_generation AS generation,
-             a.storage_key AS "storageKey", 1 - (e.embedding <=> ${vector}::halfvec(768)) AS similarity
+             a.storage_key AS "storageKey",
+             ${text ? Prisma.sql`(${imageLikeness} + 1 - (t.embedding <=> ${text}::halfvec(768))) / 2` : imageLikeness} AS similarity
       FROM product p
       JOIN product_asset pa ON pa.product_id = p.id
       JOIN asset a ON a.id = pa.asset_id
       JOIN asset_embedding e ON e.asset_id = a.id AND e.profile_id = ${profileId}
+      ${text ? Prisma.sql`JOIN product_text_embedding t ON t.product_id = p.id AND t.profile_id = ${profileId}` : Prisma.empty}
       WHERE ${eligible(filters)} AND ${CURRENT_THUMBNAIL}
     ) candidates
     WHERE similarity >= ${filters.minSimilarity ?? -1}

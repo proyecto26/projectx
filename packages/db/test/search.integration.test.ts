@@ -2410,14 +2410,14 @@ describe("queries", () => {
     };
     const first = await twin("Bell", 0);
     const second = await twin("Gong", 0.02);
-    const stored = await repo.productEmbedding(first, profileId);
-    if (!stored?.embedding) throw new Error("Expected an embedding");
-    expect(stored.embedding).toHaveLength(EMBEDDING_DIMS);
+    const stored = await repo.productEmbeddings(first, profileId);
+    if (!stored?.image) throw new Error("Expected an embedding");
+    expect(stored.image).toHaveLength(EMBEDDING_DIMS);
 
     // The exclusion comes before the limit, and halfvec text loses nothing
     const search = {
       categories: ["Twins"],
-      vector: { profileId, embedding: stored.embedding },
+      vector: { profileId, embedding: stored.image },
     };
     const [itself] = await repo.searchProducts({ ...search, limit: 1 });
     expect(itself.productId).toBe(first);
@@ -2430,15 +2430,90 @@ describe("queries", () => {
       }),
     ).toMatchObject([{ productId: second, vectorRank: 1 }]);
 
-    const none = { embedding: null };
-    expect(await repo.productEmbedding(first, profileId + 1)).toEqual(none);
+    const none = { image: null, text: null };
+    expect(await repo.productEmbeddings(first, profileId + 1)).toEqual(none);
     const pending = await product("Chime");
-    expect(await repo.productEmbedding(pending, profileId)).toEqual(none);
+    expect(await repo.productEmbeddings(pending, profileId)).toEqual(none);
     await sql("UPDATE product SET image_url = 'changed' WHERE id = $1", [
       first,
     ]);
-    expect(await repo.productEmbedding(first, profileId)).toEqual(none);
-    expect(await repo.productEmbedding(2147483647, profileId)).toBeNull();
+    expect(await repo.productEmbeddings(first, profileId)).toEqual(none);
+    expect(await repo.productEmbeddings(2147483647, profileId)).toBeNull();
+  });
+
+  it("ranks by the mean likeness of image and text", async () => {
+    const like = async (name: string, image: number, text?: number) => {
+      const id = await product(name, { category: "Likes" });
+      const { fence } = await embeddedAsset(vector(500, image), `like-${id}`);
+      const url = await imageUrlOf(id);
+      expect((await repo.attachThumbnail(id, fence, url)).ok).toBe(true);
+      if (text !== undefined)
+        await repo.writeTextEmbedding(
+          { productId: id, textHash: "0".repeat(32) },
+          profileId,
+          vector(600, text),
+        );
+      return id;
+    };
+    const ball = await like("Golf ball", 0, 0);
+    const cup = await like("Teacup", 0.01, 0.5);
+    const paddle = await like("Paddle", 0.05, 0.01);
+    // Without a text vector it can't be compared yet
+    await like("Unread", 0, undefined);
+    const { image, text } =
+      (await repo.productEmbeddings(ball, profileId)) ?? {};
+    if (!image || !text) throw new Error("Expected both vectors");
+    const search = {
+      categories: ["Likes"],
+      excludeProductId: ball,
+      vector: { embedding: image, profileId },
+    };
+    const byImage = await repo.searchProducts(search);
+    expect(byImage[1]).toMatchObject({ productId: cup });
+    const both = await repo.searchProducts({
+      ...search,
+      vector: { ...search.vector, textEmbedding: text },
+    });
+    expect(both.map(({ productId }) => productId)).toEqual([paddle, cup]);
+    const [{ mean }] = await sql<{ mean: number }>(
+      `SELECT (2 - (e.embedding <=> $1::halfvec(768)) - (t.embedding <=> $2::halfvec(768))) / 2 AS mean
+       FROM product_asset pa JOIN asset_embedding e USING (asset_id)
+       JOIN product_text_embedding t ON t.product_id = pa.product_id WHERE pa.product_id = $3`,
+      [JSON.stringify(image), JSON.stringify(text), paddle],
+    );
+    expect(both[0].similarity).toBeCloseTo(mean, 6);
+  });
+
+  it("lists the products whose text is new or changed", async () => {
+    const id = await product("Tin whistle", { category: "Music" });
+    await sql("UPDATE product SET description = $2 WHERE id = $1", [
+      id,
+      "é".repeat(5000),
+    ]);
+    const next = async () =>
+      (await repo.pendingTexts(profileId, id - 1, 1)).filter(
+        ({ productId }) => productId === id,
+      );
+    const [pending] = await next();
+    expect(pending.text).toMatch(/^Tin whistle\. Music\. é+$/);
+    expect(pending.text).toHaveLength(500);
+    await repo.writeTextEmbedding(pending, profileId, vector(1));
+    expect(await next()).toEqual([]);
+    expect(await repo.pendingTexts(profileId + 1, id - 1, 1)).toHaveLength(1);
+
+    await sql("UPDATE product SET name = 'Low whistle' WHERE id = $1", [id]);
+    const [changed] = await next();
+    expect(changed.text).toMatch(/^Low whistle/);
+    await repo.writeTextEmbedding(changed, profileId, vector(2));
+    expect(await next()).toEqual([]);
+
+    await sql("DELETE FROM product WHERE id = $1", [id]);
+    await repo.writeTextEmbedding(changed, profileId, vector(2));
+    const left = await sql(
+      "SELECT 1 FROM product_text_embedding WHERE product_id = $1",
+      [id],
+    );
+    expect(left).toEqual([]);
   });
 
   it("finds products by text with trigram KNN", async () => {

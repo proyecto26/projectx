@@ -7,8 +7,10 @@ import { S3StagingStore } from "@projectx/embeddings/ingestion";
 import { ApplicationFailure } from "@temporalio/activity";
 import { ActivitiesService } from "./app/activities/activities.service";
 import { hostMatcher } from "./app/activities/download-origin";
+import { createEmbedTexts } from "./app/activities/embed-texts";
 import { createStageAndHash } from "./app/activities/stage-and-hash";
 import { createSweepPage } from "./app/activities/sweep-page";
+import type { QueryEmbedder } from "./app/products/query-embedder";
 import {
   ConfigurationError,
   profileIdOf,
@@ -57,6 +59,8 @@ export function searchActivities(
   originHosts: string[],
   /** Rejects while the embedding worker is away or runs another profile */
   checkWorker: () => Promise<void>,
+  /** Only with SEARCH_SEMANTIC_ENABLED */
+  embedder?: QueryEmbedder,
 ) {
   const repository = new SearchRepositoryService(prisma);
   const service = new ActivitiesService(
@@ -79,6 +83,7 @@ export function searchActivities(
     }),
     tombstoneAsset: service.tombstoneAsset.bind(service),
     sweepPage: createSweepPage({ repository, store }),
+    embedTexts: createEmbedTexts({ repository, embedder }),
     // Both scans dispatch work, so they ask the worker first
     openThumbnailWindow: async (full: boolean) => {
       await checkWorker();

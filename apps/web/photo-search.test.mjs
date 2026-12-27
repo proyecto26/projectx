@@ -459,6 +459,25 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     await page.close();
   });
 
+  await t.test("a product without similar ones says so", async () => {
+    const { page } = await visit("/product/7");
+    control.answer = (_body, res) => {
+      json(res, {
+        products: [],
+        cursor: null,
+        totalEstimate: 0,
+        totalIsCapped: false,
+        degraded: false,
+        mode: "vector",
+      });
+      return true;
+    };
+    await page.getByRole("link", { name: "Find similar products" }).click();
+    await page.getByText("No similar products found").waitFor();
+    await page.getByRole("link", { name: "View all products" }).waitFor();
+    await page.close();
+  });
+
   await t.test(
     "a refusal replaces the similar products of a past visit",
     async () => {

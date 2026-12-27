@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   type OnApplicationBootstrap,
+  Optional,
 } from "@nestjs/common";
 import { PrismaService, SearchRepositoryService } from "@projectx/db";
 import { S3StagingStore } from "@projectx/embeddings/ingestion";
@@ -14,6 +15,7 @@ import { NativeConnection, Worker } from "@temporalio/worker";
 
 import { ConfigurationError } from "../../config";
 import { searchActivities, searchConfig } from "../../worker";
+import { QueryEmbedder } from "../products/query-embedder";
 import {
   checkEmbeddingWorker,
   IndexingNotReady,
@@ -57,7 +59,13 @@ export class IndexingWorkerService
   });
   status: IndexingStatus = { status: "stopped" };
 
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    /** Only with SEARCH_SEMANTIC_ENABLED */
+    @Optional()
+    @Inject(QueryEmbedder)
+    private readonly embedder?: QueryEmbedder,
+  ) {}
 
   onApplicationBootstrap() {
     let config: IndexingConfig;
@@ -201,6 +209,7 @@ export class IndexingWorkerService
           profileId,
           config.originHosts,
           () => checkEmbeddingWorker(config.embedImageUrl, profileId),
+          this.embedder,
         ),
         maxConcurrentActivityTaskExecutions: MAX_ACTIVITIES,
         shutdownGraceTime: "30s",
