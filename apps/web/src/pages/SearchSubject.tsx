@@ -81,7 +81,7 @@ export function ProductSubject({
 }) {
   return (
     <Subject image={imageUrl}>
-      <p>Products whose picture looks most like this one.</p>
+      <p>You may also like these products.</p>
       <Link to={`/product/${id}`} className={ACTION}>
         Back to {name}
       </Link>

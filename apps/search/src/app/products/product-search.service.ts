@@ -42,6 +42,13 @@ const PAGE_SIZE = 12;
 const MAX_RESULTS = 200;
 /** Least cosine similarity of a vector match. It never applies to the fused score. */
 const MIN_SIMILARITY = 0.4;
+/**
+ * Every product resembles every other one a little, so a list without words is
+ * short, and one of similar products also has a floor for the mean likeness of
+ * image and text (docs/ai/search/VISUAL_SEARCH.md, "Similar products").
+ */
+const MAX_LIKENESS_RESULTS = 8;
+const MIN_PRODUCT_SIMILARITY = 0.76;
 const MAX_PRODUCT_ID = 2147483647;
 
 /** A ranking and how it was computed */
@@ -53,7 +60,8 @@ type Ranking = SearchSession & {
 /** What to rank by. The vector and its profile always travel together. */
 type Query = {
   text?: string;
-  vector?: QueryVector;
+  vector?: QueryVector & { textEmbedding?: number[] };
+  minSimilarity?: number;
   degraded?: boolean;
   embedMs?: number;
 };
@@ -177,7 +185,7 @@ export class ProductSearchService {
     }, signal);
   }
 
-  /** Ranks by the stored embedding of a product, so no inference runs */
+  /** Ranks by the stored vectors of a product, so no inference runs */
   similar(
     productId: number,
     options: SearchOptionsDto,
@@ -189,7 +197,7 @@ export class ProductSearchService {
       checkClient(signal);
       const product =
         productId > 0 && productId <= MAX_PRODUCT_ID
-          ? await this.repository.productEmbedding(productId, profileId)
+          ? await this.repository.productEmbeddings(productId, profileId)
           : null;
       if (!product)
         throw searchError(
@@ -197,14 +205,18 @@ export class ProductSearchService {
           "PRODUCT_NOT_FOUND",
           "The product doesn't exist",
         );
-      if (!product.embedding)
+      const { image, text } = product;
+      if (!image || !text)
         throw searchError(
           409,
           "PRODUCT_NOT_INDEXED",
-          "The product has no indexed image yet",
+          "The product isn't indexed yet",
         );
       return this.firstPage(
-        { vector: { embedding: product.embedding, profileId } },
+        {
+          vector: { embedding: image, textEmbedding: text, profileId },
+          minSimilarity: MIN_PRODUCT_SIMILARITY,
+        },
         { ...filters, excludeProductId: productId },
         `product:${productId}`,
         options.limit ?? PAGE_SIZE,
@@ -342,7 +354,7 @@ export class ProductSearchService {
   }
 
   private async rank(
-    { text, vector, degraded = false }: Query,
+    { text, vector, minSimilarity = MIN_SIMILARITY, degraded = false }: Query,
     filters: SearchFilters,
   ): Promise<Ranking> {
     return {
@@ -350,7 +362,8 @@ export class ProductSearchService {
       profileId: vector?.profileId ?? null,
       results: await this.repository.searchProducts({
         text,
-        ...(vector && { vector, minSimilarity: MIN_SIMILARITY }),
+        ...(vector && { vector, minSimilarity }),
+        ...(!text && { limit: MAX_LIKENESS_RESULTS }),
         ...filters,
       }),
       partial: false,
@@ -370,7 +383,9 @@ export class ProductSearchService {
       products: current.map(({ product }) => product),
       scores: current.map(({ hit }) => scoreOf(hit)),
       totalEstimate: results.length,
-      totalIsCapped: results.length >= MAX_RESULTS,
+      totalIsCapped:
+        results.length >=
+        (mode === "vector" ? MAX_LIKENESS_RESULTS : MAX_RESULTS),
       mode,
       partial,
       removedSinceSearch: slice.length - current.length,

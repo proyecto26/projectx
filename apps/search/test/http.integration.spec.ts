@@ -383,6 +383,11 @@ describe("semantic search", () => {
         `https://example.com/${n}.webp`,
       );
       if (!attached.ok) throw new Error(attached.reason);
+      await repository.writeTextEmbedding(
+        { productId: ids[`VASE-${n}`] as number, textHash: "0".repeat(32) },
+        profile,
+        vector,
+      );
     }
     await prisma.$disconnect();
 
@@ -456,20 +461,22 @@ describe("semantic search", () => {
     const first = await byImage(PNG, {
       categories: ["Home"],
       minPrice: 3,
-      limit: 10,
+      limit: 5,
     });
     expect(first).toMatchObject({
       status: 200,
       body: {
         mode: "vector",
         degraded: false,
-        totalEstimate: 16,
+        // The 8 that look most like it, of 16
+        totalEstimate: 8,
+        totalIsCapped: true,
         timings: { embedMs: expect.any(Number) },
       },
     });
-    const second = await json("", { cursor: first.body.cursor, limit: 10 });
+    const second = await json("", { cursor: first.body.cursor, limit: 5 });
     expect([...skus(first.body), ...skus(second.body)]).toEqual(
-      Array.from({ length: 16 }, (_, i) => `VASE-${i + 3}`),
+      Array.from({ length: 8 }, (_, i) => `VASE-${i + 3}`),
     );
     expect(second.body.cursor).toBeNull();
     const similarities = [...first.body.scores, ...second.body.scores].map(
@@ -556,6 +563,10 @@ describe("semantic search", () => {
     });
     expect(skus(all.body)).not.toContain("VASE-5");
     expect(["VASE-4", "VASE-6"]).toContain(skus(all.body)[0]);
+    expect(all.body.scores).toHaveLength(8);
+    // Cheaper ones exist, but they aren't close enough
+    const few = await json(`/${ids["VASE-29"]}/similar`, { maxPrice: 11 });
+    expect(skus(few.body)).toEqual(["VASE-11", "VASE-10"]);
     const cheap = await json(`/${product}/similar`, { maxPrice: 7, limit: 2 });
     expect(cheap.body.totalEstimate).toBe(6);
     const next = await json("", { cursor: cheap.body.cursor });

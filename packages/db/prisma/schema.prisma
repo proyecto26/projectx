@@ -148,6 +148,7 @@ model Product {
   orderItems         OrderItem[]         @relation("ProductOrderItems")
   manufacturerPrices ManufacturerPrice[] @relation("ProductManufacturerPrices")
   assets             ProductAsset[]
+  textEmbeddings     ProductTextEmbedding[]
 
   @@index([sku], map: "ix_product_sku")
   @@index([category], map: "ix_product_category")
@@ -335,8 +336,9 @@ model EmbeddingProfile {
   imageTokenBudget Int?     @map("image_token_budget")
   createdAt        DateTime @default(now()) @map("created_at")
 
-  embeddings AssetEmbedding[]
-  sessions   SearchSession[]
+  embeddings     AssetEmbedding[]
+  textEmbeddings ProductTextEmbedding[]
+  sessions       SearchSession[]
 
   @@unique([model, modelRevision, dims, dtype, runtime, documentTemplate], map: "uq_embedding_profile")
   @@map("embedding_profile")
@@ -432,6 +434,21 @@ model AssetEmbedding {
 
   @@id([assetId, profileId])
   @@map("asset_embedding")
+}
+
+/// Meaning of the name, category and description of a product
+model ProductTextEmbedding {
+  productId Int                         @map("product_id")
+  profileId Int                         @map("profile_id")
+  /// md5 of the embedded text, to find the products whose text changed
+  textHash  String                      @map("text_hash") @db.Char(32)
+  embedding Unsupported("halfvec(768)")
+
+  product Product          @relation(fields: [productId], references: [id], onDelete: Cascade, map: "fk_product_text_embedding_product_id")
+  profile EmbeddingProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, map: "fk_product_text_embedding_profile_id")
+
+  @@id([productId, profileId])
+  @@map("product_text_embedding")
 }
 
 model ProductAsset {

@@ -17,6 +17,8 @@ export type CatalogProps = {
   /** Nothing was searched, and `subject` says what to do */
   waiting?: boolean;
   loadingText?: string;
+  /** Title of an answer without products */
+  emptyText?: string;
   products: ProductDto[];
   categories: string[];
   failed: boolean;
@@ -45,6 +47,7 @@ export function MarketplacePage({
   title,
   subject,
   waiting,
+  emptyText = "No products found",
   loadingText = "Loading products…",
   products,
   categories,
@@ -232,7 +235,7 @@ export function MarketplacePage({
               )}
               {!failed && !waiting && !visible.length && !more && (
                 <div className="py-16 text-center">
-                  <h2 className="mb-4 font-bold text-xl">No products found</h2>
+                  <h2 className="mb-4 font-bold text-xl">{emptyText}</h2>
                   {(query || subject) && category && (
                     <button
                       type="button"
