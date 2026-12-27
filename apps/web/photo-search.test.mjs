@@ -17,6 +17,15 @@ const PNG = Buffer.from(
 const photo = { name: "cup.png", mimeType: "image/png", buffer: PNG };
 const semantic = { SEARCH_SEMANTIC_ENABLED: "true" };
 
+/** The session of a signed-in shopper */
+const storage = createCookieSessionStorage({
+  cookie: { name: "__auth", secrets: ["test-secret"] },
+});
+const session = await storage.getSession();
+session.set("accessToken", "token");
+session.set("user", { id: 1, email: "buyer@example.test" });
+const [Cookie] = (await storage.commitSession(session)).split(";");
+
 const refuse = (status, code) => (_body, res) => {
   json(res, { statusCode: status, code }, status);
   return true;
@@ -47,10 +56,13 @@ function hold() {
 
 test("photo and similar web routes", { timeout: 60000 }, async (t) => {
   const { origin, calls, control } = await startStack(t, semantic);
-  const send = (body = PNG, { type = "image/png", query = "", ...rest } = {}) =>
+  const send = (
+    body = PNG,
+    { type = "image/png", query = "", cookie = Cookie, ...rest } = {},
+  ) =>
     fetch(`${origin}/photo-search${query}`, {
       method: "POST",
-      headers: { "Content-Type": type },
+      headers: { "Content-Type": type, Cookie: cookie },
       body,
       ...rest,
     });
@@ -77,6 +89,15 @@ test("photo and similar web routes", { timeout: 60000 }, async (t) => {
       "totalIsCapped",
     ]);
     assert.deepEqual([page.mode, page.next], ["vector", { cursor: "12" }]);
+  });
+  await t.test("a photo needs a session, similar products don't", async () => {
+    assert.equal((await send(PNG, { cookie: "" })).status, 401);
+    const probe = (headers) => fetch(`${origin}/photo-search`, { headers });
+    assert.equal((await probe({})).status, 401);
+    assert.equal((await probe({ Cookie })).status, 204);
+    assert.equal(calls.search.length, 0);
+    const similar = await fetch(`${origin}/catalog-search?similar=7`);
+    assert.equal(similar.status, 200);
   });
   await t.test("the size limit is exact", async () => {
     assert.equal((await send(Buffer.alloc(MAX_BYTES))).status, 200);
@@ -181,7 +202,7 @@ test("a stalled upload gives its slot back", async (t) => {
     const { status } = await handle(
       new Request("http://localhost/photo-search", {
         method: "POST",
-        headers: { "Content-Type": "image/png" },
+        headers: { "Content-Type": "image/png", Cookie },
         body,
         duplex: "half",
       }),
@@ -216,7 +237,7 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
   });
   t.after(() => browser.close());
 
-  async function visit(url, width = 1440) {
+  async function visit(url, width = 1440, signedIn = true) {
     calls.search.length = calls.product.length = 0;
     control.answer = null;
     const page = await browser.newPage({
@@ -227,6 +248,12 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     t.after(() => assert.deepEqual(errors, []));
+    if (signedIn) {
+      const value = Cookie.slice("__auth=".length);
+      await page
+        .context()
+        .addCookies([{ name: "__auth", value, url: origin, httpOnly: true }]);
+    }
     await page.goto(origin + url, { waitUntil: "networkidle" });
     const button = (name) => page.getByRole("button", { name });
     return {
@@ -525,26 +552,22 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     },
   );
 
-  /** Signs the browser of `page` in */
-  async function signIn(page) {
-    const storage = createCookieSessionStorage({
-      cookie: { name: "__auth", secrets: ["test-secret"] },
+  for (const width of [390, 1440])
+    await t.test(`${width}px asks a visitor to log in first`, async () => {
+      const { page, button } = await visit("/marketplace", width, false);
+      if (width < 768) await button("Open search").click();
+      const login = page
+        .getByRole("link", { name: "Log in to search by photo" })
+        .filter({ visible: true });
+      const opened = page.waitForRequest(`${origin}/login`);
+      await login.click();
+      assert.equal((await opened).resourceType(), "document");
+      assert.equal(images().length, 0);
+      await page.close();
     });
-    const session = await storage.getSession();
-    session.set("accessToken", "token");
-    session.set("user", { id: 1, email: "buyer@example.test" });
-    const value = (await storage.commitSession(session))
-      .split(";")[0]
-      .slice("__auth=".length);
-    await page
-      .context()
-      .addCookies([{ name: "__auth", value, url: origin, httpOnly: true }]);
-  }
 
   await t.test("signing out in another tab forgets the photo", async () => {
     const { page, pick, results, preview } = await visit("/marketplace");
-    await signIn(page);
-    await page.goto(`${origin}/marketplace`, { waitUntil: "networkidle" });
     await pick();
     await results(12);
     await preview.waitFor();
@@ -578,7 +601,6 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
   await t.test("signing out forgets the photo", async () => {
     const { page, pick, results, button, preview } =
       await visit("/marketplace");
-    await signIn(page);
     await page.goto(`${origin}/marketplace`, { waitUntil: "networkidle" });
     await pick();
     await results(12);

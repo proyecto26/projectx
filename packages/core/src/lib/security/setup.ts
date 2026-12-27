@@ -41,8 +41,8 @@ export function setupAppSecurity(app: INestApplication): void {
     credentials: true,
   });
 
-  // Limit repeated requests for brute-force attacks. An internal service turns
-  // it off: all its users arrive from the address of the web app.
+  // Limit repeated requests for brute-force attacks. A service that the web app
+  // asks for all its users turns it off: they arrive from one address.
   if (configService.get("app.rateLimit") !== false) {
     app.use(
       rateLimit({
