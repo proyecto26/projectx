@@ -155,7 +155,7 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
       "summary 503",
     ]) {
       await t.test(`${width}px ${kind}`, async (run) => {
-        const ref = randomUUID();
+        let ref = randomUUID();
         const existing = kind.startsWith("summary");
         const hasCart = !existing && kind !== "empty";
         scenario = {
@@ -221,7 +221,25 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
               JSON.parse(localStorage.getItem("react-use-cart-shopping-cart"))
                 .items,
           );
-        if (kind === "changed reference") {
+        if (kind === "guest") {
+          await page.goto(`${origin}/privacy`);
+          await page
+            .locator("header button.btn-circle")
+            .filter({ hasText: "1" })
+            .click();
+          // An identity gateway can redirect to another origin before the loader runs.
+          const first = page.waitForRequest((request) =>
+            new URL(request.url()).pathname.startsWith("/checkout/"),
+          );
+          await page
+            .getByRole("button", { name: "Proceed to Checkout" })
+            .click();
+          const request = await first;
+          assert.equal(request.resourceType(), "document");
+          ref = new URL(request.url()).pathname.split("/").pop();
+          assert.match(ref, /^[a-f0-9-]{36}$/);
+          scenario.ref = ref;
+        } else if (kind === "changed reference") {
           const previous = randomUUID();
           let release;
           const pending = new Promise((resolve) => {
