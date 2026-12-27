@@ -15,6 +15,15 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Icon: Story = {};
+export const SignedOut: Story = {
+  render: () => (
+    <PhotoSearchContext value="/login">
+      <div className="buyer p-6">
+        <PhotoSearchButton />
+      </div>
+    </PhotoSearchContext>
+  ),
+};
 export const Text: Story = {
   args: {
     children: "Choose a photo",

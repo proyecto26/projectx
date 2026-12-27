@@ -11,6 +11,7 @@ import {
 import { useLocation, useNavigate, useRevalidator } from "react-router";
 import { PRODUCT_SEARCH_QUERY_KEY } from "@/hooks/useProductSearch";
 import { useSemanticSearch } from "@/hooks/useSemanticSearch";
+import { useAuth } from "./auth";
 
 type Photo = {
   /** Links the photo to its results page, `/marketplace?photo=<id>` */
@@ -33,6 +34,7 @@ export const usePhoto = () => use(PhotoContext);
 export function PhotoSearchProvider({ children }: { children: ReactNode }) {
   const semanticSearch = useSemanticSearch();
   const enabled = !!semanticSearch;
+  const { isAuthenticated } = useAuth();
   const [photo, setPhoto] = useState<Photo | null>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -92,7 +94,9 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
     [photo],
   );
   return (
-    <PhotoSearchContext value={enabled ? pick : null}>
+    <PhotoSearchContext
+      value={enabled ? (isAuthenticated ? pick : "/login") : null}
+    >
       <PhotoContext value={value}>{children}</PhotoContext>
     </PhotoSearchContext>
   );

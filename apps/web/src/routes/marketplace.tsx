@@ -260,6 +260,8 @@ const MEGABYTE = 1024 * 1024;
 /** The first three need another photo, so there is nothing to try again */
 const photoFailure = (status: number | undefined, maxBytes: number) => {
   switch (status) {
+    case 401:
+      return "Log in to search by photo.";
     case 413:
       return `This photo is too large. Use one of up to ${maxBytes / MEGABYTE} MB and 40 megapixels.`;
     case 415:
@@ -309,8 +311,10 @@ function PhotoResults({
               );
               return data;
             } catch (error) {
-              // Semantic search is off: the root loader says so to the whole page
-              if (statusOf(error) === 404) void revalidator.revalidate();
+              // Signed out, or semantic search is off: the root loader says so
+              // to the whole page
+              const code = statusOf(error);
+              if (code === 401 || code === 404) void revalidator.revalidate();
               throw error;
             }
           }
@@ -336,7 +340,7 @@ function PhotoResults({
       failure={photoFailure(failure, maxBytes)}
       loading={!!file && !refused && !!(ended.loading ?? list.loading)}
       retry={
-        !semanticSearch || (failure && [413, 415, 422].includes(failure))
+        !semanticSearch || (failure && [401, 413, 415, 422].includes(failure))
           ? undefined
           : list.retry
       }
