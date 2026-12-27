@@ -1,0 +1,118 @@
+[
+  {
+    "product": "Branching coral (Acropora murrayensis)",
+    "similar": [
+      "Staghorn coral (Acropora cervicornis)",
+      "Reef coral (Acropora diomedeae)",
+      "Reef coral (Acropora mangarevensis)",
+      "Reef coral (Acropora pagoensis)"
+    ]
+  },
+  {
+    "product": "Fossil clam (Anthonya cultriformis)",
+    "similar": [
+      "Fossil clam (Anthonya elongata)",
+      "Freshwater oyster shell (Acostaea dalyi)"
+    ]
+  },
+  {
+    "product": "Archaeotherium skull (Archaeotherium mortoni)",
+    "similar": [
+      "Archaeotherium fossil (Archaeotherium sp.)",
+      "Allosaurus upper jaw (Allosaurus fragilis)",
+      "Early toothed whale (Albertocetus meffordorum)",
+      "Fossil seal (Australophoca changorum)",
+      "Archaeopteryx fossil (Archaeopteryx siemensii)",
+      "Early whale sternum (Aetiocetus cotylalveus)"
+    ]
+  },
+  {
+    "product": "Baluster vase",
+    "similar": ["Beaker-shaped vase", "Ewer", "Glass vase"]
+  },
+  {
+    "product": "Baseball",
+    "similar": ["Golf ball", "Glass marble", "Table tennis paddle"]
+  },
+  {
+    "product": "Bell X-1 aircraft",
+    "similar": ["Space Shuttle Discovery", "Apollo 11 command module"]
+  },
+  {
+    "product": "Crab Nebula",
+    "similar": ["Cassiopeia A supernova remnant"]
+  },
+  {
+    "product": "Controller board, 14 ports",
+    "similar": ["Controller board, 10 ports", "Controller board, 8 ports"]
+  },
+  {
+    "product": "AHT20 temperature and humidity sensor",
+    "similar": ["SCD40 air quality sensor", "Soil moisture sensor"]
+  },
+  {
+    "product": "Push button module",
+    "similar": ["Rotary encoder"]
+  },
+  {
+    "product": "Stepper motor",
+    "similar": ["DC motor"]
+  },
+  {
+    "product": "N20 wheel, 50 mm",
+    "similar": ["N20 shaft coupler", "DC motor"]
+  },
+  {
+    "product": "Cross peen hammer",
+    "similar": ["Rubber mallet"]
+  },
+  {
+    "product": "L-shaped hex key set",
+    "similar": ["T-handle hex driver set", "Phillips screwdriver PH2"]
+  },
+  {
+    "product": "Cordless drill",
+    "similar": ["Angle grinder", "Cordless heat gun"]
+  },
+  {
+    "product": "Kettle",
+    "similar": ["Jug", "Thermos"]
+  },
+  {
+    "product": "Teacup",
+    "similar": ["Coffee mug", "Kylix drinking cup"]
+  },
+  {
+    "product": "Wine glass",
+    "similar": ["Glass vase", "Glass jar with gold lid", "Teacup", "Coffee mug"]
+  },
+  {
+    "product": "Watercolor pencil",
+    "similar": ["Metal ballpoint pen", "Alcohol marker set"]
+  },
+  {
+    "product": "Engine piston",
+    "similar": ["Crankshaft", "Flywheel", "Spark plug"]
+  },
+  {
+    "product": "Shock absorber",
+    "similar": ["Strut assembly"]
+  },
+  {
+    "product": "Hard hat",
+    "similar": [
+      "Safety goggles",
+      "Ear muffs",
+      "Face shield",
+      "Half mask respirator"
+    ]
+  },
+  {
+    "product": "Safety goggles",
+    "similar": ["Face shield", "Hard hat", "Half mask respirator", "Ear muffs"]
+  },
+  {
+    "product": "Golf ball",
+    "similar": ["Baseball", "Table tennis paddle", "Glass marble"]
+  }
+]

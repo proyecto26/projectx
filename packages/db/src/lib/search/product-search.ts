@@ -76,6 +76,9 @@ export function productEmbeddings(productId: number, profileId: number) {
 
 /** embed-text takes at most 2048 bytes, and a character has up to four */
 const EMBEDDED_TEXT_CHARS = 500;
+/** What is embedded of a product `p` */
+export const EMBEDDED_TEXT = Prisma.sql`
+  left(concat_ws('. ', p.name, p.category, p.description), ${EMBEDDED_TEXT_CHARS}::int)`;
 
 /** Products whose text was never embedded in a profile, or changed since */
 export function pendingTexts(
@@ -86,9 +89,7 @@ export function pendingTexts(
   return Prisma.sql`
     SELECT p.id AS "productId", source.text, md5(source.text) AS "textHash"
     FROM product p
-    CROSS JOIN LATERAL (
-      SELECT left(concat_ws('. ', p.name, p.category, p.description), ${EMBEDDED_TEXT_CHARS}::int) AS text
-    ) source
+    CROSS JOIN LATERAL (SELECT ${EMBEDDED_TEXT} AS text) source
     LEFT JOIN product_text_embedding t ON t.product_id = p.id AND t.profile_id = ${profileId}
     WHERE p.id > ${afterId} AND source.text ~ '[^[:space:]]'
       AND t.text_hash IS DISTINCT FROM md5(source.text)
