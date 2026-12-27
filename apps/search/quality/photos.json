@@ -1,0 +1,182 @@
+[
+  {
+    "sku": "SI-b3a05c85",
+    "name": "Freshwater oyster shell (Acostaea dalyi)",
+    "sha256": "1a42f6ffcc5b0b8608a1f45cade777d0fe0305919738cf009dbc2068caa1303d",
+    "related": ["SI-36c95795", "SI-23c39243"]
+  },
+  {
+    "sku": "SI-31d1de41",
+    "name": "Staghorn coral (Acropora cervicornis)",
+    "sha256": "e8d4950734fb71cca890a9c80a2ac0f37926e43f663d7f9e7bbb37705fa8736b",
+    "related": ["SI-e2fe113a", "SI-3d911744", "SI-193dd6e2", "SI-ea466b91"]
+  },
+  {
+    "sku": "SI-193dd6e2",
+    "name": "Reef coral (Acropora mangarevensis)",
+    "sha256": "f48b55de00880a343f739c7af244152e203e69eca5a1939f684568024d9f4c43",
+    "related": ["SI-e2fe113a", "SI-31d1de41", "SI-3d911744", "SI-ea466b91"]
+  },
+  {
+    "sku": "SI-36c95795",
+    "name": "Fossil clam (Anthonya cultriformis)",
+    "sha256": "c686db9679313b1bdf8b08977d1102f1f894f9ec81411217a7970c5adbabea29",
+    "related": ["SI-b3a05c85", "SI-23c39243"]
+  },
+  {
+    "sku": "SI-0fc17c4b",
+    "name": "Archaeotherium skull (Archaeotherium mortoni)",
+    "sha256": "0305a71ab476a3e241ac23399f506ff4ee5ec64a8683daec578e8fb8bd755468",
+    "related": ["SI-1a090f67", "SI-ba7962eb"]
+  },
+  {
+    "sku": "SI-d8c6393a",
+    "name": "Baluster vase",
+    "sha256": "12bcfcb89522860b4662ac3529037920d43740e8a0d22fe884f4f2794063b158",
+    "related": ["SI-d8c64b96", "NV-1HXTMT"]
+  },
+  {
+    "sku": "SI-349e8fa2",
+    "name": "Ewer",
+    "sha256": "aa56bda28d510fc185c0410327da4fca7f71fe2516a572cb6e21888b4d9ec2e1",
+    "related": ["NV-1FKEJNW", "NV-1IMKXDJ"]
+  },
+  {
+    "sku": "SI-547c78d1",
+    "name": "Kylix drinking cup",
+    "sha256": "38ac81f50263e1141f382dedabae5d3c259f66aa8a6ea422adbe4f301b3ac454",
+    "related": ["NV-13S3TRI", "NV-P3FGEX", "NV-9SMV36"]
+  },
+  {
+    "sku": "SI-81b195cd",
+    "name": "Baseball",
+    "sha256": "39c106358f3ae1bbd2dc0a30b937c1c4f6b90b0d5acac7dd34e37d0794136c15",
+    "related": ["NV-6XICZ4", "NV-1BHRVCU"]
+  },
+  {
+    "sku": "SI-6c69a6bb",
+    "name": "Bell X-1 aircraft",
+    "sha256": "e2c00ea4a8ef48584e0665c7b25db0a64af01471e9bea102353c2c2ff3f178fa",
+    "related": ["SI-d8c636ce"]
+  },
+  {
+    "sku": "SI-d8c63e8a",
+    "name": "Apollo 11 command module",
+    "sha256": "66c6eee1d345501905ca8a2ab63ba7d13303cc4a759975028cf01a703f42bb8c",
+    "related": ["SI-d8c636ce", "SI-571330ee"]
+  },
+  {
+    "sku": "AT-01",
+    "name": "Controller board, 14 ports",
+    "sha256": "6ca404bfeaa51e1ccc6fc0c5a597cee42ffaac6a6bd1e373d7335370b1970af1",
+    "related": ["AT-02", "AT-03"]
+  },
+  {
+    "sku": "AT-05",
+    "name": "DC motor",
+    "sha256": "700a3369e63cd831c9360707d5e631a7300aed826e7dcb5adfc0884b67cb87fd",
+    "related": ["AT-20", "SI-a18922b9"]
+  },
+  {
+    "sku": "AT-06",
+    "name": "AHT20 temperature and humidity sensor",
+    "sha256": "a145cb2cc169480d39d073e5a968fe4fee1aa0d25d06cb2b23d4e42275488f4b",
+    "related": ["AT-09"]
+  },
+  {
+    "sku": "AT-11",
+    "name": "Microphone module",
+    "sha256": "1c8c8877f765385552b5263e2cca82cd83a32d2a0bfa200ec1aa454a7e0cae7c",
+    "related": ["AT-12"]
+  },
+  {
+    "sku": "AT-16",
+    "name": "ST7735 TFT display",
+    "sha256": "f33d05df85d3df81b263fee2c21b696088a9ba0c4f76595d10639d206034b0af",
+    "related": ["AT-17"]
+  },
+  {
+    "sku": "AT-23",
+    "name": "USB-C connector module",
+    "sha256": "7fb127ad32be3d7c73fa37e41934e4806c2a05ee2156d9ee66b2b922d796f30a",
+    "related": ["AT-24"]
+  },
+  {
+    "sku": "NV-1EGFYD9",
+    "name": "Cross peen hammer",
+    "sha256": "71a76162916f5f6b46debd7a0318686f483770257c11fe784bcad8e1ea02599c",
+    "related": ["NV-MSTN58"]
+  },
+  {
+    "sku": "NV-1P1MS0S",
+    "name": "T-handle hex driver set",
+    "sha256": "1646d9396fdd28f8f5dfc05df52e7f495f9848b5fe7798e4314d648a590ab9ff",
+    "related": ["NV-1A5OXEP"]
+  },
+  {
+    "sku": "NV-1L0VOYQ",
+    "name": "Long nose pliers",
+    "sha256": "f786f21eaa690f510f61f4644e5014e6b76c9ab2e359eb1c06695c9c3beade7d",
+    "related": ["NV-OH7LWR"]
+  },
+  {
+    "sku": "NV-1I4TIU3",
+    "name": "Adjustable wrench",
+    "sha256": "231385cfdbadccdab483fe441de4b9abf5d64fb65d5059447330aeb7eb98b4e7",
+    "related": ["NV-11J5KO0"]
+  },
+  {
+    "sku": "NV-165QGLD",
+    "name": "Cordless drill",
+    "sha256": "afaa1d8ba4f848d21d0c989a7cf034e4fdf866b190fa686888ca09e4ccae2998",
+    "related": ["NV-M54JK9", "NV-5DO9GQ"]
+  },
+  {
+    "sku": "NV-1IMKXDJ",
+    "name": "Kettle",
+    "sha256": "9b39ba65d0fa30a19335e7388bc9394012c61f4a8dd9e37fc42f93316cac59a9",
+    "related": ["NV-1FKEJNW", "SI-349e8fa2"]
+  },
+  {
+    "sku": "NV-13S3TRI",
+    "name": "Coffee mug",
+    "sha256": "11353873e03fe811f95c16fe1a434476800f97af312cebc41ca5cf4efdeea038",
+    "related": ["NV-P3FGEX", "SI-547c78d1"]
+  },
+  {
+    "sku": "NV-9SMV36",
+    "name": "Wine glass",
+    "sha256": "5616afb143cf8d655bf3eda8481162cbe3e58be4c1d55899c6ab799aa5d3644e",
+    "related": ["SI-547c78d1", "NV-P3FGEX"]
+  },
+  {
+    "sku": "NV-W318LW",
+    "name": "Metal ballpoint pen",
+    "sha256": "25d008b3d37e6af1db5d4ec019abb0bdc543c62d82dfae5da698ae6165c0df26",
+    "related": ["NV-ACVIOY", "NV-TQ2UEN"]
+  },
+  {
+    "sku": "NV-1RPC6GG",
+    "name": "Manual transmission",
+    "sha256": "93b24930971e51abf550748b5cef2524e1a2db75d92b4b10af7a8899e817ee9b",
+    "related": ["NV-1HB9VF6"]
+  },
+  {
+    "sku": "NV-16B5JYB",
+    "name": "Shock absorber",
+    "sha256": "7caad3f59b8d6ecba9204998a3dd3e552fa282a80c2e4c2707c8cac10a8eb4a1",
+    "related": ["NV-1C2PGJ5"]
+  },
+  {
+    "sku": "NV-3SB0LN",
+    "name": "Face shield",
+    "sha256": "94930014e5f258a5e5f216a9ed5a74aa9e8a8d4d7ec6c80f903e35402bfa704a",
+    "related": ["NV-12L851D"]
+  },
+  {
+    "sku": "NV-1BHRVCU",
+    "name": "Glass marble",
+    "sha256": "43cada76b9e4761aec768912d97893c582ae5b6006abb317cf3a9fb0b98d4e2a",
+    "related": ["SI-81b195cd", "NV-6XICZ4"]
+  }
+]

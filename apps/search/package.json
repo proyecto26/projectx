@@ -10,7 +10,7 @@
     "start:prod": "node dist/main",
     "dev": "nest start --watch",
     "lint": "biome check .",
-    "test": "vitest run",
+    "test": "vitest run && node --test quality/photo-score.test.mjs",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "typecheck": "tsc --noEmit"
   },
