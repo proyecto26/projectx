@@ -3,8 +3,10 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { Prisma } from "../../../generated/prisma/client";
 import { PrismaService } from "../prisma.service";
 import {
+  EMBEDDED_TEXT,
   fusedProducts,
-  productEmbedding,
+  pendingTexts,
+  productEmbeddings,
   SEARCH_STATEMENT_TIMEOUT,
   searchTransaction,
   trigramProducts,
@@ -231,11 +233,22 @@ export type ProductVectorHit = {
   storageKey: string;
 };
 
+export type PendingText = {
+  productId: number;
+  text: string;
+  textHash: string;
+};
+
 export type ProductLexicalHit = { productId: number; trigram: number };
 
 export type ProductSearchOptions = SearchFilters & {
   text?: string;
-  vector?: { embedding: readonly number[]; profileId: number };
+  vector?: {
+    embedding: readonly number[];
+    /** Also compares the text of the products, for the mean of both */
+    textEmbedding?: readonly number[];
+    profileId: number;
+  };
   /** Final result count. Neither branch is truncated to the page size. */
   limit?: number;
 };
@@ -1537,6 +1550,8 @@ export class SearchRepositoryService {
           options.vector.profileId,
           options,
           200,
+          options.vector.textEmbedding &&
+            toVector(options.vector.textEmbedding),
         )
       : undefined;
     return this.productQuery<ProductSearchHit>(
@@ -1550,19 +1565,44 @@ export class SearchRepositoryService {
   }
 
   /**
-   * The stored embedding of a product's current thumbnail. Null when the
-   * product doesn't exist, and a null `embedding` when it isn't indexed.
+   * The stored vectors of a product's current thumbnail and text. Null when
+   * the product doesn't exist, and a null vector until it is indexed.
    */
-  async productEmbedding(
+  async productEmbeddings(
     productId: number,
     profileId: number,
-  ): Promise<{ embedding: number[] | null } | null> {
-    const [row] = await this.productQuery<{ embedding: string | null }>(
-      productEmbedding(productId, profileId),
-    );
+  ): Promise<{ image: number[] | null; text: number[] | null } | null> {
+    const [row] = await this.productQuery<{
+      image: string | null;
+      text: string | null;
+    }>(productEmbeddings(productId, profileId));
     if (!row) return null;
     // pgvector writes a vector as a JSON array
-    return { embedding: row.embedding && JSON.parse(row.embedding) };
+    return {
+      image: row.image && JSON.parse(row.image),
+      text: row.text && JSON.parse(row.text),
+    };
+  }
+
+  /** The next products, by ID, whose text needs an embedding */
+  pendingTexts(profileId: number, afterId: number, limit: number) {
+    return this.productQuery<PendingText>(
+      pendingTexts(profileId, afterId, limit),
+    );
+  }
+
+  /** Writes nothing when the product was deleted or its text changed meanwhile */
+  async writeTextEmbedding(
+    { productId, textHash }: Omit<PendingText, "text">,
+    profileId: number,
+    embedding: readonly number[],
+  ): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO product_text_embedding (product_id, profile_id, text_hash, embedding)
+      SELECT p.id, ${profileId}, ${textHash}, ${toVector(embedding)}::halfvec(768)
+      FROM product p WHERE p.id = ${productId} AND md5(${EMBEDDED_TEXT}) = ${textHash}
+      ON CONFLICT (product_id, profile_id) DO UPDATE
+      SET text_hash = EXCLUDED.text_hash, embedding = EXCLUDED.embedding`;
   }
 
   /** Exact search over current linked thumbnails, independent of the corpus HNSW index. */

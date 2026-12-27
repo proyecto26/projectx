@@ -24,6 +24,7 @@ Search creates its schedules when the worker starts and checks them every minute
 |---|---|---|
 | `search-repair-assets` | Every 5 minutes | `repairAssets` |
 | `search-reconcile-products` | Every minute | `requestReconciliation({ full: false })` |
+| `search-embed-texts` | Every minute | `embedProductTexts()`, see [similar products](VISUAL_SEARCH.md#similar-products) |
 | `search-reconcile-all` | 03:15 | `requestReconciliation({ full: true })` |
 | `search-sweep-orphans` | 04:15 | `sweepOrphans` |
 

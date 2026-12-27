@@ -26,7 +26,8 @@ export class ProductSearchScoreDto {
   score!: number;
 
   @ApiProperty({
-    description: "Cosine similarity of the thumbnail",
+    description:
+      "Cosine similarity of the thumbnail. For similar products, the mean with the one of the text",
     type: Number,
     nullable: true,
   })
@@ -80,7 +81,7 @@ export class ProductSearchResponseDto {
   cursor!: string | null;
 
   @ApiProperty({
-    description: "Length of the ranked list, at most 200",
+    description: "Length of the ranked list, at most 200, or 8 without words",
     type: Number,
   })
   totalEstimate!: number;
