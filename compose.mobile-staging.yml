@@ -104,6 +104,8 @@ services:
       <<: *no-auth
       NODE_ENV: production
       PRODUCT_PORT: "8083"
+      # The gateway limits each visitor
+      PRODUCT_RATE_LIMIT: "false"
       JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
       DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
 

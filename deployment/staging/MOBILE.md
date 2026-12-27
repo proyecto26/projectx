@@ -8,7 +8,7 @@ Generate independent random hex values of at least 32 bytes each for `JWT_SECRET
 
 Run `docker compose -f compose.mobile-staging.yml up -d --build` after setting the environment. The compose file publishes no ports. Route a private, access-controlled HTTPS hostname to `gateway:8080` on this application's network. Keep the database, Temporal and service ports internal. Coolify can rename the gateway with a resource suffix. Check its network alias before configuring the connector.
 
-The gateway allows each visitor 10 requests per second with bursts of 50, and answers 429 above that. Static files don't count. It identifies visitors by `CF-Connecting-IP`, so only the Cloudflare connector may reach it: requests without that header have no limit. People behind one address share the limit. The product service has no limit of its own, because the web app asks it for every visitor from one address.
+The gateway allows each visitor 10 requests per second with bursts of 50, and answers 429 above that. Static files don't count. It identifies visitors by `CF-Connecting-IP`, which a caller could forge without Cloudflare in front, so only the connector may reach the gateway. Without the header, the connection's address counts. People behind one address share the limit. `PRODUCT_RATE_LIMIT=false` turns off the limit of the product service, which would count every visitor as one: the web app asks it for all of them.
 
 Visitors without an Access session can only open the paths marked as public in the Access application. `/catalog-search` is one of them, for suggestions and "Show more". Keep `/photo-search` behind Access.
 
