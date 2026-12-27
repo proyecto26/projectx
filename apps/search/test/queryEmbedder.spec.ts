@@ -89,7 +89,7 @@ describe("query embedder", () => {
     );
   });
 
-  it("gives up at its timeout, with the client and without a service", async () => {
+  it("gives up on timeout and on client cancellation", async () => {
     const embedder = await setup();
     await expect(embedder.text("secret", live)).rejects.toThrow(
       /failed: TimeoutError$/,
@@ -99,6 +99,11 @@ describe("query embedder", () => {
     setTimeout(() => gone.abort(), 20);
     await expect(waiting).rejects.toThrow(/failed: AbortError$/);
     await expect.poll(() => server?.abandoned()).toBe(2);
+  });
+
+  it("reports connection refusal when the service is unavailable", async () => {
+    // Use a fresh origin so a socket left by an abort cannot be reused.
+    const embedder = await setup();
     server?.close();
     await expect(embedder.text("secret", live)).rejects.toThrow(
       /failed: ECONNREFUSED$/,
