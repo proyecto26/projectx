@@ -20,13 +20,15 @@ export const loader = async ({ params }: Route.LoaderArgs) => {
       axios.get<ProductDto>(`${productAPIUrl}/product/${id}`, {
         timeout: 5000,
       }),
-      axios.get<{ products: ProductDto[]; total: number }>(
-        `${productAPIUrl}/product`,
-        {
-          params: { limit: 5 },
-          timeout: 5000,
-        },
-      ),
+      axios
+        .get<{ products: ProductDto[]; total: number }>(
+          `${productAPIUrl}/product`,
+          {
+            params: { limit: 5 },
+            timeout: 5000,
+          },
+        )
+        .catch(() => ({ data: { products: [] } })),
     ]);
     // Filter out the current product from related and take up to 4
     const related = relatedRes.data.products
@@ -38,7 +40,9 @@ export const loader = async ({ params }: Route.LoaderArgs) => {
       "Product detail loader error:",
       error instanceof Error ? error.message : error,
     );
-    throw new Response("Product not found", { status: 404 });
+    if (axios.isAxiosError(error) && error.response?.status === 404)
+      throw new Response("Product not found", { status: 404 });
+    throw new Response("Product unavailable", { status: 503 });
   }
 };
 
@@ -65,3 +69,5 @@ export default function ProductDetailRoute({
     />
   );
 }
+
+export { BuyerReadError as ErrorBoundary } from "./BuyerReadError";
