@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import type {
+import { NestFactory } from "@nestjs/core";
+import {
   SearchRepositoryService,
   ThumbnailReconciliationService,
 } from "@projectx/db";
@@ -15,7 +16,10 @@ import {
   Worker,
 } from "@temporalio/worker";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ActivitiesService } from "../src/app/activities/activities.service";
+import {
+  ActivitiesService,
+  THUMBNAIL_SOURCE,
+} from "../src/app/activities/activities.service";
 import type { ThumbnailSource } from "../src/app/activities/refresh-thumbnail";
 import {
   RECONCILIATION_ID,
@@ -104,6 +108,36 @@ describe("refreshing a live thumbnail", () => {
       env.run(activities.reconcileThumbnailPage, { ...window, full }, null);
     return { download, store, scans, assets, signalWithStart, scan, env };
   }
+
+  it.each([
+    false,
+    true,
+  ])("resolves Nest activities with source registered = %s", async (enabled) => {
+    const { scans, assets, env, download, store } = setup();
+    scans.current.mockResolvedValue({ ...live, sha256: digest });
+    const source = { provide: THUMBNAIL_SOURCE, useValue: { download, store } };
+    const context = await NestFactory.createApplicationContext(
+      {
+        module: class TestActivitiesModule {},
+        providers: [
+          ActivitiesService,
+          { provide: ThumbnailReconciliationService, useValue: scans },
+          { provide: SearchRepositoryService, useValue: assets },
+          ...(enabled ? [source] : []),
+        ],
+      },
+      { abortOnError: false, logger: false },
+    );
+    try {
+      const service = context.get(ActivitiesService);
+      await env.run(() =>
+        service.reconcileThumbnailPage({ ...window, full: true }, null),
+      );
+      expect(download).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    } finally {
+      await context.close();
+    }
+  });
 
   it("leaves minute scans and unfinished assets alone and skips identical bytes", async () => {
     const { scan, scans, download, store, assets, signalWithStart } = setup();

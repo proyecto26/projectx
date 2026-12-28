@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
   type Fence,
   SearchRepositoryService,
@@ -15,6 +15,8 @@ import {
 } from "@temporalio/activity";
 
 import { refreshThumbnail, type ThumbnailSource } from "./refresh-thumbnail";
+
+export const THUMBNAIL_SOURCE = Symbol("THUMBNAIL_SOURCE");
 
 type Outcome =
   | "unchanged"
@@ -126,6 +128,8 @@ export class ActivitiesService {
     private readonly scans: ThumbnailReconciliationService,
     @Inject(SearchRepositoryService)
     private readonly assets: SearchRepositoryService,
+    @Optional()
+    @Inject(THUMBNAIL_SOURCE)
     private readonly source?: ThumbnailSource,
   ) {}
 
