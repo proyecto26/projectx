@@ -45,3 +45,57 @@ describe("search HTTP configuration", () => {
     expect(() => httpConfig({ ...env, ...invalid })).toThrow(message);
   });
 });
+
+describe("product page search configuration", () => {
+  const enabled = {
+    ...env,
+    EMBED_TEXT_URL: "http://embed-text:8085",
+    EMBED_IMAGE_URL: "http://embed-image:8086",
+    SEARCH_SEMANTIC_ENABLED: "true",
+    SEARCH_PAGE_ENABLED: "true",
+    SEARCH_PAGE_HOSTS:
+      "Shop.example.test, shop.example.test, outlet.example.test",
+    SEARCH_PAGE_IMAGE_HOSTS: "images.example.test",
+  };
+
+  it("does not infer permission from semantic search or ingestion settings", () => {
+    for (const SEARCH_PAGE_ENABLED of [undefined, "", "false"])
+      expect(
+        httpConfig({ ...enabled, SEARCH_PAGE_ENABLED }).pageSearch,
+      ).toBeUndefined();
+    expect(httpConfig(enabled).pageSearch).toEqual({
+      pageHosts: ["shop.example.test", "outlet.example.test"],
+      imageHosts: ["images.example.test"],
+    });
+    expect(() =>
+      httpConfig({ ...enabled, SEARCH_SEMANTIC_ENABLED: "false" }),
+    ).toThrow("requires SEARCH_SEMANTIC_ENABLED");
+    expect(() =>
+      httpConfig({ ...enabled, SEARCH_PAGE_ENABLED: "yes" }),
+    ).toThrow("Invalid SEARCH_PAGE_ENABLED");
+  });
+
+  it.each([
+    "SEARCH_PAGE_HOSTS",
+    "SEARCH_PAGE_IMAGE_HOSTS",
+  ])("requires exact DNS names for %s", (key) => {
+    for (const value of [
+      undefined,
+      "",
+      "shop.example.test,",
+      "*.example.test",
+      "shop.example.test:443",
+      "https://shop.example.test",
+      "shop.example.test/path",
+      "shop.example.test.",
+      "localhost",
+      "127.0.0.1",
+      "127.1",
+      "[::1]",
+      "a..test",
+      "-shop.test",
+      "user@shop.test",
+    ])
+      expect(() => httpConfig({ ...enabled, [key]: value })).toThrow(key);
+  });
+});

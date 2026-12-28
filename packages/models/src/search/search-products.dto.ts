@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { plainToInstance, Transform } from "class-transformer";
 import {
   ArrayMaxSize,
@@ -131,4 +131,20 @@ export class SearchByImageDto {
   @IsObject()
   @ValidateNested()
   options?: SearchOptionsDto;
+}
+
+export const SEARCH_PAGE_URL_MAX_BYTES = 2048;
+
+/** JSON body of POST /search/products/page. Never send the URL as a query parameter. */
+export class SearchByPageDto extends SearchOptionsDto {
+  @ApiProperty({
+    description:
+      "An HTTPS product page on an approved host (up to 2048 UTF-8 bytes)",
+    type: String,
+    format: "uri",
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(SEARCH_PAGE_URL_MAX_BYTES)
+  url!: string;
 }
