@@ -282,7 +282,12 @@ describe("semantic search", () => {
     const { service, live, search, stored } = setup(ranked(30), [], embedder);
     const first = await service.searchByImage(PNG, { maxPrice: 9 }, live);
     expect(first).toMatchObject({ mode: "vector", degraded: false });
-    expect(embedder.image).toHaveBeenCalledWith(PNG, "image/png", live);
+    expect(embedder.image).toHaveBeenCalledWith(
+      PNG,
+      "image/png",
+      live,
+      undefined,
+    );
     expect(JSON.stringify([...stored.values()])).not.toContain(
       PNG.toString("base64"),
     );
@@ -290,6 +295,50 @@ describe("semantic search", () => {
       mode: "vector",
       degraded: false,
     });
+  });
+
+  it("binds the ranking to both inputs without persisting them", async () => {
+    const embedder = embedding();
+    const { service, live, repository, stored } = setup(
+      ranked(30),
+      [],
+      embedder,
+    );
+    for (const q of ["green ceramic", "red ceramic"]) {
+      const first = await service.searchByImage(PNG, { q, maxPrice: 9 }, live);
+      expect(first).toMatchObject({ mode: "hybrid", degraded: false });
+      expect(embedder.image).toHaveBeenLastCalledWith(
+        PNG,
+        "image/png",
+        live,
+        q,
+      );
+      expect(repository.searchProducts).toHaveBeenLastCalledWith({
+        text: q,
+        vector,
+        minSimilarity: 0.4,
+        maxPrice: 9,
+      });
+    }
+    expect(embedder.text).not.toHaveBeenCalled();
+    const sessions = [...stored.values()];
+    expect(new Set(sessions.map((s) => s.queryHash)).size).toBe(2);
+    expect(JSON.stringify(sessions)).not.toContain("ceramic");
+    expect(JSON.stringify(sessions)).not.toContain(PNG.toString("base64"));
+  });
+
+  it("doesn't fall back to text after a disconnect", async () => {
+    const embedder = embedding();
+    const { service, repository } = setup([], [], embedder);
+    const gone = new AbortController();
+    embedder.image.mockImplementationOnce(async () => {
+      gone.abort();
+      throw new QueryEmbeddingError("aborted");
+    });
+    await expect(
+      service.searchByImage(PNG, { q: "vase" }, gone.signal),
+    ).rejects.toMatchObject({ status: 499 });
+    expect(repository.searchProducts).not.toHaveBeenCalled();
   });
 
   it("checks an image before its inference", async () => {

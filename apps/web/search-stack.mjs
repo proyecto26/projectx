@@ -81,7 +81,13 @@ export async function startStack(t, env = {}) {
       totalEstimate: total,
       totalIsCapped: body.q === "capped",
       degraded: false,
-      mode: control.mode ?? (body.image || body.similar ? "vector" : "lexical"),
+      mode:
+        control.mode ??
+        (body.image && body.q
+          ? "hybrid"
+          : body.image || body.similar
+            ? "vector"
+            : "lexical"),
     });
   });
   const origin = await startWeb(t, product, { SEARCH_API_URL: search, ...env });

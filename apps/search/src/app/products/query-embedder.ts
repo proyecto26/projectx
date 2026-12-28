@@ -72,6 +72,7 @@ export class QueryEmbedder {
     bytes: Buffer,
     contentType: string,
     signal: AbortSignal,
+    text?: string,
   ): Promise<QueryVector> {
     const deadline = deadlineOf(signal, this.timeouts.image);
     const body = new FormData();
@@ -80,6 +81,7 @@ export class QueryEmbedder {
       new Blob([new Uint8Array(bytes)], { type: contentType }),
       "image",
     );
+    if (text) body.append("text", text);
     const { vector, profileId } = await this.request(
       new URL("/embed/image", this.config.embedImageUrl),
       { body },

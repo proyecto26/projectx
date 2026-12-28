@@ -38,6 +38,7 @@ export type CatalogProps = {
   ranked?: boolean;
   /** Search answered without its ranking */
   degraded?: boolean;
+  degradedText?: string;
 };
 
 /** A list this short came in one page, and its total says it all */
@@ -63,6 +64,7 @@ export function MarketplacePage({
   totalIsCapped,
   ranked,
   degraded,
+  degradedText = "Search is limited right now, so some matches may be missing.",
 }: CatalogProps) {
   const [params, setParams] = useSearchParams();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -215,9 +217,7 @@ export function MarketplacePage({
               )}
               {degraded && !failed && (
                 <div className="mb-4 flex flex-wrap items-center gap-x-3 rounded-lg bg-(--muted) px-3 py-1 text-sm">
-                  <output>
-                    Search is limited right now, so some matches may be missing.
-                  </output>
+                  <output>{degradedText}</output>
                   <button
                     type="button"
                     className="min-h-11 font-bold underline"

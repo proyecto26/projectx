@@ -93,6 +93,21 @@ test("photo and similar web routes", { timeout: 60000 }, async (t) => {
     ]);
     assert.deepEqual([page.mode, page.next], ["vector", { cursor: "12" }]);
   });
+  await t.test(
+    "normalizes search words before adding them to the upload",
+    async () => {
+      const query = `?category=Sports&search=+%00${"x".repeat(210)}`;
+      assert.equal((await send(PNG, { query, cookie: "" })).status, 401);
+      assert.equal((await send(PNG, { query })).status, 200);
+      assert.equal((await send(PNG, { query: "?search=+%00+" })).status, 200);
+      const image = { size: PNG.length, type: "image/png" };
+      assert.deepEqual(calls.search, [
+        { image, categories: ["Sports"], q: "x".repeat(200) },
+        { image },
+      ]);
+    },
+  );
+
   await t.test("a photo needs a session, similar products don't", async () => {
     assert.equal((await send(PNG, { cookie: "" })).status, 401);
     const probe = (headers) => fetch(`${origin}/photo-search`, { headers });
@@ -386,6 +401,84 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     assert.equal(await page.locator("article").count(), 0);
     await page.close();
   });
+
+  for (const width of [390, 1440]) {
+    await t.test(
+      `${width}px combines header words and photo, retries and refines`,
+      async () => {
+        const { page, pick, results, button, focused } = await visit(
+          "/marketplace?category=Sports",
+          width,
+        );
+        if (width < 768) await button("Open search").tap();
+        await page
+          .getByRole("searchbox", { name: "Search products" })
+          .fill(" blue ");
+        control.answer = (body, res) => {
+          if (!body.image) return false;
+          json(res, {
+            products: range(1, 2),
+            cursor: null,
+            totalEstimate: 2,
+            degraded: true,
+            mode: "lexical",
+          });
+          return true;
+        };
+        await pick();
+        await page
+          .getByText("Showing results for your words only", { exact: false })
+          .waitFor();
+        await focused("Results for your photo and “blue”");
+        const id = new URL(page.url()).searchParams.get("photo");
+        assert.ok(id);
+        assert.deepEqual(
+          images().map(({ q }) => q),
+          ["blue"],
+        );
+        assert.deepEqual(images()[0].categories, ["Sports"]);
+        control.answer = null;
+        await button("Try again").click();
+        await results(12);
+        await button("Show more products").click();
+        await results(24);
+        assert.deepEqual(
+          images().map(({ q }) => q),
+          ["blue", "blue"],
+        );
+        assert.deepEqual(calls.search.at(-1), { cursor: "12" });
+
+        const words = page.getByRole("searchbox", {
+          name: "Refine your photo search",
+        });
+        await words.fill("verde");
+        await button("Refine results").click();
+        await focused("Results for your photo and “verde”");
+        await results(12);
+        assert.equal(new URL(page.url()).searchParams.get("photo"), id);
+        assert.equal(images().at(-1).q, "verde");
+        assert.deepEqual(images().at(-1).categories, ["Sports"]);
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+
+        await pick(photo, "Change photo");
+        await page.waitForURL((url) => url.searchParams.get("photo") !== id);
+        await results(12);
+        assert.equal(images().length, 4);
+        assert.equal(images().at(-1).q, "verde");
+        await button("Remove photo").click();
+        await focused("Results for “verde”");
+        assert.deepEqual(calls.search.at(-1), {
+          q: "verde",
+          categories: ["Sports"],
+        });
+        await page.close();
+      },
+    );
+  }
 
   await t.test("a replaced photo takes its results with it", async () => {
     const { page, pick, preview } = await visit("/product/7");

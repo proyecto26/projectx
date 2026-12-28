@@ -68,7 +68,7 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
     if (!enabled) setPhoto(null);
   }, [enabled]);
 
-  function pick(file: File) {
+  function pick(file: File, words?: string) {
     const id = String(Date.now());
     const refused = !PHOTO_TYPES.includes(file.type)
       ? 415
@@ -82,6 +82,7 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
       url: refused ? undefined : URL.createObjectURL(file),
     });
     const params = new URLSearchParams({ photo: id });
+    if (words?.trim()) params.set("search", words.trim());
     const category =
       pathname === "/marketplace" &&
       new URLSearchParams(search).get("category");

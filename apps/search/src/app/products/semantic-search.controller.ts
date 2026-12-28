@@ -59,7 +59,7 @@ class UploadLimitFilter implements ExceptionFilter {
   }
 }
 
-/** Searches by vector only. Not registered while SEARCH_SEMANTIC_ENABLED is off. */
+/** Searches that require a vector service. Not registered while SEARCH_SEMANTIC_ENABLED is off. */
 @ApiTags("Search")
 @ApiOkResponse({ type: ProductSearchResponseDto })
 @ApiBadRequestResponse({ description: "INVALID_SEARCH" })
@@ -74,7 +74,7 @@ export class SemanticSearchController {
   @ApiOperation({
     summary: "Search products by image",
     description:
-      "The 8 products whose image looks most like the uploaded one, which isn't stored. Takes up to 30 seconds.",
+      "Up to 8 visual results alone. With options.q, rank by photo and words together, or by words alone when inference is unavailable. The photo is not stored.",
   })
   @ApiConsumes("multipart/form-data")
   @ApiBody({
@@ -83,7 +83,7 @@ export class SemanticSearchController {
       required: ["image"],
       properties: {
         image: { type: "string", format: "binary" },
-        options: { type: "string", description: "SearchOptionsDto as JSON" },
+        options: { type: "string", description: "SearchQueryDto as JSON" },
       },
     },
   })

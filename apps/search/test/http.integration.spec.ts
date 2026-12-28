@@ -455,6 +455,56 @@ describe("semantic search", () => {
     expect(embeddings.calls).toHaveLength(before);
   });
 
+  it("sends one mixed query and fuses its vector with the words", async () => {
+    embeddings.answer = () => vectors();
+    const before = embeddings.calls.length;
+    const first = await byImage(PNG, {
+      q: "  ceramic vase ",
+      categories: ["Home"],
+      minPrice: 3,
+      limit: 5,
+    });
+    expect(first).toMatchObject({
+      status: 200,
+      body: { mode: "hybrid", degraded: false, totalEstimate: 23 },
+    });
+    expect(first.body.scores[0]).toMatchObject({
+      productId: ids["VASE-3"],
+      vectorRank: 1,
+      lexicalRank: 1,
+    });
+    const second = await json("", { cursor: first.body.cursor, limit: 5 });
+    expect(second.body.mode).toBe("hybrid");
+    expect(embeddings.calls).toHaveLength(before + 1);
+    const call = embeddings.calls[before];
+    expect(call?.path).toBe("/embed/image");
+    const form = await new Response(new Uint8Array(call?.body ?? []), {
+      headers: { "Content-Type": call?.type ?? "" },
+    }).formData();
+    expect(form.get("text")).toBe("ceramic vase");
+    const file = form.get("image") as File;
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(PNG);
+  });
+
+  it("keeps mixed results lexical after an outage and rejects unreadable photos", async () => {
+    embeddings.answer = () => ({ status: 503, body: {} });
+    const first = await byImage(PNG, { q: "vase", categories: ["Home"] });
+    expect(first).toMatchObject({
+      status: 200,
+      body: { mode: "lexical", degraded: true, totalEstimate: 25 },
+    });
+    embeddings.answer = () => vectors();
+    expect(await json("", { cursor: first.body.cursor })).toMatchObject({
+      status: 200,
+      body: { mode: "lexical", degraded: true },
+    });
+    embeddings.answer = () => ({ status: 422, body: {} });
+    expect(await byImage(PNG, { q: "vase" })).toMatchObject({
+      status: 422,
+      body: { code: "INVALID_IMAGE" },
+    });
+  });
+
   it("pages an image search with the filters of text", async () => {
     embeddings.answer = () => vectors();
     const first = await byImage(PNG, {
@@ -523,7 +573,11 @@ describe("semantic search", () => {
       "not json",
       "[]",
       { limit: 49 },
-      { q: "vase" },
+      { q: 42 },
+      { q: "  " },
+      { q: "a".repeat(201) },
+      { q: "vase", suggest: true },
+      { cursor: "bogus" },
       { categories: "Home" },
     ])
       expect((await byImage(PNG, options)).status).toBe(400);
