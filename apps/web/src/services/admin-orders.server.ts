@@ -11,12 +11,13 @@ import type {
   AdminOrderListResponseDto,
   AdminStatsDto,
 } from "../types/admin-orders";
+import { visitorHeaders } from "./visitor.server";
 
 export async function adminOrders(request: Request) {
   const token = await getAccessTokenOrRedirect(request);
   const client = axios.create({
     baseURL: `${orderAPIUrl}/order/orders/admin/`,
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...visitorHeaders(request), Authorization: `Bearer ${token}` },
     timeout: 10000,
     signal: request.signal,
   });

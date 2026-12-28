@@ -1,13 +1,14 @@
 import type { AuthResponseDto } from "@projectx/models";
 import axios from "axios";
 import isInteger from "lodash/isInteger";
-import { redirect } from "react-router";
+import { data, redirect } from "react-router";
 
 import { authAPIUrl } from "@/config/app.config.server";
 import { getAuthSession } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
 import { LoginPage } from "@/pages/LoginPage";
 import { logger } from "@/services/logger.server";
+import { visitorHeaders } from "@/services/visitor.server";
 import type { Route } from "./+types/login";
 
 enum FormIntents {
@@ -17,20 +18,30 @@ enum FormIntents {
 
 const AUTH_API = `${authAPIUrl}/auth`;
 
+function loginError(error: unknown, message: string) {
+  const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+  if (status === 429)
+    return data(
+      { error: "Too many attempts. Try again in five minutes.", ok: false },
+      { status },
+    );
+  // The Axios error can include the code and the visitor address.
+  logger.error({ status }, message);
+  return { error: message, ok: false };
+}
+
 export const action = async ({ request }: Route.ActionArgs) => {
   const formData = await request.clone().formData();
   await csrf.validate(formData, request.headers);
+  const headers = visitorHeaders(request);
   const email = formData.get("email");
   const intent = formData.get("intent");
   if (intent === FormIntents.LOGIN) {
     try {
-      await axios.post(`${AUTH_API}/login`, {
-        email,
-      });
+      await axios.post(`${AUTH_API}/login`, { email }, { headers });
       return { ok: true, intent };
     } catch (error) {
-      logger.error(error);
-      return { error: "Failed to send login email", ok: false };
+      return loginError(error, "Failed to send login email");
     }
   } else if (intent === FormIntents.VERIFY_CODE) {
     const code = formData.get("code");
@@ -44,6 +55,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
           email,
           code: Number(code),
         },
+        { headers },
       );
       const { setAuthUser, setAuthAccessToken, commitSession } =
         await getAuthSession(request);
@@ -56,8 +68,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
         },
       });
     } catch (error) {
-      logger.error(error);
-      return { error: "Invalid code", ok: false };
+      return loginError(error, "Invalid code");
     }
   }
 

@@ -28,6 +28,7 @@ describe("checkout HTTP boundary", () => {
   const catalog = jest.fn();
   const config: Record<string, unknown> = {
     "app.allowedOrigins": [origin],
+    "app.trustedVisitorProxies": ["localhost"],
     "app.environment": "production",
     "temporal.taskQueue": "orders",
   };
@@ -88,6 +89,13 @@ describe("checkout HTTP boundary", () => {
   afterAll(() => app.close());
   const post = () =>
     request(app.getHttpServer()).post("/").set("Origin", origin);
+  it("counts checkout requests per visitor behind a trusted proxy", async () => {
+    const checkout = (ip: string) =>
+      post().set("X-ProjectX-Visitor", ip).send(order).expect(201);
+    await checkout("192.0.2.1").expect("X-RateLimit-Remaining", "999");
+    await checkout("192.0.2.1").expect("X-RateLimit-Remaining", "998");
+    await checkout("192.0.2.2").expect("X-RateLimit-Remaining", "999");
+  });
   it("allows only the exact browser origin and still accepts server requests", async () => {
     const server = request(app.getHttpServer());
     await server.options("/").expect(204);

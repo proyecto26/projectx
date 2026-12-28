@@ -79,6 +79,7 @@ services:
       SEARCH_CURSOR_SECRET: "unused"
       NODE_ENV: production
       AUTH_PORT: "8081"
+      TRUSTED_VISITOR_PROXIES: web
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: default
       DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
@@ -119,6 +120,7 @@ services:
       <<: *no-auth
       NODE_ENV: production
       ORDER_PORT: "8082"
+      TRUSTED_VISITOR_PROXIES: web,gateway
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: default
       JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
@@ -146,6 +148,7 @@ services:
       SEARCH_API_URL: http://search:8084
       SEARCH_SEMANTIC_ENABLED: *semantic
       BROWSER_API_BASE: /api
+      FORWARD_GATEWAY_VISITOR: "true"
       STAGING_WEB_HOST: ${STAGING_WEB_HOST:?Set the public QA hostname without a scheme}
 
   # Object store for the indexed images, staging only and never published.

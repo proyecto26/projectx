@@ -10,6 +10,10 @@ Run `docker compose -f compose.mobile-staging.yml up -d --build` after setting t
 
 The gateway allows each visitor 10 requests per second with bursts of 50, and answers 429 above that. Static files don't count. It identifies visitors by `CF-Connecting-IP`, which a caller could forge without Cloudflare in front, so only the connector may reach the gateway. Without the header, the connection's address counts. People behind one address share the limit. `PRODUCT_RATE_LIMIT=false` turns off the limit of the product service, which would count every visitor as one: the web app asks it for all of them.
 
+The gateway overwrites `X-ProjectX-Visitor` with that same address. Keep `web` private and reachable only through this gateway when `FORWARD_GATEWAY_VISITOR=true`. By default web forwards no visitor header. Auth trusts only the `web` peer. Order trusts both `web` and `gateway`, because the browser also calls `/api/order` directly. Each service checks the immediate connection against its own `TRUSTED_VISITOR_PROXIES` list. Missing or invalid visitor addresses, unknown peers and failed lookups count against the connection address.
+
+Auth and order each allow 1000 requests per five minutes per visitor per process. Sending a login code and verifying one each have a separate limit of 10 attempts in five minutes. Check with two test visitors at different addresses. Once the first gets a 429 on the login form, the second should still be able to sign in. Use a disposable mail sink for repeated attempts.
+
 Visitors without an Access session can only open the paths marked as public in the Access application. `/catalog-search` is one of them, for suggestions and "Show more". Keep `/photo-search` behind Access.
 
 The browser calls `/api/product` and `/api/order` through the gateway. Web loaders and login actions use internal service URLs. Check the marketplace, a product detail, login and the cart. Verify the first page reports 117 total products at `/api/product?limit=1` with the current fixture. Track guest checkout and the mobile test matrix in #70 and #69.
@@ -41,4 +45,4 @@ GROUP BY e.profile_id"
 
 To stop the environment, stop its dedicated connector and application. Keep the volumes for retesting. Disable the corresponding DNS route before removing its access policy.
 
-After building the web app, run `cd apps/web && node --test staging.test.mjs` to check forwarded form requests without sending a login email.
+After building the web app, run `cd apps/web && node --test staging.test.mjs` to check forwarded form requests and the handling of a 429 against a local test endpoint without sending a login email.

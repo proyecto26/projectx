@@ -43,3 +43,9 @@ Located in `deployment/scripts/temporal/`:
 - **Persistence**: Database volumes are persistent. Use `docker compose down -v` to reset.
 - **Health Checks**: All services implement Docker health checks. Dependent services wait for `service_healthy` condition.
 - **Restart Policy**: `on-failure` or `unless-stopped` recommended for stability.
+
+## Visitor limits
+
+Keep the product service limit enabled in production. Before setting `PRODUCT_RATE_LIMIT=false`, verify an upstream limit on every public route to the service, including the storefront, with two independent client addresses. The mobile QA stack has its own private gateway and separate settings.
+
+Auth and order key their limits on the connecting address by default. Behind a private gateway, configure each service's `TRUSTED_VISITOR_PROXIES` with a comma-separated list of its immediate proxy IPs or private DNS names. The gateway must overwrite `X-ProjectX-Visitor` with a single verified client IP on every request. Set `FORWARD_GATEWAY_VISITOR=true` on web only if requests cannot bypass that gateway. A public web server must leave it unset. See [mobile QA](../../deployment/staging/MOBILE.md) for the two paths to order and the test procedure.

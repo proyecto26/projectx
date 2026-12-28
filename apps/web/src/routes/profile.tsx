@@ -9,6 +9,7 @@ import {
 } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
 import { ProfilePage } from "@/pages/Profile";
+import { visitorHeaders } from "@/services/visitor.server";
 import type { Route } from "./+types/profile";
 
 export const meta = () => [{ title: "Your profile · ProjectX" }];
@@ -60,6 +61,7 @@ async function requestProfile(
   const response = await fetch(`${authAPIUrl}/auth/user`, {
     method: changes ? "PATCH" : "GET",
     headers: {
+      ...visitorHeaders(request),
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
