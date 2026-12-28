@@ -12,3 +12,9 @@ if (
 }
 
 export const allowedActionOrigins = [host];
+
+if (
+  !/^pk_test_[a-zA-Z0-9]{16,}$/.test(process.env.STRIPE_PUBLISHABLE_KEY ?? "")
+) {
+  throw new Error("Mobile QA requires a Stripe test publishable key");
+}

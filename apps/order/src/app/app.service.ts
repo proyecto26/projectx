@@ -278,10 +278,10 @@ export class AppService {
 
   async handleWebhook(payload: string | Buffer, signature: string) {
     if (!payload || !signature) {
-      this.logger.error(`handleWebhook(${signature}) - No payload received`);
+      this.logger.error("handleWebhook - No payload received");
       throw new BadRequestException("No payload received");
     }
-    this.logger.log(`handleWebhook(${signature}) - Processing webhook event`);
+    this.logger.log("handleWebhook - Processing webhook event");
     try {
       // Verify and construct the webhook event
       const event = this.stripeService.constructWebhookEvent(
@@ -293,7 +293,7 @@ export class AppService {
       const paymentIntent = this.stripeService.handleWebhookEvent(event);
       if (!paymentIntent?.metadata) {
         this.logger.error(
-          `handleWebhook(${signature}) - Unhandled event type: ${event.type}`,
+          `handleWebhook - Unhandled event type: ${event.type}`,
         );
         return { received: true };
       }
@@ -357,9 +357,7 @@ export class AppService {
       // Return true to indicate the webhook was received
       return { received: true };
     } catch (err) {
-      this.logger.error(
-        `handleWebhook(${signature}) - Webhook Error: ${String(err)}`,
-      );
+      this.logger.error("handleWebhook - Webhook error");
       throw new BadRequestException("Webhook Error", {
         cause: err,
       });

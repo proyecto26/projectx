@@ -70,7 +70,7 @@ export class StripeService {
         idempotencyKey ? { idempotencyKey } : undefined,
       );
     } catch (error) {
-      this.logger.error(`Error creating payment intent: ${error}`);
+      this.logger.error("Error creating payment intent");
       throw new InternalServerErrorException("Error creating payment intent", {
         cause: error,
       });
@@ -121,7 +121,7 @@ export class StripeService {
       );
       return event;
     } catch (error) {
-      this.logger.error(`Error constructing webhook event: ${error}`);
+      this.logger.error("Error constructing webhook event");
       throw new InternalServerErrorException(
         "Error constructing webhook event",
         {

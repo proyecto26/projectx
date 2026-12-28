@@ -27,7 +27,7 @@ test("staging login behind the private gateway", async (t) => {
     NODE_ENV: "production",
     STAGING_WEB_HOST: host,
     SESSION_SECRET: secret,
-    STRIPE_PUBLISHABLE_KEY: "pk_test_disabled",
+    STRIPE_PUBLISHABLE_KEY: "pk_test_fixture0000000000",
     AUTH_API_URL: `http://127.0.0.1:${auth.address().port}`,
     ORDER_API_URL: "http://localhost:8082",
     PRODUCT_API_URL: "http://localhost:8083",

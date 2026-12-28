@@ -2,6 +2,9 @@
 # Coolify attaches the same env_file to every service. It replaces empty
 # strings with stored values, so use a nonempty placeholder to mask secrets.
 x-no-auth: &no-auth
+  STRIPE_SECRET_KEY: "unused"
+  STRIPE_WEBHOOK_SECRET: "unused"
+  STRIPE_PUBLISHABLE_KEY: "unused"
   SESSION_SECRET: "unused"
   JWT_SECRET: "unused"
   LOGIN_CODE_SECRET: "unused"
@@ -73,6 +76,9 @@ services:
       temporal:
         condition: service_healthy
     environment:
+      STRIPE_SECRET_KEY: "unused"
+      STRIPE_WEBHOOK_SECRET: "unused"
+      STRIPE_PUBLISHABLE_KEY: "unused"
       SESSION_SECRET: "unused"
       STAGING_DB_PASSWORD: "unused"
       STAGING_STORAGE_SECRET: "unused"
@@ -112,7 +118,7 @@ services:
 
   order:
     <<: *app
-    command: ["node", "apps/order/dist/main.js"]
+    command: ["node", "--require", "./apps/order/staging.cjs", "apps/order/dist/main.js"]
     depends_on:
       auth:
         condition: service_healthy
@@ -126,8 +132,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
       DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
       ALLOWED_ORIGINS: https://${STAGING_WEB_HOST:?Set the public QA hostname without a scheme}
-      STRIPE_SECRET_KEY: sk_test_disabled
-      STRIPE_WEBHOOK_SECRET: disabled
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Set a Stripe test key}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?Set the staging webhook signing secret}
       ALLOW_LIVE_PAYMENTS: "false"
 
   web:
@@ -141,7 +147,7 @@ services:
       PORT: "3000"
       HOST: 0.0.0.0
       SESSION_SECRET: ${SESSION_SECRET:?Set a staging session secret}
-      STRIPE_PUBLISHABLE_KEY: pk_test_disabled
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:?Set a Stripe test publishable key}
       AUTH_API_URL: http://auth:8081
       PRODUCT_API_URL: http://product:8083
       ORDER_API_URL: http://order:8082
