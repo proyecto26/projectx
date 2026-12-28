@@ -161,6 +161,35 @@ test("search results page", { timeout: 90000 }, async (t) => {
   }
   const resultNames = (count) => range(1, count).map(({ name }) => name);
 
+  await t.test("all sort labels leave room for the chevron", async () => {
+    const { page } = await visit("/marketplace?category=Sports");
+    const sort = page.getByLabel("Sort loaded products");
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const { inset, icon, remaining } = await sort.evaluate((el) => {
+        const style = getComputedStyle(el);
+        const context = document.createElement("canvas").getContext("2d");
+        context.font = style.font;
+        const labels = Array.from(
+          el.options,
+          (o) => context.measureText(o.text).width,
+        );
+        const left = Number.parseFloat(style.paddingLeft);
+        const inset = Number.parseFloat(style.paddingRight);
+        return {
+          inset,
+          icon: Number.parseFloat(style.backgroundSize),
+          remaining:
+            el.clientWidth - left - inset - Math.floor(Math.max(...labels)),
+        };
+      });
+      // The form style places the background arrow 8px from the right edge.
+      assert.ok(inset >= icon + 8, `chevron needs space at ${width}px`);
+      assert.ok(remaining >= 0, `clipped sort at ${width}px`);
+    }
+    await page.close();
+  });
+
   await t.test("loads pages in order and keeps the focus", async () => {
     const { page, more, names, results } = await visit(
       "/marketplace?search=golf",

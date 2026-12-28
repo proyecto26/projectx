@@ -163,7 +163,7 @@ export function MarketplacePage({
           aria-label="Sort loaded products"
           value={sort}
           onChange={(e) => change("sort", e.target.value)}
-          className="min-h-11 min-w-0 flex-[1.35] rounded-lg border border-(--input-border) bg-(--background) px-2 text-sm md:flex-none"
+          className="min-h-11 min-w-0 flex-[1.35] rounded-lg border border-(--input-border) bg-(--background) pl-2 text-sm md:flex-none"
         >
           <option value="">Recommended</option>
           <option value="asc">Price: low to high</option>
