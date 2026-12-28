@@ -2,6 +2,7 @@ import { lookup } from "node:dns";
 import type { IncomingMessage } from "node:http";
 import { get } from "node:https";
 import { BlockList, isIPv4, type LookupFunction } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   BLOB_READ_TIMEOUT_MS,
   MAX_BLOB_BYTES,
@@ -87,7 +88,44 @@ export function hostMatcher(hostnames: readonly string[]) {
     exact.has(host) || suffixes.some((suffix) => host.endsWith(suffix));
 }
 
-export function createOriginDownloader(hostnames: readonly string[]) {
+/** One deadline covers all redirects and any follow-up image request. */
+export async function withOriginDeadline<T>(
+  cancellation: AbortSignal,
+  read: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  cancellation.throwIfAborted();
+  const timeout = AbortSignal.timeout(BLOB_READ_TIMEOUT_MS);
+  const signal = AbortSignal.any([timeout, cancellation]);
+  try {
+    const result = await read(signal);
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    cancellation.throwIfAborted();
+    if (timeout.aborted) throw new OriginError("fetch_timeout");
+    throw error;
+  }
+}
+
+/** The final URL is private. Use it to resolve relative links, never log it. */
+export function createOriginReader(
+  hostnames: readonly string[],
+  {
+    maxBytes,
+    contentTypes,
+    pauseMs,
+  }: {
+    maxBytes: number;
+    contentTypes?: readonly string[];
+    pauseMs?: number;
+  },
+) {
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 1 ||
+    maxBytes > MAX_BLOB_BYTES
+  )
+    throw new ConfigurationError("Invalid origin byte limit");
   const isAllowed = hostMatcher(hostnames);
   function approve(location: string, base?: URL) {
     const url = URL.parse(location, base);
@@ -106,21 +144,17 @@ export function createOriginDownloader(hostnames: readonly string[]) {
       throw new OriginError("origin_denied");
     return url;
   }
-  return async (
-    origin: string,
-    cancellation: AbortSignal,
-  ): Promise<Uint8Array> => {
-    cancellation.throwIfAborted();
+  return async (origin: string, signal: AbortSignal) => {
+    signal.throwIfAborted();
     let url = approve(origin);
-
-    const timeout = AbortSignal.timeout(BLOB_READ_TIMEOUT_MS);
-    const signal = AbortSignal.any([timeout, cancellation]);
     let response: IncomingMessage | undefined;
     try {
       for (let redirects = 0; ; redirects++) {
+        signal.throwIfAborted();
+        if (pauseMs) await delay(pauseMs, undefined, { signal });
         response = await open(url, signal);
         if (!REDIRECT_STATUSES.has(response.statusCode ?? 0)) break;
-        // Redirect bodies are dropped unread, so only the image uses the byte budget.
+        // Redirect bodies are dropped unread, so only the final response uses the byte budget.
         response.destroy();
         const { location } = response.headers;
         if (!location || redirects === MAX_REDIRECTS)
@@ -132,26 +166,41 @@ export function createOriginDownloader(hostnames: readonly string[]) {
       const encoding = response.headers["content-encoding"];
       if (encoding && encoding !== "identity")
         throw new OriginError("origin_denied");
-      if (Number(response.headers["content-length"]) > MAX_BLOB_BYTES)
+      const contentType =
+        response.headers["content-type"]
+          ?.split(";", 1)[0]
+          ?.trim()
+          .toLowerCase() ?? "";
+      if (contentTypes && !contentTypes.includes(contentType))
+        throw new OriginError("origin_denied");
+      if (Number(response.headers["content-length"]) > maxBytes)
         throw new OriginError("too_large");
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of response) {
         signal.throwIfAborted();
         size += chunk.length;
-        if (size > MAX_BLOB_BYTES) throw new OriginError("too_large");
+        if (size > maxBytes) throw new OriginError("too_large");
         chunks.push(chunk);
       }
       signal.throwIfAborted();
       if (!response.complete || !size) throw new OriginError("fetch_failed");
-      return Buffer.concat(chunks, size);
+      return { bytes: Buffer.concat(chunks, size), url, contentType };
     } catch (error) {
-      cancellation.throwIfAborted();
-      if (timeout.aborted) throw new OriginError("fetch_timeout");
+      signal.throwIfAborted();
       if (error instanceof OriginError) throw error;
       throw new OriginError("fetch_failed");
     } finally {
       response?.destroy();
     }
   };
+}
+
+export function createOriginDownloader(hostnames: readonly string[]) {
+  const read = createOriginReader(hostnames, { maxBytes: MAX_BLOB_BYTES });
+  return (origin: string, cancellation: AbortSignal): Promise<Uint8Array> =>
+    withOriginDeadline(
+      cancellation,
+      async (signal) => (await read(origin, signal)).bytes,
+    );
 }
