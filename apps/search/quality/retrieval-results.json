@@ -1,0 +1,64 @@
+{
+  "sample": "7408b2dd25d65d0ec7fde7cd6c3211063b632f4cc7638f20963fd797c5e4dbeb",
+  "photoLabels": "beffd3feb569b9c787914000992c315cdfaa5da5a668e16d924804f86bc0d9e6",
+  "devQueries": "2a78563a2ed33b1b87e1fa0d3bbaf8876d3f5b5640b8fea8090878b3629c8038",
+  "profiles": [
+    {
+      "model": "onnx-community/embeddinggemma-2-ONNX",
+      "modelRevision": "daa72c51243991dfcaf9f9137d2c573d8f7790c0",
+      "dims": 768,
+      "dtype": "q4",
+      "runtime": "transformers.js@4.3.2",
+      "documentTemplate": "image",
+      "queryPrompt": "task: search result | query: ",
+      "imageTokenBudget": 280,
+      "lock": "87737a5fae34d9f801ab86bb73a5a5ebafe1fb595cd93978bee3a91b97a80f4a"
+    },
+    {
+      "model": "onnx-community/embeddinggemma-2-ONNX",
+      "modelRevision": "daa72c51243991dfcaf9f9137d2c573d8f7790c0",
+      "dims": 768,
+      "dtype": "fp32",
+      "runtime": "transformers.js@4.3.2",
+      "documentTemplate": "image",
+      "queryPrompt": "task: search result | query: ",
+      "imageTokenBudget": 280,
+      "lock": "e9f7840bf839331dac659495ea53e2a8d4a7148b6e79492054ca3ca06451bbb2"
+    }
+  ],
+  "image": {
+    "queries": 500,
+    "overlap": {
+      "mean": 0.806,
+      "p10": 0.7
+    },
+    "ndcg10": {
+      "labelled": 30,
+      "q4": 0.4860964148615629,
+      "fp32": 0.46022408352261857,
+      "delta": 0.025872331338944357,
+      "paired95": [-0.034204252725489596, 0.09239400180978352]
+    },
+    "pass": false
+  },
+  "text": {
+    "queries": 94,
+    "overlap": {
+      "mean": 0.747872340425532,
+      "p10": 0.6
+    },
+    "ndcg10": {
+      "labelled": 94,
+      "q4": 0.565746072110473,
+      "fp32": 0.5868198196262355,
+      "delta": -0.02107374751576251,
+      "paired95": [-0.05121471923801809, 0.009248309162908428]
+    },
+    "pass": false
+  },
+  "allDevOverlap": {
+    "mean": 0.7327272727272727,
+    "p10": 0.5
+  },
+  "pass": false
+}
