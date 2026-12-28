@@ -438,3 +438,112 @@ test("search results page", { timeout: 90000 }, async (t) => {
     await page.close();
   });
 });
+
+const thumbnail = (id) => `assets/${id}-1-${"a".repeat(64)}.webp`;
+const original = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>";
+
+function thumbnailResults(_body, res) {
+  const products = range(1, 5).map((item) => ({ ...item, imageUrl: original }));
+  json(res, {
+    products,
+    scores: [
+      { productId: 1, thumbnailKey: thumbnail(1) },
+      { productId: 2, thumbnailKey: thumbnail(2) },
+      { productId: 3 },
+      { productId: 4, thumbnailKey: "assets/../staging/private" },
+      { productId: 6, thumbnailKey: thumbnail(6) },
+    ],
+    totalEstimate: products.length,
+    mode: "hybrid",
+  });
+  return true;
+}
+
+test("search thumbnails use the public bucket and recover on a missing object", async (t) => {
+  const host = "https://images.example.org:8443";
+  const bucket = `${host}/projectx-assets/`;
+  const { origin, control } = await startStack(t, { S3_PUBLIC_URL: bucket });
+  control.answer = thumbnailResults;
+  const { products } = await (
+    await fetch(`${origin}/catalog-search?cursor=page2`)
+  ).json();
+  assert.deepEqual(
+    products.map((p) => p.thumbnailUrl),
+    [
+      bucket + thumbnail(1),
+      bucket + thumbnail(2),
+      undefined,
+      undefined,
+      undefined,
+    ],
+  );
+  assert.ok(
+    products.every((p) => p.imageUrl === original && !("thumbnailKey" in p)),
+  );
+  const browser = await chromium.launch({
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const fetched = new Set();
+  await page.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url.startsWith(`${origin}/`)) return route.continue();
+    if (!url.startsWith(`${host}/`)) return route.abort();
+    fetched.add(url);
+    if (url === bucket + thumbnail(1))
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: original.split(",")[1],
+      });
+    return route.fulfill({ status: 404 });
+  });
+  const response = await page.goto(`${origin}/marketplace?search=vase`, {
+    waitUntil: "networkidle",
+  });
+  const policy = response.headers()["content-security-policy"];
+  assert.deepEqual(
+    policy
+      .split(";")
+      .filter((directive) => directive.includes(host))
+      .map((directive) => directive.trim().split(" ")[0]),
+    ["img-src"],
+  );
+  assert.ok(!policy.includes("projectx-assets"));
+  assert.deepEqual(
+    fetched,
+    new Set([bucket + thumbnail(1), bucket + thumbnail(2)]),
+  );
+  const images = page.locator("article img");
+  assert.deepEqual(
+    await images.evaluateAll((items) =>
+      items.map((img) => img.getAttribute("src")),
+    ),
+    [bucket + thumbnail(1), original, original, original, original],
+  );
+});
+
+test("unconfigured and untrusted storage URLs leave the source image and policy alone", async (t) => {
+  for (const value of [
+    "",
+    "https://user@storage.invalid/bucket",
+    "https://*.invalid",
+    "https://storage.invalid/bucket?key=1",
+    "http://storage.invalid/bucket",
+  ]) {
+    await t.test(value || "unset", async (scenario) => {
+      const { origin, control } = await startStack(scenario, {
+        S3_PUBLIC_URL: value,
+      });
+      control.answer = thumbnailResults;
+      const page = await fetch(`${origin}/marketplace?search=vase`);
+      assert.equal(page.status, 200);
+      assert.ok(
+        !page.headers.get("content-security-policy").includes(".invalid"),
+      );
+      const html = await page.text();
+      assert.ok(!html.includes(thumbnail(1)));
+      assert.ok(html.includes("data:image/svg+xml"));
+    });
+  }
+});

@@ -3,14 +3,26 @@ import { BuyerAction } from "@projectx/ui";
 import { useState } from "react";
 import { Link } from "react-router";
 import { useCart } from "react-use-cart";
+import type { CatalogProduct } from "@/types/catalog";
 
-export function ProductImage({ product }: { product: ProductDto }) {
-  const [failed, setFailed] = useState("");
-  return product.imageUrl && failed !== product.imageUrl ? (
+export function ProductImage({ product }: { product: CatalogProduct }) {
+  const [failedThumbnail, setFailedThumbnail] = useState("");
+  const [failedSource, setFailedSource] = useState("");
+  const thumbnail = product.thumbnailUrl;
+  const useThumbnail = thumbnail && failedThumbnail !== thumbnail;
+  const src = useThumbnail ? thumbnail : product.imageUrl;
+  const failed = () =>
+    useThumbnail ? setFailedThumbnail(src) : setFailedSource(src);
+  return src && (useThumbnail || src !== failedSource) ? (
     <img
-      src={product.imageUrl}
+      key={src}
+      src={src}
       alt={product.name}
-      onError={() => setFailed(product.imageUrl)}
+      ref={(image) => {
+        // The browser can finish an SSR image request before hydration.
+        if (image?.complete && !image.naturalWidth) failed();
+      }}
+      onError={failed}
       className="size-full object-contain"
     />
   ) : (
@@ -60,7 +72,7 @@ export function Purchase({
   );
 }
 
-export function BuyerProduct({ product }: { product: ProductDto }) {
+export function BuyerProduct({ product }: { product: CatalogProduct }) {
   return (
     <article className="flex min-w-0 flex-col">
       <Link

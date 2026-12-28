@@ -121,7 +121,8 @@ Eligibility (product `status = 'Available'`, category, license, colors, `min_sim
 - Ownership: a new `apps/search` (NestJS) owns asset/asset_embedding/profile and the S3 bucket. The product service stays the source of truth for products, prices and availability.
 - `POST /search/products` and the vector endpoints return `ProductSearchResponseDto`; the request, limits and error codes are under [HTTP API](#http-api). It does not reuse `ProductListResponseDto`, whose `total` is exact.
 - Pagination reads from a search session: the first request computes the full ranked list (at most 200 products) once and stores it in `search_session` (TTL 15 min); later pages slice that stored list, so ranking never changes between pages and nothing is skipped or duplicated, whatever happens to inference in between. A list that fits in its first page is not stored. Each insert deletes up to 100 expired sessions, so there is no cleanup schedule. An expired session returns `410 { code: "SEARCH_EXPIRED" }` and the UI re-runs the search. Each page revalidates its slice: a result scored on its thumbnail is kept only if the asset still has the stored `ingest_generation`, is `embedded` and not deleted, is still the product's thumbnail, and the product is still available (lexical-only results check only the product). Dropped results are counted in `removedSinceSearch`; the order of the remaining ones is unchanged, so a stale score is never shown next to new content. Product rows (price, availability) are read fresh for each page.
-- Thumbnails: results render the product's own `imageUrl`. The MVP catalog pins its images to dataset revisions, so that URL shows the bytes that were scored. Serving the stored thumbnail, and refreshing bytes that change behind the same URL, are deferred (2026-12-25).
+- Thumbnails: a score may carry the published `thumbnailKey` of the scored image after revalidation. The web server joins it to `S3_PUBLIC_URL` and returns `thumbnailUrl` alongside the original `imageUrl` for display. The stored copy contains the indexed image bytes at their original dimensions. If that copy fails to load, the card retries the product image once. Lexical hits without a scored image keep the product URL. A missing public URL has the same fallback.
+- Set `S3_PUBLIC_URL` on web to a browser-accessible HTTPS bucket URL, including its path, e.g. `https://images.example.org/projectx-assets/`. Only its exact origin is added to `img-src`. HTTP is allowed for loopback development. Credentials, query strings and fragments are not supported. Keep the storage API private and restrict anonymous reads to `assets/*`. Mobile staging leaves this setting empty until a public asset origin is available.
 - Search results use "load more" (cursor) in the UI; numbered pages with an exact total stay for plain browsing on `/product`. It searches only assets linked through `product_asset` (see Search queries). `totalEstimate` is the session's list length, capped at 200 with `totalIsCapped`.
 - The marketplace loader and the `useProductSearch` hook use it for text, photos and similar products; `useProducts` and `/product` stay for plain browsing. The browser only calls the web routes `/catalog-search` (first page, next page, header suggestions) and `/photo-search`. `SEARCH_API_URL` is optional: when it is unset, or the first page fails, that route answers from `/product?search=` with `degraded: true`, and the later pages of that list stay on `/product`. A failed cursor never changes backend: the shopper can retry it, and an expired or unknown one (410) runs the search again. Sorting only reorders the loaded products and never searches again.
 - Indexing lifecycle, owned by `apps/search`, with no calls from the product service or the seed: `seedCatalog` stays database-only (no Temporal dependency; the db integration tests keep running without it). The [workflow design](SEARCH_WORKFLOWS.md) defines the minute reconciliation window, durable retries and nightly full scan. Availability is joined at query time. Startup (owner decision 2026-11-16, YAGNI/KISS for the MVP): one `search` process runs HTTP and its Temporal worker; text search is ready with only the database (revised 2026-12-25); the worker starts in the background, retries until its profile and Temporal are available, and `/health` reports it apart. A worker that dies stops the process so the restart policy recovers it, and SIGTERM drains requests and activities. It registers its schedules idempotently (step 4.2), so a restarted or new instance resumes the work (Temporal keeps the workflow state). While Temporal is down, text search keeps working and indexing waits. Search adds no new dependency to browsing or orders: if the search service or its embedding process is down, `/product` browsing and checkout keep working (orders already depend on Temporal; a Temporal outage affects them regardless of search). Search's dependencies stay confined to it: nothing is added to `builder`, the shared health check, product, order or the plain marketplace loader, and step 5 verifies browsing and checkout with search stopped.
@@ -257,7 +258,7 @@ CI: everything is in the pnpm workspace, so the existing `verify` job lints, bui
 
 The [search workflow design](SEARCH_WORKFLOWS.md) covers admission, orphan cleanup, queue ownership and thumbnail reconciliation. The existing Compose builder remains the sole migration owner.
 
-Results show the product's `imageUrl` instead of the indexed copy, see Thumbnails under the product search contract. Revalidation drops a scored result when the product URL differs from the recorded source URL.
+See Thumbnails under the product search contract. Revalidation drops a scored result when the product URL differs from the recorded source URL.
 
 ## Progress
 
@@ -366,7 +367,8 @@ Held-out queries:
 - [x] 4.2 Ingest, delete, batch index, reconcile, orphan sweep, their schedules; compose `search` service depending on `builder`; staging stack ([MOBILE.md](../../../deployment/staging/MOBILE.md))
 - [x] 4.3 Temporal tests and the batch-of-500 test across the search and embedding workers, replay of recorded histories
 
-- [ ] 4.4 Deferred: refresh images whose bytes change behind the same URL, and serve the stored thumbnails
+- [ ] 4.4a Refresh images whose bytes change behind the same URL
+- [x] 4.4b Serve the stored thumbnail of each scored image
 
 ### 5. Search API
 
@@ -380,7 +382,7 @@ Held-out queries:
 - [x] 6.0 Marketplace results, load more and header suggestions use text search, with `SEARCH_API_URL` and the `/product` fallback
 - [x] 6.1a Search by photo from the header and similar products from the product page, behind the same flag
 - [ ] 6.1b Scrape mode, debug panel
-- [ ] 6.2 Public search URL, `S3_PUBLIC_URL` in the CSP
+- [x] 6.2 Allow the configured `S3_PUBLIC_URL` origin in the web image policy. The browser uses the web routes and the search API stays private.
 
 ### 7. KPIs
 

@@ -115,6 +115,35 @@ describe("product search", () => {
     expect(sessions.create).toHaveBeenCalledTimes(1);
   });
 
+  it("returns public thumbnails only for surviving scored hits on each page", async () => {
+    const key = (id: number) => `assets/${id}-1-${"b".repeat(64)}.webp`;
+    const results = ranked(6).map((hit) => {
+      const id = hit.productId;
+      if (id === 6) return hit;
+      return {
+        ...hit,
+        assetId: id,
+        generation: 2,
+        vectorRank: id,
+        storageKey: id === 4 ? "staging/private" : key(id === 5 ? 6 : id),
+      };
+    });
+    // Re-admission with identical bytes can keep a previous generation's key.
+    const { search } = setup(results, [2], embedding());
+    const first = await search({ q: "vase", limit: 2 });
+    expect(first.scores).toEqual([
+      expect.objectContaining({ productId: 1, thumbnailKey: key(1) }),
+    ]);
+    expect(first.removedSinceSearch).toBe(1);
+    const next = await search({ cursor: first.cursor ?? "" });
+    expect(next.scores.map((score) => score.thumbnailKey)).toEqual([
+      key(3),
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("counts the products dropped from each page and keeps the total", async () => {
     const { search } = setup(ranked(15), [2, 13, 14, 15]);
     const first = await search({ q: "vase" });

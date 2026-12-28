@@ -1,4 +1,3 @@
-import type { ProductDto } from "@projectx/models";
 import { SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import {
@@ -7,6 +6,7 @@ import {
   useNavigation,
   useSearchParams,
 } from "react-router";
+import type { CatalogProduct } from "@/types/catalog";
 import { BuyerProduct } from "./BuyerProduct";
 
 export type CatalogProps = {
@@ -19,7 +19,7 @@ export type CatalogProps = {
   loadingText?: string;
   /** Title of an answer without products */
   emptyText?: string;
-  products: ProductDto[];
+  products: CatalogProduct[];
   categories: string[];
   failed: boolean;
   failure?: string;
