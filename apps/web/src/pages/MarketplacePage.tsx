@@ -131,7 +131,7 @@ export function MarketplacePage({
   );
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center gap-3 md:mb-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 md:mb-6">
         <div className="flex w-full min-w-0 items-baseline justify-between gap-3 md:w-auto md:flex-1 md:justify-start">
           <h1
             ref={heading}
@@ -154,7 +154,7 @@ export function MarketplacePage({
         <button
           type="button"
           onClick={() => dialog.current?.showModal()}
-          className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-(--input-border) px-2 font-semibold text-sm md:flex-none lg:hidden"
+          className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-(--input-border) px-3 font-semibold text-sm lg:hidden"
         >
           <SlidersHorizontal size={17} />
           Filters{category ? " (1)" : ""}
@@ -163,7 +163,7 @@ export function MarketplacePage({
           aria-label="Sort loaded products"
           value={sort}
           onChange={(e) => change("sort", e.target.value)}
-          className="min-h-11 min-w-0 flex-[1.35] rounded-lg border border-(--input-border) bg-(--background) pl-2 text-sm md:flex-none"
+          className="min-h-11 max-w-full rounded-lg border border-(--input-border) bg-(--background) pr-8 pl-2 text-center text-sm [text-align-last:center]"
         >
           <option value="">Recommended</option>
           <option value="asc">Price: low to high</option>
