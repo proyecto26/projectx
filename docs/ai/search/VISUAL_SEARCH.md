@@ -360,6 +360,47 @@ Held-out queries:
 - `motors` finds none of the three motors in either mode, because "gear motors" in two descriptions is an exact match and there is no stemming.
 - Latency didn't change: hybrid p50 82 ms and p95 98 ms, lexical 5 ms and 8 ms (`dev` queries with a match, 5 runs, one at a time).
 
+#### Staging photo baseline
+
+On 2026-12-27 I measured the internal Search HTTP API on the mobile QA VPS at `ce742d8` (same Search sources as develop `408f5cd`). The 117 seeded products each had a distinct indexed thumbnail. The model used the q4 profile and 768 dimensions. Requests ran one at a time from the search container. This excludes browser upload time, authentication and gateway latency. I left the normal schedules enabled and did not start a bulk batch.
+
+| Sample | Count | nDCG@10 | p50 | p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Photo, including the original | 30 | 0.913 | 9,869 ms | 15,905 ms |
+| Same responses, alternatives only | 30 | 0.620 | same requests | same requests |
+| Hybrid text, dev queries with a match | 94 | 0.870 | 117 ms | 151 ms |
+
+All 30 photo queries put the original first and returned eight items. Four had no labelled alternative in the other seven places (Kylix drinking cup, DC motor, USB-C connector module and Long nose pliers). The first photo took 29,492 ms, close to the 30 s embedding deadline. The sample includes it. The p95 is the 29th fastest request.
+
+The first text warm-up (`Kettle`) fell back to lexical search and the quality script stopped. A separate diagnostic pass on all 110 dev queries returned 110 hybrid answers (p50 146 ms, p95 260 ms). The table reports the subsequent complete run of `measure.mjs` with one warm-up and one pass. Recall@10 was 0.949 for the 94 positive queries. All 16 negative queries returned results. I did not tune on this sample or run held-out queries.
+
+I chose 30 catalog thumbnails and labelled related SKUs before running this sample. These are known items from a small catalog, including products from earlier similar-product experiments. The labels are one person's judgments, not a held-out set of customer photos. The query bytes must match the recorded SHA-256. The exact SKU earns 3, each labelled alternative earns 1, and everything else earns 0. nDCG@10 uses those linear gains and log2(rank + 1) discounts. The service returns at most eight products even when asked for ten. Missing ranks contribute zero. For the alternatives score I remove the original from both lists, close the gap and recompute nDCG without fetching replacements. This measures alternatives in the displayed results, not the full vector index.
+
+Run from the repository root with Node 24. Replay the recorded results without a model or network:
+
+```sh
+node --test apps/search/quality/photo-score.test.mjs
+node apps/search/quality/report-photos.mjs < apps/search/quality/staging-photos.jsonl
+```
+
+To repeat on a seeded test stack, save this single value from PostgreSQL as `assets.json` (use unaligned, tuples-only output). Supply the internal search origin and a bucket URL that serves the public assets. Neither URL needs credentials. The runner stops on a failed request or an incomplete ranking. The report rejects missing or reordered observations.
+
+```sql
+SELECT json_object_agg(p.sku, a.storage_key)
+FROM product p JOIN product_asset pa ON pa.product_id = p.id
+JOIN asset a ON a.id = pa.asset_id
+WHERE pa.role = 'thumbnail' AND pa.source_image_url = p.image_url
+  AND a.status = 'embedded' AND a.deleted_at IS NULL;
+```
+
+```sh
+node apps/search/quality/measure-photos.mjs http://search:8084 http://storage:9000/projectx-assets assets.json > photos.jsonl
+node apps/search/quality/report-photos.mjs < photos.jsonl
+node apps/search/quality/measure.mjs --split dev --runs 1 http://search:8084
+```
+
+Keep semantic search off in production. Step 7.1 still needs a controlled indexing load on the deployment target and the paired q4 and fp32 comparison on 500 fixed images. The eight-result storefront cannot establish top-ten overlap for that comparison.
+
 ### 4. Workflows
 
 - [x] 4.1 [Specify admission, cleanup, queues and reconciliation](SEARCH_WORKFLOWS.md) before implementation
@@ -384,4 +425,4 @@ Held-out queries:
 
 ### 7. KPIs
 
-- [ ] 7.1 KPI runs on the catalog corpus. Text queries are labelled and measured on a laptop ([Search quality](#search-quality)). Image queries, the q4 and fp32 comparison and the deploy target are open
+- [ ] 7.1 KPI runs on the catalog corpus. Text queries are labelled and measured on a laptop ([Search quality](#search-quality)). [Staging baseline](#staging-photo-baseline) covers text and photos. Controlled indexing load and the q4 and fp32 comparison remain open
