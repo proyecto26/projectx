@@ -1,5 +1,6 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
 import { Layers, Moon, Search, Sun, UserRound } from "lucide-react";
+import { useRef } from "react";
 import {
   Form,
   Link,
@@ -17,6 +18,7 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
   const compact = useMatch("/profile");
 
   const [params] = useSearchParams();
+  const field = useRef<HTMLInputElement>(null);
   const catalog = useMatch("/marketplace");
   const search = catalog ? (params.get("search") ?? "") : "";
   const category = catalog && params.get("category");
@@ -58,6 +60,7 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
               className="absolute top-3.5 left-4 text-(--muted-foreground)"
             />
             <input
+              ref={field}
               key={search}
               defaultValue={search}
               type="search"
@@ -66,7 +69,10 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
               placeholder="Search products"
               className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground) has-[~a]:pr-12 has-[~button]:pr-12"
             />
-            <PhotoSearchButton className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)" />
+            <PhotoSearchButton
+              getSearch={() => field.current?.value}
+              className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)"
+            />
           </Form>
         )}
         <MobileSearch key={pathname} compact={!!compact} desktop={!!compact} />

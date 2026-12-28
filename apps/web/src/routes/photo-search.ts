@@ -37,6 +37,6 @@ export async function loader({ request }: Route.LoaderArgs) {
 export async function action({ request, url }: Route.ActionArgs) {
   const shopper = await requireShopper(request);
   return Response.json(
-    await searchByPhoto(request, shopper, readCatalogFilters(url).category),
+    await searchByPhoto(request, shopper, readCatalogFilters(url)),
   );
 }

@@ -14,18 +14,21 @@ export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
  * Starts a search with the photo, or the URL to log in at first. Without it,
  * the buttons aren't shown.
  */
-export const PhotoSearchContext: Context<
-  ((photo: File) => void) | string | null
-> = createContext<((photo: File) => void) | string | null>(null);
+type PhotoSearch = ((photo: File, search?: string) => void) | string | null;
+export const PhotoSearchContext: Context<PhotoSearch> =
+  createContext<PhotoSearch>(null);
 
 export function PhotoSearchButton({
   className = "grid size-11 shrink-0 place-items-center rounded-xl text-(--primary)",
   onPick,
+  getSearch,
   children,
 }: {
   className?: string;
   /** Runs before the search starts, for example to close a panel */
   onPick?: () => void;
+  /** Read unsubmitted words before closing the search panel. */
+  getSearch?: () => string | undefined;
   /** An icon by default */
   children?: ReactNode;
 }) {
@@ -68,8 +71,9 @@ export function PhotoSearchButton({
           // The same photo can be picked again
           event.target.value = "";
           if (!photo) return;
+          const words = getSearch?.();
           onPick?.();
-          search(photo);
+          search(photo, words);
         }}
       />
     </>

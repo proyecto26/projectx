@@ -161,7 +161,7 @@ export function MobileSearch({
                   placeholder={placeholder}
                   className="h-11 min-w-0 flex-1 border-0 bg-transparent pr-3 text-base placeholder:text-(--muted-foreground) focus:shadow-none! focus:outline-none! focus:ring-0!"
                 />
-                <PhotoSearchButton onPick={dismiss} />
+                <PhotoSearchButton onPick={dismiss} getSearch={() => query} />
               </div>
               <button
                 type="button"

@@ -1,6 +1,6 @@
 import { PhotoSearchButton } from "@projectx/ui";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Form, Link, useNavigate, useSearchParams } from "react-router";
 import { usePhoto } from "@/providers";
 
 const ACTION =
@@ -32,10 +32,17 @@ function Subject({
   );
 }
 
-export function PhotoSubject({ missing }: { missing: boolean }) {
+export function PhotoSubject({
+  missing,
+  search,
+}: {
+  missing: boolean;
+  search?: string;
+}) {
   const { photo, clear } = usePhoto();
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const category = params.get("category");
   return (
     <Subject image={missing ? undefined : photo?.url} alt="Your photo">
       <p>
@@ -44,7 +51,7 @@ export function PhotoSubject({ missing }: { missing: boolean }) {
           : "Your photo is used only for this search and isn’t stored."}
       </p>
       <div className="flex flex-wrap gap-x-5">
-        <PhotoSearchButton className={ACTION}>
+        <PhotoSearchButton className={ACTION} getSearch={() => search}>
           {missing ? "Choose a photo" : "Change photo"}
         </PhotoSearchButton>
         {!missing && (
@@ -53,11 +60,11 @@ export function PhotoSubject({ missing }: { missing: boolean }) {
             className={ACTION}
             onClick={() => {
               clear();
-              const category = params.get("category");
+              const remaining = new URLSearchParams();
+              if (category) remaining.set("category", category);
+              if (search) remaining.set("search", search);
               navigate(
-                category
-                  ? `/marketplace?${new URLSearchParams({ category })}`
-                  : "/marketplace",
+                { pathname: "/marketplace", search: remaining.toString() },
                 { state: { focusResults: true } },
               );
             }}
@@ -66,6 +73,29 @@ export function PhotoSubject({ missing }: { missing: boolean }) {
           </button>
         )}
       </div>
+      {!missing && photo?.url && (
+        <Form
+          method="get"
+          action="/marketplace"
+          state={{ focusResults: true }}
+          className="flex flex-wrap items-center gap-2"
+        >
+          <input type="hidden" name="photo" value={photo.id} />
+          {category && <input type="hidden" name="category" value={category} />}
+          <input
+            key={search ?? ""}
+            type="search"
+            name="search"
+            defaultValue={search}
+            aria-label="Refine your photo search"
+            placeholder="Add words to your photo"
+            className="h-11 min-w-0 flex-1 basis-44 rounded-lg border border-(--input-border) bg-(--background) px-3 text-base"
+          />
+          <button type="submit" className={ACTION}>
+            Refine results
+          </button>
+        </Form>
+      )}
     </Subject>
   );
 }

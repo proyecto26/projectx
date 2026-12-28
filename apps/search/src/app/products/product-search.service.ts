@@ -24,6 +24,7 @@ import {
   SEARCH_SUGGESTIONS_MAX,
   type SearchOptionsDto,
   type SearchProductsDto,
+  type SearchQueryDto,
 } from "@projectx/models";
 
 import { IndexingNotReady } from "../indexing/profile";
@@ -166,7 +167,7 @@ export class ProductSearchService {
   /** The bytes only go to the embedding service. The session keeps a digest. */
   searchByImage(
     image: Buffer,
-    options: SearchOptionsDto,
+    options: SearchQueryDto,
     signal: AbortSignal,
   ): Promise<ProductSearchResponseDto> {
     return this.answer(async () => {
@@ -174,11 +175,19 @@ export class ProductSearchService {
       const { contentType } = await inspectImageHeader(image);
       checkClient(signal);
       const started = performance.now();
-      const vector = await this.semantic.image(image, contentType, signal);
+      const text = options.q ?? undefined;
+      let vector: QueryVector | undefined;
+      try {
+        vector = await this.semantic.image(image, contentType, signal, text);
+      } catch (error) {
+        checkClient(signal);
+        if (!text || error instanceof UnreadableImageError) throw error;
+        this.logger.warn(`Lexical search only: ${reasonOf(error)}`);
+      }
       return this.firstPage(
-        { vector, embedMs: elapsed(started) },
+        { text, vector, degraded: !vector, embedMs: elapsed(started) },
         filters,
-        sha256(image),
+        [sha256(image), text],
         options.limit ?? PAGE_SIZE,
         signal,
       );
@@ -285,7 +294,7 @@ export class ProductSearchService {
     query: Query,
     filters: SearchFilters,
     /** Names the query in the hash of the session */
-    identity: string,
+    identity: string | [string, string | undefined],
     limit: number,
     signal: AbortSignal,
     paged = true,

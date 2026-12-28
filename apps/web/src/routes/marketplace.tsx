@@ -42,7 +42,7 @@ type LoaderData = { categories: string[]; category?: string } & (
       status?: number;
     }
   // Only the browser has the photo, so it asks for the products
-  | { kind: "photo"; photo: string }
+  | { kind: "photo"; photo: string; search?: string }
 );
 
 type LoaderDataOf<Kind> = Extract<LoaderData, { kind: Kind }>;
@@ -75,6 +75,7 @@ export const loader = async ({
       kind: "photo",
       categories: await categoriesRequest,
       category,
+      search,
       photo,
     };
   if (similar) {
@@ -277,6 +278,7 @@ const photoFailure = (status: number | undefined, maxBytes: number) => {
 
 function PhotoResults({
   photo: id,
+  search,
   categories,
   category,
 }: LoaderDataOf<"photo">) {
@@ -290,7 +292,7 @@ function PhotoResults({
       ? photo
       : { file: undefined, refused: undefined };
   const { list, status, ended } = useSearchList({
-    params: { photo: id, category },
+    params: { photo: id, search, category },
     upload:
       file && !refused
         ? async (signal) => {
@@ -304,7 +306,7 @@ function PhotoResults({
                 "/photo-search",
                 file,
                 {
-                  params: { category },
+                  params: { category, search },
                   headers: { "Content-Type": file.type },
                   signal,
                 },
@@ -331,8 +333,15 @@ function PhotoResults({
       {...ended}
       // The page can outlive its photo for a moment
       {...(!file && { products: [], more: false })}
-      title="Results for your photo"
-      subject={semanticSearch && <PhotoSubject missing={missing} />}
+      title={
+        search
+          ? `Results for your photo and “${search}”`
+          : "Results for your photo"
+      }
+      subject={
+        semanticSearch && <PhotoSubject missing={missing} search={search} />
+      }
+      degradedText="We couldn’t compare your photo. Showing results for your words only."
       waiting={missing}
       loadingText="Comparing your photo with the catalog. This can take 10 seconds or more…"
       categories={categories}

@@ -74,13 +74,10 @@ export class SearchOptionsDto {
   limit?: number;
 }
 
-/**
- * Body of `POST /search/products`. A new search sends `q` and its filters; the
- * next page sends only the `cursor` of the previous one, and maybe `limit`.
- */
-export class SearchProductsDto extends SearchOptionsDto {
+/** Optional words alongside a photo, also used by text searches */
+export class SearchQueryDto extends SearchOptionsDto {
   @ApiPropertyOptional({
-    description: "Text to search, required without a cursor",
+    description: "Search words, required without a photo or cursor",
     maxLength: SEARCH_QUERY_MAX_LENGTH,
     type: String,
   })
@@ -90,7 +87,13 @@ export class SearchProductsDto extends SearchOptionsDto {
   @IsNotEmpty()
   @MaxLength(SEARCH_QUERY_MAX_LENGTH)
   q?: string;
+}
 
+/**
+ * Body of `POST /search/products`. A new search sends `q` and its filters; the
+ * next page sends only the `cursor` of the previous one, and maybe `limit`.
+ */
+export class SearchProductsDto extends SearchQueryDto {
   @ApiPropertyOptional({
     description: "Opaque cursor returned by the previous page",
     type: String,
@@ -113,7 +116,7 @@ export class SearchProductsDto extends SearchOptionsDto {
 /** What isn't a JSON object stays as it is, and fails the validation */
 const parseOptions = (value: unknown) => {
   try {
-    return plainToInstance(SearchOptionsDto, JSON.parse(String(value)));
+    return plainToInstance(SearchQueryDto, JSON.parse(String(value)));
   } catch {
     return value;
   }
@@ -122,13 +125,13 @@ const parseOptions = (value: unknown) => {
 /** Text part of the `POST /search/products/image` form, next to the `image` file */
 export class SearchByImageDto {
   @ApiPropertyOptional({
-    description: "SearchOptionsDto as JSON",
-    example: '{"categories":["Home"],"maxPrice":50}',
+    description: "SearchQueryDto as JSON",
+    example: '{"q":"blue","categories":["Home"],"maxPrice":50}',
     type: String,
   })
   @IsOptional()
   @Transform(({ value }) => parseOptions(value))
   @IsObject()
   @ValidateNested()
-  options?: SearchOptionsDto;
+  options?: SearchQueryDto;
 }

@@ -1,9 +1,10 @@
-import {
-  SEARCH_IMAGE_MAX_BYTES,
-  type SearchOptionsDto,
-} from "@projectx/models";
+import { SEARCH_IMAGE_MAX_BYTES, type SearchQueryDto } from "@projectx/models";
 import { PHOTO_TYPES } from "@projectx/ui";
-import { requestSearch, searchRefused } from "@/services/catalog.server";
+import {
+  type CatalogFilters,
+  requestSearch,
+  searchRefused,
+} from "@/services/catalog.server";
 import type { SearchPage } from "@/types/catalog";
 
 /** An image waits up to 30 seconds in the search service */
@@ -68,7 +69,7 @@ async function readPhoto({ headers, body, signal }: Request): Promise<Blob> {
 export async function searchByPhoto(
   request: Request,
   shopper: number,
-  category?: string,
+  { category, search }: CatalogFilters,
 ): Promise<SearchPage> {
   // Across tabs and sessions, keep one slot until the search releases the photo.
   if (uploads.size >= MAX_UPLOADS || uploads.has(shopper))
@@ -76,9 +77,10 @@ export async function searchByPhoto(
   uploads.add(shopper);
   try {
     const photo = await readPhoto(request);
-    const options: SearchOptionsDto = category
-      ? { categories: [category] }
-      : {};
+    const options: SearchQueryDto = {
+      q: search,
+      ...(category && { categories: [category] }),
+    };
     const form = new FormData();
     form.append("image", photo, "photo");
     form.append("options", JSON.stringify(options));
