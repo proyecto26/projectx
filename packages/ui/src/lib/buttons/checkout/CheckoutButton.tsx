@@ -22,7 +22,18 @@ export function CheckoutButton({ onClick }: CheckoutButtonProps) {
     }
     // A failed response can hide a successful start. Retry the same purchase.
     const referenceId = checkout?.params.referenceId ?? uuidv4();
-    navigate(`/checkout/${referenceId}`, { replace: !!checkout });
+    const url = `/checkout/${referenceId}`;
+    // Enter checkout as a document so an identity gateway can redirect off-site.
+    if (checkout) navigate(url, { replace: true });
+    else {
+      // A redirected sign-in page cannot reliably animate the outgoing cart.
+      window.addEventListener(
+        "pageswap",
+        (event) => event.viewTransition?.skipTransition(),
+        { once: true },
+      );
+      window.location.assign(url);
+    }
     onClick?.();
   };
 
