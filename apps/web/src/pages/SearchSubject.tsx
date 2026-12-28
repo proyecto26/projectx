@@ -1,5 +1,5 @@
-import { PhotoSearchButton } from "@projectx/ui";
-import { type ReactNode, useState } from "react";
+import { isPageLink, PageSearchContext, PhotoSearchButton } from "@projectx/ui";
+import { type ReactNode, use, useState } from "react";
 import { Form, Link, useNavigate, useSearchParams } from "react-router";
 import { usePhoto } from "@/providers";
 
@@ -35,24 +35,35 @@ function Subject({
 export function PhotoSubject({
   missing,
   search,
+  byLink,
 }: {
   missing: boolean;
   search?: string;
+  byLink: boolean;
 }) {
   const { photo, clear } = usePhoto();
+  const searchPage = use(PageSearchContext);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const category = params.get("category");
   return (
     <Subject image={missing ? undefined : photo?.url} alt="Your photo">
       <p>
-        {missing
-          ? "Your photo isn’t kept when you reload the page or remove it. Choose it again to search."
-          : "Your photo is used only for this search and isn’t stored."}
+        {byLink
+          ? missing
+            ? "This link is no longer in this tab. Paste it into search again."
+            : "We use the product page’s main image for this search."
+          : missing
+            ? "Your photo isn’t kept when you reload the page or remove it. Choose it again to search."
+            : "Your photo is used only for this search and isn’t stored."}
       </p>
       <div className="flex flex-wrap gap-x-5">
         <PhotoSearchButton className={ACTION} getSearch={() => search}>
-          {missing ? "Choose a photo" : "Change photo"}
+          {byLink
+            ? "Use a photo instead"
+            : missing
+              ? "Choose a photo"
+              : "Change photo"}
         </PhotoSearchButton>
         {!missing && (
           <button
@@ -69,7 +80,7 @@ export function PhotoSubject({
               );
             }}
           >
-            Remove photo
+            {byLink ? "Remove link" : "Remove photo"}
           </button>
         )}
       </div>
@@ -77,6 +88,13 @@ export function PhotoSubject({
         <Form
           method="get"
           action="/marketplace"
+          onSubmit={(event) => {
+            const words = new FormData(event.currentTarget).get("search");
+            if (typeof words === "string" && isPageLink(words)) {
+              event.preventDefault();
+              searchPage?.(words.trim());
+            }
+          }}
           state={{ focusResults: true }}
           className="flex flex-wrap items-center gap-2"
         >
@@ -86,6 +104,8 @@ export function PhotoSubject({
             key={search ?? ""}
             type="search"
             name="search"
+            autoComplete="off"
+            spellCheck={false}
             defaultValue={search}
             aria-label="Refine your photo search"
             placeholder="Add words to your photo"

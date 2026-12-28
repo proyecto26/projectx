@@ -11,7 +11,11 @@ import type { SearchPage, SearchPageParam } from "@/types/catalog";
 export const PRODUCT_SEARCH_QUERY_KEY = "product-search";
 
 export const statusOf = (error: unknown) =>
-  isAxiosError(error) ? error.response?.status : undefined;
+  error instanceof Response
+    ? error.status
+    : isAxiosError(error)
+      ? error.response?.status
+      : undefined;
 
 const isExpired = (error: unknown) => statusOf(error) === 410;
 

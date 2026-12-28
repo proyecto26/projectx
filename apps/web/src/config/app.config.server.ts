@@ -27,3 +27,5 @@ export const searchAPIUrl = process.env.SEARCH_API_URL;
 /** Search by photo and similar products. The search service reads the same flag. */
 export const semanticSearch =
   !!searchAPIUrl && process.env.SEARCH_SEMANTIC_ENABLED?.trim() === "true";
+export const pageSearch =
+  semanticSearch && process.env.SEARCH_PAGE_ENABLED?.trim() === "true";

@@ -258,6 +258,47 @@ function SimilarResults({
 
 const MEGABYTE = 1024 * 1024;
 
+function linkFailure(status?: number) {
+  switch (status) {
+    case 400:
+    case 413:
+      return "Use an HTTPS product link up to 2 KB without a username, password or custom port.";
+    case 401:
+      return "Log in to search by product link.";
+    case 422:
+      return "We couldn’t find a usable image on that page. Try another link or a photo.";
+    case 429:
+      return "Image search is busy. Try again in a moment.";
+    default:
+      return "Product link search is unavailable right now.";
+  }
+}
+
+async function searchLink(
+  url: string,
+  category: string | undefined,
+  signal: AbortSignal,
+) {
+  const params = new URLSearchParams({ page: "1" });
+  if (category) params.set("category", category);
+  const path = `/photo-search?${params}`;
+  const options = { signal, redirect: "error", mode: "same-origin" } as const;
+  // An open tab may have lost its session or the feature since rendering.
+  const probe = await fetch(path, options);
+  if (probe.status !== 204)
+    throw new Response(null, { status: probe.ok ? 503 : probe.status });
+  const response = await fetch(path, {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+  if (!response.ok) throw new Response(null, { status: response.status });
+  if (!response.headers.get("Content-Type")?.startsWith("application/json"))
+    throw new Response(null, { status: 503 });
+  return response.json() as Promise<SearchPage>;
+}
+
 /** The first three need another photo, so there is nothing to try again */
 const photoFailure = (status: number | undefined, maxBytes: number) => {
   switch (status) {
@@ -287,16 +328,20 @@ function PhotoResults({
   const revalidator = useRevalidator();
   const semanticSearch = useSemanticSearch();
   const maxBytes = semanticSearch?.imageMaxBytes ?? 0;
-  const { file, refused } =
-    semanticSearch && photo?.id === id
+  const byLink = id.startsWith("link-");
+  const enabled = byLink ? semanticSearch?.pageSearch : !!semanticSearch;
+  const { input, refused } =
+    enabled && photo?.id === id
       ? photo
-      : { file: undefined, refused: undefined };
+      : { input: undefined, refused: undefined };
   const { list, status, ended } = useSearchList({
     params: { photo: id, search, category },
     upload:
-      file && !refused
+      input && !refused
         ? async (signal) => {
             try {
+              if (typeof input === "string")
+                return await searchLink(input, category, signal);
               await axios.get("/photo-search", {
                 signal,
                 // Not the login page of a proxy
@@ -304,10 +349,10 @@ function PhotoResults({
               });
               const { data } = await axios.post<SearchPage>(
                 "/photo-search",
-                file,
+                input,
                 {
                   params: { category, search },
-                  headers: { "Content-Type": file.type },
+                  headers: { "Content-Type": input.type },
                   signal,
                 },
               );
@@ -326,30 +371,39 @@ function PhotoResults({
   // A photo just picked arrives before its page
   const arriving =
     !!photo && new URLSearchParams(next?.search).get("photo") === photo.id;
-  const missing = !file && !arriving;
+  const missing = !input && !arriving;
   return (
     <MarketplacePage
       {...list}
       {...ended}
       // The page can outlive its photo for a moment
-      {...(!file && { products: [], more: false })}
+      {...(!input && { products: [], more: false })}
       title={
-        search
-          ? `Results for your photo and “${search}”`
-          : "Results for your photo"
+        byLink
+          ? "Results for your product link"
+          : search
+            ? `Results for your photo and “${search}”`
+            : "Results for your photo"
       }
       subject={
-        semanticSearch && <PhotoSubject missing={missing} search={search} />
+        enabled && (
+          <PhotoSubject byLink={byLink} missing={missing} search={search} />
+        )
       }
       degradedText="We couldn’t compare your photo. Showing results for your words only."
       waiting={missing}
-      loadingText="Comparing your photo with the catalog. This can take 10 seconds or more…"
+      loadingText={
+        byLink
+          ? "Comparing the product image with the catalog…"
+          : "Comparing your photo with the catalog. This can take 10 seconds or more…"
+      }
       categories={categories}
-      failed={!semanticSearch || !!refused || (!!file && list.failed)}
-      failure={photoFailure(failure, maxBytes)}
-      loading={!!file && !refused && !!(ended.loading ?? list.loading)}
+      failed={!enabled || !!refused || (!!input && list.failed)}
+      failure={byLink ? linkFailure(failure) : photoFailure(failure, maxBytes)}
+      loading={!!input && !refused && !!(ended.loading ?? list.loading)}
       retry={
-        !semanticSearch || (failure && [401, 413, 415, 422].includes(failure))
+        !enabled ||
+        (failure && [400, 401, 404, 413, 415, 422].includes(failure))
           ? undefined
           : list.retry
       }

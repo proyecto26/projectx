@@ -1,8 +1,12 @@
 import { Search, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { use, useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Form, Link, useMatch, useSearchParams } from "react-router";
-import { PhotoSearchButton } from "./PhotoSearchButton";
+import {
+  isPageLink,
+  PageSearchContext,
+  PhotoSearchButton,
+} from "./PhotoSearchButton";
 
 type Match = { id: number; name: string };
 
@@ -36,10 +40,17 @@ export function MobileSearch({
   const [value, setValue] = useState("");
   const [open, setOpen] = useState(false);
   const [matches, setMatches] = useState<Match[] | "error" | null>(null);
-  const query = value.trim();
+  const searchPage = use(PageSearchContext);
+  const link = isPageLink(value);
+  const query = link ? "" : value.trim();
+  const suggest =
+    query && !(searchPage && "https".startsWith(query.toLowerCase()));
 
   const dismiss = useCallback(() => {
-    flushSync(() => setOpen(false));
+    flushSync(() => {
+      setValue((current) => (isPageLink(current) ? "" : current));
+      setOpen(false);
+    });
     trigger.current?.focus({ preventScroll: true });
   }, []);
 
@@ -74,7 +85,7 @@ export function MobileSearch({
   }, [open, desktop, dismiss]);
 
   useEffect(() => {
-    if (!open || !query) return;
+    if (!open || !suggest) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       const search = new URLSearchParams({ search: query });
@@ -90,7 +101,7 @@ export function MobileSearch({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query, category, lookup]);
+  }, [open, query, category, lookup, suggest]);
 
   return (
     <>
@@ -114,7 +125,12 @@ export function MobileSearch({
         }
       >
         <Search size={20} aria-hidden />
-        {!compact && <span className="truncate">{initial || placeholder}</span>}
+        {!compact && (
+          <span className="truncate">
+            {initial ||
+              (searchPage ? "Search or paste a product link" : placeholder)}
+          </span>
+        )}
       </button>
       <div
         id={panelId}
@@ -133,7 +149,14 @@ export function MobileSearch({
           action="/marketplace"
           method="get"
           role="search"
-          onSubmit={dismiss}
+          onSubmit={(event) => {
+            if (link) {
+              event.preventDefault();
+              if (!searchPage) return;
+              searchPage(value.trim());
+            }
+            dismiss();
+          }}
           className="relative max-h-[55dvh] overflow-y-auto overscroll-contain border-(--border) border-y bg-(--background) px-4 py-3 shadow-lg"
         >
           {category && <input type="hidden" name="category" value={category} />}
@@ -155,13 +178,25 @@ export function MobileSearch({
                     setValue(event.target.value);
                   }}
                   type="search"
-                  name="search"
+                  name={link ? undefined : "search"}
+                  pattern={link && !searchPage ? "(?!)" : undefined}
+                  title={
+                    link && !searchPage
+                      ? "Product link search is unavailable."
+                      : undefined
+                  }
+                  autoComplete={searchPage ? "off" : undefined}
+                  spellCheck={searchPage ? false : undefined}
                   enterKeyHint="search"
                   aria-label="Search products"
-                  placeholder={placeholder}
+                  placeholder={
+                    searchPage ? "Search or paste a link" : placeholder
+                  }
                   className="h-11 min-w-0 flex-1 border-0 bg-transparent pr-3 text-base placeholder:text-(--muted-foreground) focus:shadow-none! focus:outline-none! focus:ring-0!"
                 />
-                <PhotoSearchButton onPick={dismiss} getSearch={() => query} />
+                {!link && (
+                  <PhotoSearchButton onPick={dismiss} getSearch={() => query} />
+                )}
               </div>
               <button
                 type="button"
@@ -172,7 +207,7 @@ export function MobileSearch({
                 <X size={22} />
               </button>
             </div>
-            {query && (
+            {suggest && (
               <div className="mt-2 text-sm">
                 <output className="text-(--muted-foreground)">
                   {matches === null

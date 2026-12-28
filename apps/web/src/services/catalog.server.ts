@@ -74,15 +74,15 @@ export async function browseProducts(
 }
 
 export async function requestSearch(
-  path: "" | "/image" | `/${number}/similar`,
-  body: SearchProductsDto | FormData,
+  path: "" | "/image" | "/page" | `/${number}/similar`,
+  body: SearchProductsDto | FormData | (SearchOptionsDto & { url: string }),
   timeout: number,
   signal: AbortSignal,
 ): Promise<SearchPage> {
   const { data } = await axios.post<ProductSearchResponseDto>(
     `${searchAPIUrl}/search/products${path}`,
     body,
-    { timeout, signal },
+    { timeout, signal, ...(path === "/page" && { maxRedirects: 0 }) },
   );
   checkPage(data?.products, data?.totalEstimate);
   return {

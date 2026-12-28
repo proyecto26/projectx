@@ -17,7 +17,7 @@ import {
 import { ToastContainer } from "react-toastify";
 import { AuthenticityTokenProvider } from "remix-utils/csrf/react";
 import type { Route } from "./+types/root";
-import { semanticSearch } from "./config/app.config.server";
+import { pageSearch, semanticSearch } from "./config/app.config.server";
 import { getEnv } from "./config/env.server";
 import { THEME } from "./constants";
 import { getAuthSession } from "./cookies/auth.server";
@@ -67,7 +67,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       ENV: getEnv(),
       isAuthenticated: !!accessToken,
       semanticSearch: semanticSearch
-        ? { imageMaxBytes: SEARCH_IMAGE_MAX_BYTES }
+        ? { imageMaxBytes: SEARCH_IMAGE_MAX_BYTES, pageSearch }
         : null,
     },
     {
