@@ -5,7 +5,9 @@
  *   POSTGRES_HOST=localhost pnpm --filter @projectx/search test:integration
  */
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { dirname } from "node:path";
+import { Readable } from "node:stream";
 import { type INestApplication, Module } from "@nestjs/common";
 import { bootstrapApp } from "@projectx/core";
 import { PrismaService, SearchRepositoryService } from "@projectx/db";
@@ -15,11 +17,26 @@ import {
 } from "@projectx/models";
 import { load } from "dotenv-mono";
 import { Client, Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { AppModule } from "../src/app/app.module";
-import type { SemanticConfig } from "../src/config";
+import type { HttpConfig, SemanticConfig } from "../src/config";
 import { embeddingServer, towards } from "./embeddingServer";
 import { declaring, PNG } from "./images";
+
+// No public requests. Only the HTTPS socket is replaced, leaving both origin checks in place.
+const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("node:https", async (load) => ({
+  ...(await load<typeof import("node:https")>()),
+  get,
+}));
 
 load();
 const configuredUrl = process.env.DATABASE_URL;
@@ -31,7 +48,10 @@ const testName = testUrl.pathname.slice(1);
 if (!/^[\w-]{1,63}$/.test(testName))
   throw new Error(`${testName} can't name the test database`);
 
-async function start(semantic: SemanticConfig | null) {
+async function start(
+  semantic: SemanticConfig | null,
+  pageSearch?: HttpConfig["pageSearch"],
+) {
   class RootModule {}
   const search = AppModule.forConfig({
     port: 0,
@@ -39,6 +59,7 @@ async function start(semantic: SemanticConfig | null) {
     logLevel: "silent",
     cursorSecret: "s".repeat(32),
     semantic,
+    pageSearch,
   });
   Module({ imports: [search] })(RootModule);
   const app = await bootstrapApp(RootModule);
@@ -286,7 +307,7 @@ describe("POST /search/products", () => {
 
 describe("without semantic search", () => {
   it("has no vector endpoints", async () => {
-    for (const path of ["image", "1/similar"]) {
+    for (const path of ["image", "page", "1/similar"]) {
       const response = await fetch(`${url}/search/products/${path}`, {
         method: "POST",
       });
@@ -391,11 +412,14 @@ describe("semantic search", () => {
     await prisma.$disconnect();
 
     embeddings = await embeddingServer(() => vectors());
-    semantic = await start({
-      embedTextUrl: embeddings.url,
-      embedImageUrl: embeddings.url,
-      profileId,
-    });
+    semantic = await start(
+      {
+        embedTextUrl: embeddings.url,
+        embedImageUrl: embeddings.url,
+        profileId,
+      },
+      { pageHosts: ["shop.example.test"], imageHosts: ["cdn.example.test"] },
+    );
   });
 
   afterAll(async () => {
@@ -644,6 +668,172 @@ describe("semantic search", () => {
     expect((await json(`/${ids["VASE-5"]}/similar`, { q: "x" })).status).toBe(
       400,
     );
+  });
+
+  describe("POST /search/products/page", () => {
+    const url = "https://shop.example.test/item?private-page";
+    const selected = "https://cdn.example.test/cover.png?private-image";
+    const markup = `<meta property="og:image" content="${selected}">`;
+
+    function reply(body: string | Buffer, location?: string) {
+      get.mockImplementationOnce((_url, _options, respond) => {
+        respond(
+          Object.assign(Readable.from([Buffer.from(body)]), {
+            complete: true,
+            statusCode: location ? 302 : 200,
+            headers: {
+              "content-type":
+                typeof body === "string" ? "text/html" : "image/png",
+              location,
+            },
+          }),
+        );
+        return new EventEmitter();
+      });
+    }
+
+    afterEach(() => get.mockReset());
+
+    it("keeps the route off in a semantic deployment until explicitly enabled", async () => {
+      const off = await start({
+        embedTextUrl: embeddings.url,
+        embedImageUrl: embeddings.url,
+        profileId,
+      });
+      try {
+        const response = await fetch(
+          `${off.url}/search/products/page?url=${encodeURIComponent(url)}`,
+          {
+            method: "POST",
+          },
+        );
+        expect(response.status).toBe(404);
+        expect(await response.text()).not.toContain("private-page");
+        expect(get).not.toHaveBeenCalled();
+      } finally {
+        await off.app.close();
+      }
+    });
+
+    it("returns a generic 400 for invalid bodies without fetching or echoing a URL", async () => {
+      const invalid = {
+        status: 400,
+        body: {
+          statusCode: 400,
+          code: "INVALID_SEARCH",
+          message: "Invalid product page search",
+        },
+      };
+      for (const body of [
+        {},
+        { url: [url] },
+        { url, q: "test" },
+        { url, [url]: true },
+        { url, limit: 0 },
+        { url, categories: "Home" },
+        { url: "https://user:pass@shop.example.test/item" },
+        { url: "https://shop.example.test:8080/item" },
+        { url: "http://shop.example.test/" },
+        { url: url + "é".repeat(1024) },
+      ])
+        expect(await json("/page", body)).toEqual(invalid);
+      expect(
+        await json("/page", { url, minPrice: 10, maxPrice: 9 }),
+      ).toMatchObject({
+        status: 400,
+        body: { code: "INVALID_SEARCH", message: "minPrice is above maxPrice" },
+      });
+      expect(
+        await send("/page", {
+          headers: { "Content-Type": "application/json" },
+          body: '{"url":https://shop.example.test/item?private-page}',
+        }),
+      ).toEqual(invalid);
+      expect(
+        await json(`/page?url=${encodeURIComponent(url)}`, { url }),
+      ).toEqual(invalid);
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it("gives the same 422 for denied origins, redirects, missing or unreadable images", async () => {
+      const denied = {
+        status: 422,
+        body: {
+          statusCode: 422,
+          code: "PAGE_IMAGE_UNAVAILABLE",
+          message: "No usable product image",
+        },
+      };
+      const before = embeddings.calls.length;
+      expect(await json("/page", { url: selected })).toEqual(denied);
+      expect(get).not.toHaveBeenCalled();
+      reply("", selected);
+      expect(await json("/page", { url })).toEqual(denied);
+      reply("<html></html>");
+      expect(await json("/page", { url })).toEqual(denied);
+      reply(markup);
+      reply("", url);
+      expect(await json("/page", { url })).toEqual(denied);
+      expect(get).toHaveBeenCalledTimes(4);
+      expect(embeddings.calls).toHaveLength(before);
+      reply(markup);
+      reply(PNG);
+      embeddings.answer = () => ({ status: 422, body: { error: selected } });
+      expect(await json("/page", { url })).toEqual(denied);
+    });
+
+    it("does not degrade to text or expose the origin on inference failure", async () => {
+      embeddings.answer = () => ({ status: 503, body: { error: url } });
+      reply(markup);
+      reply(PNG);
+      const result = await json("/page", { url });
+      expect(result).toMatchObject({
+        status: 503,
+        body: { code: "SEARCH_UNAVAILABLE" },
+      });
+      expect(JSON.stringify(result)).not.toContain("private-");
+    });
+
+    it("ranks only the approved image, applies filters and pages without another download", async () => {
+      const before = embeddings.calls.length;
+      embeddings.answer = () => vectors();
+      reply(markup);
+      reply(PNG);
+      const first = await json("/page", {
+        url,
+        categories: ["Home"],
+        minPrice: 3,
+        maxPrice: 7,
+        limit: 2,
+      });
+      expect(first).toMatchObject({
+        status: 200,
+        body: {
+          mode: "vector",
+          degraded: false,
+          totalEstimate: 5,
+          cursor: expect.any(String),
+        },
+      });
+      const second = await json("", { cursor: first.body.cursor });
+      expect([...skus(first.body), ...skus(second.body)]).toEqual([
+        "VASE-3",
+        "VASE-4",
+        "VASE-5",
+        "VASE-6",
+        "VASE-7",
+      ]);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(embeddings.calls).toHaveLength(before + 1);
+      const call = embeddings.calls.at(-1);
+      expect(call?.path).toBe("/embed/image");
+      expect(call?.body.includes(PNG)).toBe(true);
+      expect(call?.body.toString()).not.toContain("private-");
+      const { rows } = await pool.query(
+        "SELECT s::text AS session FROM search_session s WHERE mode = 'vector'",
+      );
+      expect(JSON.stringify([first, second, rows])).not.toContain("private-");
+    });
   });
 });
 

@@ -130,7 +130,7 @@ const reasonOf = (error: unknown) =>
     ? error.message
     : `${error instanceof Error ? error.name : "UnknownError"} ${sqlState(error) ?? ""}`;
 
-function filtersOf(options: SearchOptionsDto): SearchFilters {
+export function filtersOf(options: SearchOptionsDto): SearchFilters {
   const filters = {
     categories: options.categories ?? undefined,
     minPrice: options.minPrice ?? undefined,

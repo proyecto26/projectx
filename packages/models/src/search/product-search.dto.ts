@@ -14,6 +14,7 @@ export type ProductSearchErrorCode =
   | "IMAGE_TOO_LARGE"
   | "UNSUPPORTED_IMAGE"
   | "INVALID_IMAGE"
+  | "PAGE_IMAGE_UNAVAILABLE"
   | "PRODUCT_NOT_FOUND"
   | "PRODUCT_NOT_INDEXED";
 

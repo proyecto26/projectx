@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 export class ConfigurationError extends Error {}
 
 export function requireEnv(env: NodeJS.ProcessEnv, key: string) {
@@ -41,6 +43,45 @@ function semanticConfig(env: NodeJS.ProcessEnv): SemanticConfig | null {
   };
 }
 
+/** Explicit public DNS names only. Indexing wildcards do not apply to shopper input. */
+function pageHosts(env: NodeJS.ProcessEnv, key: string) {
+  const hosts = requireEnv(env, key)
+    .split(",")
+    .map((host) => host.trim().toLowerCase());
+  for (const host of hosts) {
+    const labels = host.split(".");
+    if (
+      host.length > 253 ||
+      labels.length < 2 ||
+      labels.some(
+        (label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
+      ) ||
+      isIP(host) ||
+      URL.parse(`https://${host}`)?.hostname !== host
+    )
+      throw new ConfigurationError(`Invalid ${key}`);
+  }
+  return [...new Set(hosts)];
+}
+
+function pageSearchConfig(
+  env: NodeJS.ProcessEnv,
+  semantic: SemanticConfig | null,
+) {
+  const enabled = env.SEARCH_PAGE_ENABLED?.trim() || "false";
+  if (enabled === "false") return undefined;
+  if (enabled !== "true")
+    throw new ConfigurationError("Invalid SEARCH_PAGE_ENABLED");
+  if (!semantic)
+    throw new ConfigurationError(
+      "SEARCH_PAGE_ENABLED requires SEARCH_SEMANTIC_ENABLED",
+    );
+  return {
+    pageHosts: pageHosts(env, "SEARCH_PAGE_HOSTS"),
+    imageHosts: pageHosts(env, "SEARCH_PAGE_IMAGE_HOSTS"),
+  };
+}
+
 export type HttpConfig = {
   port: number;
   environment: string | undefined;
@@ -48,6 +89,7 @@ export type HttpConfig = {
   /** Signs the paging cursors */
   cursorSecret: string;
   semantic: SemanticConfig | null;
+  pageSearch?: { pageHosts: readonly string[]; imageHosts: readonly string[] };
 };
 
 /** What the HTTP API needs. A missing or invalid value stops the process. */
@@ -61,11 +103,13 @@ export function httpConfig(env: NodeJS.ProcessEnv): HttpConfig {
   const port = Number(env.SEARCH_PORT || 8084);
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new ConfigurationError("Invalid SEARCH_PORT");
+  const semantic = semanticConfig(env);
   return {
     port,
     environment: env.NODE_ENV,
     logLevel: env.LOG_LEVEL ?? "info",
     cursorSecret,
-    semantic: semanticConfig(env),
+    semantic,
+    pageSearch: pageSearchConfig(env, semantic),
   };
 }

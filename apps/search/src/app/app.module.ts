@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
+import { APP_FILTER } from "@nestjs/core";
 import { createLoggerOptions } from "@projectx/core";
 import { PrismaModule, PrismaService, SearchSchemaModule } from "@projectx/db";
 import { LoggerModule } from "nestjs-pino";
@@ -7,6 +8,15 @@ import { LoggerModule } from "nestjs-pino";
 import type { HttpConfig } from "../config";
 import { HealthController } from "./health/health.controller";
 import { IndexingWorkerService } from "./indexing/indexing-worker.service";
+import { createProductPageImageReader } from "./products/product-page-image";
+import {
+  PageInputFilter,
+  ProductPageSearchController,
+} from "./products/product-page-search.controller";
+import {
+  PRODUCT_PAGE_READER,
+  ProductPageSearchService,
+} from "./products/product-page-search.service";
 import { ProductSearchController } from "./products/product-search.controller";
 import {
   CURSOR_SECRET,
@@ -21,6 +31,7 @@ import { SemanticSearchController } from "./products/semantic-search.controller"
 export class AppModule {
   static forConfig(config: HttpConfig): DynamicModule {
     const { semantic } = config;
+    const pageSearch = semantic && config.pageSearch;
     return {
       module: AppModule,
       imports: [
@@ -45,6 +56,8 @@ export class AppModule {
           ],
         }),
         LoggerModule.forRoot({
+          // A rejected field name or query string could contain a private URL.
+          exclude: ["products/page"],
           pinoHttp: createLoggerOptions(config.logLevel, "search"),
         }),
         PrismaModule,
@@ -53,6 +66,7 @@ export class AppModule {
       controllers: [
         HealthController,
         ProductSearchController,
+        ...(pageSearch ? [ProductPageSearchController] : []),
         ...(semantic ? [SemanticSearchController] : []),
       ],
       providers: [
@@ -66,6 +80,16 @@ export class AppModule {
                 useFactory: (prisma: PrismaService) =>
                   new QueryEmbedder(semantic, prisma),
               },
+            ]
+          : []),
+        { provide: APP_FILTER, useClass: PageInputFilter },
+        ...(pageSearch
+          ? [
+              {
+                provide: PRODUCT_PAGE_READER,
+                useValue: createProductPageImageReader(pageSearch),
+              },
+              ProductPageSearchService,
             ]
           : []),
         ProductSearchService,
