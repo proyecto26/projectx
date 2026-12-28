@@ -8,7 +8,7 @@ Create `createProductPageImageReader({ pageHosts, imageHosts })` on the server a
 
 - Both downloads share a 30-second deadline. Each follows at most three redirects. At every hop the [origin reader](../src/app/activities/download-origin.ts) requires HTTPS on port 443 and checks the IPv4 addresses at socket lookup. It rejects credentials, literal IPs, private addresses and compressed responses.
 - HTML must have type `text/html` and fit in 2 MiB. The reader parses static markup with `htmlparser2` callbacks. It runs no JavaScript and loads no subresources apart from the single chosen image.
-- Selection prefers JSON-LD `Product.image`, Open Graph, Twitter, then the largest declared image area. If no dimensions are available, a single image is unambiguous. Multiple unmeasured images fail. Relative links use the final page URL and the first HTML base URL when present.
+- Selection prefers JSON-LD `Product.image`, Open Graph, Twitter, then the largest declared image area. Without dimensions, accept a single image or a unique image whose alt text matches the sole page heading (H1). Ambiguous results fail. Relative links use the final page URL and the first HTML base URL when present.
 - The image must fit the 10 MiB photo limit. JPEG, PNG and WebP declarations must match the bytes. The existing photo header check rejects oversized canvases and animated images. Full decoding belongs to the image worker.
 
 ## Frozen labels

@@ -47,6 +47,10 @@ function productImage(node: unknown, depth = 0): string | undefined {
   }
 }
 
+function label(value: string) {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 /** HTML callbacks only. No script execution, DOM or subresource loading. */
 function selectImage(bytes: Buffer, finalUrl: URL) {
   const html = bytes.toString("utf8").trimStart();
@@ -57,6 +61,10 @@ function selectImage(bytes: Buffer, finalUrl: URL) {
   let base: string | undefined;
   let largest = 0;
   let onlyImage: string | null | undefined;
+  let heading = "";
+  let headings = 0;
+  let inHeading = false;
+  const imagesByLabel = new Map<string, string | null>();
   const choices: Partial<Record<Source, string>> = {};
   const parser = new Parser({
     onopentag(name, attrs) {
@@ -66,6 +74,10 @@ function selectImage(bytes: Buffer, finalUrl: URL) {
         attrs.type?.trim().toLowerCase() === "application/ld+json"
       )
         script = "";
+      if (name === "h1") {
+        headings++;
+        inHeading = true;
+      }
       if (name === "base") base ??= text(attrs.href);
       if (name === "meta") {
         const key = (attrs.property ?? attrs.name)?.trim().toLowerCase();
@@ -84,6 +96,8 @@ function selectImage(bytes: Buffer, finalUrl: URL) {
         const src = text(attrs.src);
         if (!src) return;
         onlyImage = onlyImage === undefined ? src : null;
+        const alt = label(attrs.alt ?? "");
+        if (alt) imagesByLabel.set(alt, imagesByLabel.has(alt) ? null : src);
         const area = width * height;
         if (
           width > 0 &&
@@ -98,9 +112,11 @@ function selectImage(bytes: Buffer, finalUrl: URL) {
     },
     ontext(value) {
       if (script !== undefined) script += value;
+      else if (inHeading) heading += value;
     },
     onclosetag(name) {
       depth--;
+      if (name === "h1") inHeading = false;
       if (name !== "script" || script === undefined) return;
       try {
         choices["json-ld"] ??= productImage(JSON.parse(script));
@@ -111,7 +127,11 @@ function selectImage(bytes: Buffer, finalUrl: URL) {
     },
   });
   parser.end(html);
+  // Without dimensions, an exact unique title can distinguish the main
+  // image from related products. Never guess between multiple matches.
   if (onlyImage) choices.img ??= onlyImage;
+  else if (headings === 1)
+    choices.img ??= imagesByLabel.get(label(heading)) ?? undefined;
 
   const baseUrl = base ? URL.parse(base, finalUrl) : finalUrl;
   for (const source of [

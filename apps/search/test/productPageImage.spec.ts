@@ -117,6 +117,10 @@ it.each([
   ],
   [`${tags}${tweet}`, "tweet.png"],
   ['<img src="photo.png">', "products/photo.png"],
+  [
+    '<img src="/logo.png" alt="Shop"><img src="/main.png" alt="Sun &amp; Snow"><h1>Sun <em>&amp;</em>  Snow</h1><img src="/other.png" alt="Also bought">',
+    "main.png",
+  ],
   [`<script>const tag = '${og}'</script>${tags}`, "products/large.png"],
   [
     '<base href="/media/"><meta property="og:image" content="p.png?a=1&amp;b=2#x">',
@@ -227,8 +231,12 @@ it("stops at cancellation and never starts image retrieval after timeout", async
   expect(get).toHaveBeenCalledTimes(2);
 });
 
-it("rejects ambiguous pages without declared sizes", async () => {
-  reply('<img src="/logo.png"><img src="/product.png">');
+it.each([
+  '<img src="/logo.png"><img src="/product.png">',
+  '<h1>Camera</h1><img src="/side.png" alt="Camera"><img src="/front.png" alt="Camera">',
+  '<h1>Camera</h1><h1>Lens</h1><img src="/c.png" alt="Camera"><img src="/l.png" alt="Lens">',
+])("rejects ambiguous pages without declared sizes in %s", async (markup) => {
+  reply(markup);
   await expect(read(url, signal)).rejects.toThrow(/^fetch_failed$/);
   expect(get).toHaveBeenCalledTimes(1);
 });
