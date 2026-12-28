@@ -190,6 +190,21 @@ export class OrderService {
     return updatedOrder;
   }
 
+  async getBuyerHistory(userId: number, before?: number) {
+    const rows = await this.prisma.order.findMany({
+      where: { userId, ...(before ? { id: { lt: before } } : {}) },
+      orderBy: { id: "desc" },
+      take: 21,
+      select: { id: true, status: true, totalPrice: true, createdAt: true },
+    });
+    return {
+      orders: rows
+        .slice(0, 20)
+        .map((row) => ({ ...row, totalPrice: Number(row.totalPrice) })),
+      next: rows.length > 20 ? rows[19]?.id : undefined,
+    };
+  }
+
   async getOrderSummaryById(
     orderId: number,
     userId: number,
@@ -204,7 +219,9 @@ export class OrderService {
     const subtotal =
       order.items?.reduce(
         (acc, item) =>
-          acc + Number(item.product?.estimatedPrice || 0) * item.quantity,
+          acc +
+          Number(item.priceAtPurchase ?? item.product?.estimatedPrice ?? 0) *
+            item.quantity,
         0,
       ) || 0;
 

@@ -1,33 +1,76 @@
 import type { OrderSummaryDto } from "@projectx/models";
-import type { LoaderFunction, MetaFunction } from "react-router";
-import { useLoaderData } from "react-router";
-import invariant from "tiny-invariant";
+import { Link, redirect } from "react-router";
 import { orderAPIUrl } from "@/config/app.config.server";
-import { getAccessTokenOrRedirect } from "@/cookies/auth.server";
 import OrderSummary from "@/pages/OrderSummary";
 import { authRequest } from "@/services/http.server";
+import type { Route } from "./+types/summary";
 
-export const meta: MetaFunction = () => {
-  return [
-    { title: "ProjectX - Order Summary" },
-    { name: "description", content: "View your order summary." },
-  ];
-};
+export const meta = () => [{ title: "ProjectX - Order summary" }];
 
-const ORDER_API = `${orderAPIUrl}/order`;
-
-export const loader: LoaderFunction = async ({ request, params }) => {
-  await getAccessTokenOrRedirect(request);
-  invariant(params?.orderId, "orderId is required");
+export async function loader({ request, params }: Route.LoaderArgs) {
   const { orderId } = params;
+  if (!/^[1-9]\d{0,9}$/.test(orderId) || Number(orderId) > 2147483647)
+    throw new Response("Invalid order", { status: 404 });
+  const url = new URL(request.url);
+  if (
+    url.searchParams.has("payment_intent_client_secret") ||
+    url.searchParams.has("payment_intent")
+  ) {
+    const suffix =
+      url.searchParams.get("redirect_status") === "failed"
+        ? "?redirect_status=failed"
+        : "";
+    throw redirect(`/order/${orderId}/summary${suffix}`);
+  }
   const order = await authRequest<OrderSummaryDto>(
     request,
-    `${ORDER_API}/summary/${orderId}`,
+    `${orderAPIUrl}/order/summary/${orderId}`,
+    {
+      errorHandler(response) {
+        throw new Response("Order unavailable", { status: response.status });
+      },
+    },
   );
-  return { order };
-};
+  if (!order) throw new Response("Order unavailable", { status: 404 });
+  // Leave payment details and addresses on the server.
+  const {
+    id,
+    status,
+    referenceId,
+    items,
+    subtotal,
+    shippingCost,
+    taxAmount,
+    totalPrice,
+  } = order;
+  return {
+    order: {
+      id,
+      status,
+      referenceId,
+      items,
+      subtotal,
+      shippingCost,
+      taxAmount,
+      totalPrice,
+    },
+  };
+}
 
-export default function Index() {
-  const { order } = useLoaderData() as { order: OrderSummaryDto };
-  return <OrderSummary order={order} />;
+export function ErrorBoundary() {
+  return (
+    <section className="mx-auto max-w-lg space-y-4 px-4 py-12">
+      <h1 className="font-bold text-2xl">Order unavailable</h1>
+      <p>Check your order history before retrying a payment.</p>
+      <Link
+        className="inline-flex min-h-11 items-center underline"
+        to="/orders"
+      >
+        Order history
+      </Link>
+    </section>
+  );
+}
+export default function Summary({ loaderData }: Route.ComponentProps) {
+  return <OrderSummary order={loaderData.order} />;
 }

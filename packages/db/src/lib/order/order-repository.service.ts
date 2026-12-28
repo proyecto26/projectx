@@ -187,6 +187,7 @@ export class OrderRepositoryService {
       include: {
         items: {
           select: {
+            productId: true,
             quantity: true,
             priceAtPurchase: true,
             product: {
