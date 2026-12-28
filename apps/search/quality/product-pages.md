@@ -36,3 +36,12 @@ node apps/search/quality/measure-product-pages.mjs --approved apps/search/qualit
 ```
 
 A match requires a successful image read and equality with the labeled absolute image URL before image redirects, ignoring URL fragments. Query strings count. The report lists each outcome in input order without printing URLs or response bodies. Failures and mismatches stay in the denominator. The threshold is 24 of 30. Exit code 1 means the score is below target. Exit code 2 indicates a setup or input error.
+
+## Measurements on 2026-12-28
+
+Both passes used the same frozen URLs, two explicit host lists limited to `books.toscrape.com`, and the sequential command above. These are live demo results. Offline fixtures are counted separately.
+
+- At `310ce53`, 1 of 30 matched, 29 failed and none returned the wrong URL. The reader accepted one unmeasured image but stopped when several had no declared dimensions. On the second page a guarded request returned HTML with two such images. Only one had alt text matching the sole H1.
+- At `99fa118`, 30 of 30 matched, with zero failures and zero mismatches. The reader kept the existing priorities and added the unique title match only when multiple images lacked dimensions. Each match included a successful download and image header check.
+
+The second run exceeded 24 of 30 on this development set. The sample informed the fallback, and the independent label check also used alt text. Generalization still needs an unseen set of stores with other layouts. Neither run evaluated image inference or product rankings.
