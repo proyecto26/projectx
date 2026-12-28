@@ -21,10 +21,13 @@ const semantic = { SEARCH_SEMANTIC_ENABLED: "true" };
 const storage = createCookieSessionStorage({
   cookie: { name: "__auth", secrets: ["test-secret"] },
 });
-const session = await storage.getSession();
-session.set("accessToken", "token");
-session.set("user", { id: 1, email: "buyer@example.test" });
-const [Cookie] = (await storage.commitSession(session)).split(";");
+async function signedIn(id, token = "token") {
+  const session = await storage.getSession();
+  session.set("accessToken", token);
+  session.set("user", { id, email: "buyer@example.test" });
+  return (await storage.commitSession(session)).split(";")[0];
+}
+const Cookie = await signedIn(1);
 
 const refuse = (status, code) => (_body, res) => {
   json(res, { statusCode: status, code }, status);
@@ -95,6 +98,9 @@ test("photo and similar web routes", { timeout: 60000 }, async (t) => {
     const probe = (headers) => fetch(`${origin}/photo-search`, { headers });
     assert.equal((await probe({})).status, 401);
     assert.equal((await probe({ Cookie })).status, 204);
+    const missing = await signedIn(undefined);
+    assert.equal((await probe({ Cookie: missing })).status, 401);
+    assert.equal((await send(PNG, { cookie: missing })).status, 401);
     assert.equal(calls.search.length, 0);
     const similar = await fetch(`${origin}/catalog-search?similar=7`);
     assert.equal(similar.status, 200);
@@ -141,9 +147,9 @@ test("photo and similar web routes", { timeout: 60000 }, async (t) => {
       if (++asked === 2) both.resolve();
       return answer(body, res);
     };
-    const first = [send(), send()];
+    const first = [send(), send(PNG, { cookie: await signedIn(2) })];
     await both.promise;
-    assert.equal((await send()).status, 429);
+    assert.equal((await send(PNG, { cookie: await signedIn(3) })).status, 429);
     release();
     for (const response of await Promise.all(first))
       assert.equal(response.status, 200);
@@ -184,7 +190,18 @@ test("photo and similar web routes", { timeout: 60000 }, async (t) => {
   });
 });
 
-test("a stalled upload gives its slot back", async (t) => {
+test("photo upload slots by account", { timeout: 15000 }, async (t) => {
+  const search = await listen(t, (req, res) => {
+    req.resume();
+    json(res, {
+      products: range(1, 3),
+      cursor: null,
+      totalEstimate: 3,
+      totalIsCapped: false,
+      degraded: false,
+      mode: "vector",
+    });
+  });
   Object.assign(process.env, {
     ...semantic,
     NODE_ENV: "development",
@@ -193,41 +210,82 @@ test("a stalled upload gives its slot back", async (t) => {
     AUTH_API_URL: "http://127.0.0.1:1",
     ORDER_API_URL: "http://127.0.0.1:1",
     PRODUCT_API_URL: "http://127.0.0.1:1",
-    SEARCH_API_URL: "http://127.0.0.1:1",
+    SEARCH_API_URL: search,
   });
   const { createRequestHandler } = await import("react-router");
   const build = await import("./build/server/index.js");
   const handle = createRequestHandler(build, "production");
-  const send = async (body) => {
+  const send = async (
+    body,
+    cookie = Cookie,
+    signal = undefined,
+    address = "192.0.2.1",
+  ) => {
     const { status } = await handle(
       new Request("http://localhost/photo-search", {
         method: "POST",
-        headers: { "Content-Type": "image/png", Cookie },
+        headers: {
+          "Content-Type": "image/png",
+          Cookie: cookie,
+          "X-Forwarded-For": address,
+          "CF-Connecting-IP": address,
+        },
         body,
+        signal,
         duplex: "half",
       }),
     );
     return status;
   };
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const reading = [];
-  const stalled = Array.from({ length: 8 }, () => {
+  async function stall(cookie, signal) {
     const started = Promise.withResolvers();
-    reading.push(started.promise);
-    return send(
+    let cancelled = false;
+    const result = send(
       new ReadableStream(
-        { pull: () => started.resolve() },
+        {
+          pull: () => started.resolve(),
+          cancel: () => {
+            cancelled = true;
+          },
+        },
         { highWaterMark: 0 },
       ),
+      cookie,
+      signal,
     );
-  });
-  await Promise.all(reading);
-  assert.equal(await send(PNG), 429);
+    await started.promise;
+    return { result, cancelled: () => cancelled };
+  }
+
+  const controller = new AbortController();
+  const first = await stall(Cookie, controller.signal);
+  try {
+    assert.equal(
+      await send(PNG, await signedIn(1, "renewed"), undefined, "192.0.2.2"),
+      429,
+    );
+    assert.equal(await send(PNG, await signedIn(2)), 200);
+  } finally {
+    controller.abort();
+  }
+  // The disconnected client cannot receive a response. Check the stream and slot.
+  await first.result;
+  assert.ok(first.cancelled());
+  assert.equal(await send(PNG), 200);
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stalled = await Promise.all(
+    Array.from({ length: 8 }, async (_, i) => stall(await signedIn(i + 1))),
+  );
+  assert.equal(await send(PNG, await signedIn(9)), 429);
   t.mock.timers.tick(60000);
-  assert.deepEqual(await Promise.all(stalled), Array(8).fill(503));
+  assert.deepEqual(
+    await Promise.all(stalled.map((s) => s.result)),
+    Array(8).fill(503),
+  );
+  assert.ok(stalled.every((upload) => upload.cancelled()));
   t.mock.timers.reset();
-  // It gets as far as the search service, which isn't there
-  assert.equal(await send(PNG), 503);
+  assert.equal(await send(PNG), 200);
 });
 
 test("photo search pages", { timeout: 120000 }, async (t) => {
