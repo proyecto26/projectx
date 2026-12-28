@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
-import type {
+import { NestFactory } from "@nestjs/core";
+import {
   SearchRepositoryService,
   ThumbnailReconciliationService,
 } from "@projectx/db";
@@ -14,13 +16,18 @@ import {
   Worker,
 } from "@temporalio/worker";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ActivitiesService } from "../src/app/activities/activities.service";
+import {
+  ActivitiesService,
+  THUMBNAIL_SOURCE,
+} from "../src/app/activities/activities.service";
+import type { ThumbnailSource } from "../src/app/activities/refresh-thumbnail";
 import {
   RECONCILIATION_ID,
   reconcileProductAssets,
   requestFullScan,
   requestReconciliation,
 } from "../src/workflows";
+import { PNG } from "./images";
 
 const window = {
   watermark: null,
@@ -33,7 +40,7 @@ const cursor = (productId: number) => ({
 });
 const page = { items: [cursor(1)], next: null };
 const url = "https://example.com/image.jpg";
-function fixture() {
+function fixture(source?: ThumbnailSource) {
   const scans = {
     openWindow: vi.fn(async (full: boolean) => ({ ...window, full })),
     page: vi.fn().mockResolvedValue(page),
@@ -41,6 +48,9 @@ function fixture() {
     finishPage: vi.fn().mockResolvedValue(undefined),
   };
   const assets = {
+    publishObject: vi
+      .fn()
+      .mockResolvedValue({ ok: true, value: { generation: 5 } }),
     attachThumbnail: vi.fn().mockResolvedValue({ ok: true }),
     detachThumbnail: vi.fn().mockResolvedValue({ ok: true }),
     admitAsset: vi.fn().mockResolvedValue({
@@ -53,6 +63,7 @@ function fixture() {
   const service = new ActivitiesService(
     scans as unknown as ThumbnailReconciliationService,
     assets as unknown as SearchRepositoryService,
+    source,
   );
   const activities = {
     openThumbnailWindow: service.openThumbnailWindow.bind(service),
@@ -60,6 +71,155 @@ function fixture() {
   };
   return { scans, assets, activities };
 }
+
+describe("refreshing a live thumbnail", () => {
+  const key = "staging/95bd7c47-fb2f-4eb0-941e-5232b21d32d7";
+  const digest = createHash("sha256").update(PNG).digest("hex");
+  const live = {
+    imageUrl: url,
+    linkedUrl: url,
+    assetId: 17,
+    generation: 4,
+    sha256: "a".repeat(64),
+  };
+
+  function setup() {
+    const download = vi.fn().mockResolvedValue(PNG);
+    const store = {
+      stage: vi.fn().mockResolvedValue(key),
+      discard: vi.fn().mockResolvedValue(undefined),
+    };
+    const { scans, assets, activities } = fixture({ download, store });
+    scans.current.mockResolvedValue(live);
+    const signalWithStart = vi.fn().mockResolvedValue({});
+    const client = {
+      workflow: { signalWithStart },
+      withAbortSignal: (_signal: AbortSignal, fn: () => Promise<unknown>) =>
+        fn(),
+    };
+    const env = new MockActivityEnvironment(
+      {},
+      {
+        client: client as unknown as import("@temporalio/client").Client,
+        logger: new DefaultLogger("WARN", () => {}),
+      },
+    );
+    const scan = (full = true) =>
+      env.run(activities.reconcileThumbnailPage, { ...window, full }, null);
+    return { download, store, scans, assets, signalWithStart, scan, env };
+  }
+
+  it.each([
+    false,
+    true,
+  ])("resolves Nest activities with source registered = %s", async (enabled) => {
+    const { scans, assets, env, download, store } = setup();
+    scans.current.mockResolvedValue({ ...live, sha256: digest });
+    const source = { provide: THUMBNAIL_SOURCE, useValue: { download, store } };
+    const context = await NestFactory.createApplicationContext(
+      {
+        module: class TestActivitiesModule {},
+        providers: [
+          ActivitiesService,
+          { provide: ThumbnailReconciliationService, useValue: scans },
+          { provide: SearchRepositoryService, useValue: assets },
+          ...(enabled ? [source] : []),
+        ],
+      },
+      { abortOnError: false, logger: false },
+    );
+    try {
+      const service = context.get(ActivitiesService);
+      await env.run(() =>
+        service.reconcileThumbnailPage({ ...window, full: true }, null),
+      );
+      expect(download).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("leaves minute scans and unfinished assets alone and skips identical bytes", async () => {
+    const { scan, scans, download, store, assets, signalWithStart } = setup();
+    await scan(false);
+    scans.current.mockResolvedValueOnce({ ...live, sha256: null });
+    await scan();
+    expect(download).not.toHaveBeenCalled();
+    scans.current.mockResolvedValueOnce({ ...live, sha256: digest });
+    await scan();
+    expect(download).toHaveBeenCalledOnce();
+    expect(store.stage).not.toHaveBeenCalled();
+    expect(assets.publishObject).not.toHaveBeenCalled();
+    expect(signalWithStart).not.toHaveBeenCalled();
+  });
+
+  it("reserves changed bytes before requesting bulk ingestion at the new generation", async () => {
+    const { scan, scans, store, assets, signalWithStart } = setup();
+    await scan();
+    expect(scans.page).toHaveBeenCalledWith({ ...window, full: true }, null, 4);
+    expect(store.stage).toHaveBeenCalledWith(PNG, expect.any(AbortSignal));
+    expect(assets.publishObject).toHaveBeenCalledWith(
+      { assetId: 17, generation: 4 },
+      expect.objectContaining({ sha256: digest, ext: "png" }),
+      key,
+      { productId: 1, sourceImageUrl: url },
+    );
+    expect(signalWithStart).toHaveBeenCalledWith("ingestAsset", {
+      workflowId: "ingest-17",
+      taskQueue: "search",
+      signal: "requestGeneration",
+      signalArgs: [5],
+      args: [{ assetId: 17, generation: 5, lane: "bulk" }],
+    });
+    expect(store.discard).not.toHaveBeenCalled();
+    expect(assets.admitAsset).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "stale",
+    "url_changed",
+    "deleted",
+  ])("discards a lost race (%s) without sending a signal", async (reason) => {
+    const { scan, store, assets, signalWithStart } = setup();
+    assets.publishObject.mockResolvedValueOnce({ ok: false, reason });
+    await scan();
+    expect(signalWithStart).not.toHaveBeenCalled();
+    expect(store.discard).toHaveBeenCalledWith(key, expect.any(AbortSignal));
+  });
+
+  it("leaves bad bytes and network failures out of the index", async () => {
+    const { scan, store, assets, signalWithStart, download } = setup();
+    download
+      .mockResolvedValueOnce(Buffer.from("bad"))
+      .mockRejectedValueOnce(new Error("timeout"));
+    await scan();
+    await scan();
+    expect(store.stage).not.toHaveBeenCalled();
+    expect(assets.publishObject).not.toHaveBeenCalled();
+    expect(signalWithStart).not.toHaveBeenCalled();
+  });
+
+  it("stops before staging if the scan is cancelled during a download", async () => {
+    const { scan, env, download, store, assets } = setup();
+    download.mockImplementationOnce(async () => {
+      env.cancel();
+      return PNG;
+    });
+    await expect(scan()).rejects.toThrow();
+    expect(store.stage).not.toHaveBeenCalled();
+    expect(assets.publishObject).not.toHaveBeenCalled();
+  });
+
+  it("leaves an ambiguous publication for repair and the staging lifecycle", async () => {
+    const { scan, store, assets, signalWithStart } = setup();
+    assets.publishObject.mockRejectedValueOnce(
+      new Error("lost commit response"),
+    );
+    await scan();
+    expect(store.discard).not.toHaveBeenCalled();
+    expect(signalWithStart).not.toHaveBeenCalled();
+  });
+});
 
 describe("thumbnail activity", () => {
   it("checks live URLs, preserves suppression and checkpoints only unresolved IDs", async () => {

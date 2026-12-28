@@ -2903,6 +2903,90 @@ describe("thumbnail reconciliation", () => {
     );
   });
 
+  it("refreshes only a still-linked generation and resumes from verified staging bytes", async () => {
+    const id = await product("Same URL refresh");
+    const url = await imageUrlOf(id);
+    const input = {
+      source: "product",
+      externalId: url,
+      originUrl: url,
+      admissionKey: sha(url),
+    };
+    const fence = await admit(input);
+    const image = {
+      ext: "png",
+      contentType: "image/png",
+      bytes: 68,
+      sha256: sha("before"),
+    };
+    const initial = await repo.publishObject(fence, image);
+    if (!initial.ok) throw new Error(initial.reason);
+    const key = initial.value.storageKey;
+    expect((await repo.markStored(fence, key)).ok).toBe(true);
+    expect(
+      (await repo.writeEmbedding(fence, key, profileId, vector(41))).ok,
+    ).toBe(true);
+    expect((await repo.attachThumbnail(id, fence, url)).ok).toBe(true);
+    expect(await scans.current(id)).toMatchObject({
+      ...fence,
+      sha256: image.sha256,
+    });
+
+    const refresh = { productId: id, sourceImageUrl: url };
+    const next = { ...image, sha256: sha("after") };
+    const staged = "staging/95bd7c47-fb2f-4eb0-941e-5232b21d32d7";
+    const replace = () => repo.publishObject(fence, next, staged, refresh);
+    await expect(
+      repo.publishObject(fence, next, "assets/private", refresh),
+    ).rejects.toThrow("Invalid staging key");
+    expect(await repo.publishObject(fence, image, staged, refresh)).toEqual({
+      ok: false,
+      reason: "content_changed",
+    });
+    await sql(
+      "UPDATE product SET image_url='https://example.com/other.png' WHERE id=$1",
+      [id],
+    );
+    expect(await replace()).toEqual({ ok: false, reason: "url_changed" });
+    await sql("UPDATE product SET image_url=$2 WHERE id=$1", [id, url]);
+    const other = await admit();
+    expect((await repo.attachThumbnail(id, other, url)).ok).toBe(true);
+    expect(await replace()).toEqual({ ok: false, reason: "url_changed" });
+    expect(await repo.ingestionSource(fence)).toMatchObject({
+      value: { kind: "embedded" },
+    });
+    expect((await repo.attachThumbnail(id, fence, url)).ok).toBe(true);
+
+    const result = await replace();
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.value.generation).toBe(fence.generation + 1);
+    expect(await replace()).toEqual({ ok: false, reason: "stale" });
+    const updated = {
+      assetId: fence.assetId,
+      generation: result.value.generation,
+    };
+    expect(await repo.ingestionSource(updated)).toEqual({
+      ok: true,
+      value: { kind: "staged", stagingKey: staged },
+    });
+    expect((await repo.productEmbeddings(id, profileId))?.image).toBeNull();
+    expect(await repo.publishObject(updated, next, staged)).toEqual({
+      ok: true,
+      value: { ...result.value, changed: false },
+    });
+    const freshKey = result.value.storageKey;
+    expect((await repo.markStored(updated, freshKey, staged)).ok).toBe(true);
+    expect(
+      (await repo.writeEmbedding(updated, freshKey, profileId, vector(42))).ok,
+    ).toBe(true);
+    expect((await repo.productEmbeddings(id, profileId))?.image).toBeTruthy();
+    expect(await scans.current(id)).toMatchObject({
+      ...updated,
+      sha256: next.sha256,
+    });
+    expect(await admit(input)).toEqual(updated);
+  });
+
   async function edited(stamp: string) {
     const id = await product("Thumbnail");
     await sql("UPDATE product SET updated_at=$1::timestamp(3) WHERE id=$2", [

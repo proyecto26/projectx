@@ -357,6 +357,13 @@ export const toVector = (values: readonly number[]): string => {
   return `[${values.join(",")}]`;
 };
 
+function checkStagingKey(stagingKey: string) {
+  if (
+    !/^staging\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(stagingKey)
+  )
+    throw new Error("Invalid staging key");
+}
+
 /** One set of bytes of one asset generation: never reused */
 export const storageKeyOf = (
   assetId: number,
@@ -659,10 +666,7 @@ export class SearchRepositoryService {
     fence: Fence,
     stagingKey: string,
   ): Promise<Fenced<string>> {
-    if (
-      !/^staging\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(stagingKey)
-    )
-      throw new Error("Invalid staging key");
+    checkStagingKey(stagingKey);
     return this.transaction("recordStaging", async (tx) => {
       const fenced = await this.checkFence(tx, fence);
       if ("reason" in fenced) return { ok: false, reason: fenced.reason };
@@ -723,15 +727,25 @@ export class SearchRepositoryService {
     fence: Fence,
     object: ObjectInput,
     stagingKey: string | null = null,
+    refresh?: { productId: number; sourceImageUrl: string },
   ): Promise<Fenced<PublishedObject>> {
     if (!/^[0-9a-f]{64}$/.test(object.sha256))
       throw new Error("Invalid sha256");
     if (!/^[a-z0-9]{1,8}$/.test(object.ext))
       throw new Error("Invalid extension");
 
+    if (refresh) checkStagingKey(stagingKey ?? "");
     return this.transaction("publishObject", async (tx) => {
+      // Refresh follows the same product-before-asset lock order as attachment.
+      if (refresh) {
+        const [product] = await tx.$queryRaw<{ image_url: string | null }[]>`
+          SELECT image_url FROM product WHERE id = ${refresh.productId} FOR UPDATE`;
+        if (product?.image_url !== refresh.sourceImageUrl)
+          return { ok: false, reason: "url_changed" };
+      }
       const fenced = await this.checkFence(tx, fence);
       if ("reason" in fenced) {
+        if (refresh) return { ok: false, reason: fenced.reason };
         // A retry of a replacement that committed but whose caller never
         // learned it: same bytes, from the generation the replacement left
         if (fenced.reason !== "stale")
@@ -746,10 +760,25 @@ export class SearchRepositoryService {
         await this.scheduleRepair(tx, fence.assetId);
         return { ok: true, value: resumed };
       }
-      // A download can expire and be replaced without advancing the generation.
-      if (fenced.row.staging_key !== stagingKey)
-        return { ok: false, reason: "content_changed" };
       const previousKey = fenced.row.storage_key;
+      if (refresh) {
+        const [link] = await tx.$queryRaw<{ product_id: number }[]>`
+          SELECT pa.product_id FROM product_asset pa JOIN asset a ON a.id=pa.asset_id
+          WHERE pa.product_id=${refresh.productId} AND pa.role='thumbnail'
+            AND pa.asset_id=${fence.assetId} AND pa.source_image_url=${refresh.sourceImageUrl}
+            AND a.source='product' AND a.external_id=pa.source_image_url AND a.origin_url=pa.source_image_url`;
+        if (!link) return { ok: false, reason: "url_changed" };
+        if (
+          !previousKey ||
+          fenced.row.status !== "embedded" ||
+          fenced.row.staging_key !== null ||
+          fenced.row.sha256 === object.sha256
+        )
+          return { ok: false, reason: "content_changed" };
+      } else if (fenced.row.staging_key !== stagingKey) {
+        // A download can expire and be replaced without advancing the generation.
+        return { ok: false, reason: "content_changed" };
+      }
 
       // Same bytes as the current content (a retry, or an admission that
       // fetched the same image again): keep its key
@@ -778,7 +807,7 @@ export class SearchRepositoryService {
       await tx.$executeRaw`DELETE FROM asset_embedding WHERE asset_id = ${fence.assetId}`;
       if (replacing) await this.resetDispatches(tx, fence.assetId);
       await tx.$executeRaw`
-        UPDATE asset SET sha256 = ${object.sha256}, storage_key = ${storageKey},
+        UPDATE asset SET sha256 = ${object.sha256}, storage_key = ${storageKey}, staging_key = ${stagingKey},
           content_type = ${object.contentType}, bytes = ${object.bytes},
           width = ${object.width ?? null}, height = ${object.height ?? null},
           colors = ${object.colors ?? []},

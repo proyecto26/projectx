@@ -6,7 +6,10 @@ import {
 import { S3StagingStore } from "@projectx/embeddings/ingestion";
 import { ApplicationFailure } from "@temporalio/activity";
 import { ActivitiesService } from "./app/activities/activities.service";
-import { hostMatcher } from "./app/activities/download-origin";
+import {
+  createOriginDownloader,
+  hostMatcher,
+} from "./app/activities/download-origin";
 import { createEmbedTexts } from "./app/activities/embed-texts";
 import { createStageAndHash } from "./app/activities/stage-and-hash";
 import { createSweepPage } from "./app/activities/sweep-page";
@@ -66,6 +69,7 @@ export function searchActivities(
   const service = new ActivitiesService(
     new ThumbnailReconciliationService(prisma),
     repository,
+    { download: createOriginDownloader(originHosts), store },
   );
   function checkProfile(id: number) {
     if (id !== profileId)
