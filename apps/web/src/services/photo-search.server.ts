@@ -2,7 +2,7 @@ import { SEARCH_IMAGE_MAX_BYTES, type SearchQueryDto } from "@projectx/models";
 import { PHOTO_TYPES } from "@projectx/ui";
 import { isAxiosError } from "axios";
 import { z } from "zod";
-import { pageSearch } from "@/config/app.config.server";
+import { pageSearch, semanticSearch } from "@/config/app.config.server";
 import {
   type CatalogFilters,
   requestSearch,
@@ -134,7 +134,8 @@ export async function searchByPhoto(
   const target = new URL(request.url);
   const page = target.searchParams.has("page");
   if (page) {
-    if (!pageSearch) throw new Response(null, { status: 404 });
+    if (!semanticSearch || !pageSearch)
+      throw new Response(null, { status: 404 });
     const origin = request.headers.get("Origin");
     const site = request.headers.get("Sec-Fetch-Site");
     // The TLS gateway preserves Host and overwrites X-Forwarded-Proto.
