@@ -85,7 +85,7 @@ export async function startStack(t, env = {}) {
         control.mode ??
         (body.image && body.q
           ? "hybrid"
-          : body.image || body.similar
+          : body.image || body.similar || body.url
             ? "vector"
             : "lexical"),
     });

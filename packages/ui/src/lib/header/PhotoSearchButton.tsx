@@ -18,6 +18,12 @@ type PhotoSearch = ((photo: File, search?: string) => void) | string | null;
 export const PhotoSearchContext: Context<PhotoSearch> =
   createContext<PhotoSearch>(null);
 
+/** Keep product links out of suggestions, searches by words and photo captions. */
+export const PageSearchContext: Context<((url: string) => void) | null> =
+  createContext<((url: string) => void) | null>(null);
+export const isPageLink = (value: string) =>
+  /https?:|:\/\/|^\/\//i.test(value.trim());
+
 export function PhotoSearchButton({
   className = "grid size-11 shrink-0 place-items-center rounded-xl text-(--primary)",
   onPick,

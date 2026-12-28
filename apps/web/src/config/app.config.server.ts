@@ -24,6 +24,8 @@ export const productAPIUrl = getRequiredServerEnvVar(
 );
 /** Optional: without it, text searches use the product service */
 export const searchAPIUrl = process.env.SEARCH_API_URL;
+/** Additional opt-in for product links. Applies only to semantic searches. */
+export const pageSearch = process.env.SEARCH_PAGE_ENABLED?.trim() === "true";
 /** Search by photo and similar products. The search service reads the same flag. */
 export const semanticSearch =
   !!searchAPIUrl && process.env.SEARCH_SEMANTIC_ENABLED?.trim() === "true";

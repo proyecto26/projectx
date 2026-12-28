@@ -1,6 +1,6 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
-import { Layers, Moon, Search, Sun, UserRound } from "lucide-react";
-import { useRef } from "react";
+import { ArrowRight, Layers, Moon, Search, Sun, UserRound } from "lucide-react";
+import { use, useEffect, useRef, useState } from "react";
 import {
   Form,
   Link,
@@ -11,7 +11,11 @@ import {
 import { saveCookie } from "../../utils";
 import { ShoppingCartDrawer } from "../drawers";
 import { MobileSearch } from "./MobileSearch";
-import { PhotoSearchButton } from "./PhotoSearchButton";
+import {
+  isPageLink,
+  PageSearchContext,
+  PhotoSearchButton,
+} from "./PhotoSearchButton";
 
 export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
   const { pathname } = useLocation();
@@ -19,6 +23,11 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
 
   const [params] = useSearchParams();
   const field = useRef<HTMLInputElement>(null);
+  const searchPage = use(PageSearchContext);
+  const [link, setLink] = useState(false);
+  // Before hydration a native GET would put a pasted link in browser history.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const catalog = useMatch("/marketplace");
   const search = catalog ? (params.get("search") ?? "") : "";
   const category = catalog && params.get("category");
@@ -49,6 +58,15 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
             role="search"
             method="get"
             action="/marketplace"
+            onSubmit={(event) => {
+              const value = field.current?.value.trim();
+              if (!value || !isPageLink(value)) return;
+              event.preventDefault();
+              if (!searchPage) return;
+              field.current.value = "";
+              setLink(false);
+              searchPage(value);
+            }}
             className="relative mx-auto hidden max-w-xl flex-1 md:block"
           >
             {category && (
@@ -64,15 +82,39 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
               key={search}
               defaultValue={search}
               type="search"
-              name="search"
+              disabled={!!searchPage && !hydrated}
+              name={link ? undefined : "search"}
+              autoComplete={searchPage ? "off" : undefined}
+              spellCheck={searchPage ? false : undefined}
+              onChange={(event) => setLink(isPageLink(event.target.value))}
+              pattern={link && !searchPage ? "(?!)" : undefined}
+              title={
+                link && !searchPage
+                  ? "Product link search is unavailable."
+                  : undefined
+              }
               aria-label="Search products"
-              placeholder="Search products"
+              placeholder={
+                searchPage
+                  ? "Search or paste a product link"
+                  : "Search products"
+              }
               className="h-11 w-full rounded-xl border border-(--input-border) bg-(--muted) pr-4 pl-11 placeholder:text-(--muted-foreground) has-[~a]:pr-12 has-[~button]:pr-12"
             />
-            <PhotoSearchButton
-              getSearch={() => field.current?.value}
-              className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)"
-            />
+            {link && searchPage ? (
+              <button
+                type="submit"
+                aria-label="Search by product link"
+                className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)"
+              >
+                <ArrowRight size={20} aria-hidden />
+              </button>
+            ) : (
+              <PhotoSearchButton
+                getSearch={() => (link ? undefined : field.current?.value)}
+                className="absolute top-0 right-0 grid size-11 place-items-center rounded-xl text-(--primary)"
+              />
+            )}
           </Form>
         )}
         <MobileSearch key={pathname} compact={!!compact} desktop={!!compact} />

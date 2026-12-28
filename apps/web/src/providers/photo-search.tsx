@@ -1,4 +1,8 @@
-import { PHOTO_TYPES, PhotoSearchContext } from "@projectx/ui";
+import {
+  PageSearchContext,
+  PHOTO_TYPES,
+  PhotoSearchContext,
+} from "@projectx/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
@@ -16,7 +20,7 @@ import { useAuth } from "./auth";
 type Photo = {
   /** Links the photo to its results page, `/marketplace?photo=<id>` */
   id: string;
-  file: File;
+  input: File | string;
   /** Status the server would refuse the file with, known before the upload */
   refused?: 413 | 415;
   /** For the preview. A refused file has none: it may be too much to decode. */
@@ -35,6 +39,7 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
   const semanticSearch = useSemanticSearch();
   const enabled = !!semanticSearch;
   const { isAuthenticated } = useAuth();
+  const links = isAuthenticated && semanticSearch?.pageSearch;
   const [photo, setPhoto] = useState<Photo | null>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -65,22 +70,28 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
 
   // Semantic search can be turned off while the tab is open
   useEffect(() => {
-    if (!enabled) setPhoto(null);
-  }, [enabled]);
+    if (!enabled || (!links && typeof photo?.input === "string"))
+      setPhoto(null);
+  }, [enabled, links, photo]);
 
-  function pick(file: File, words?: string) {
-    const id = String(Date.now());
-    const refused = !PHOTO_TYPES.includes(file.type)
-      ? 415
-      : file.size > (semanticSearch?.imageMaxBytes ?? 0)
-        ? 413
-        : undefined;
-    setPhoto({
-      id,
-      file,
-      refused,
-      url: refused ? undefined : URL.createObjectURL(file),
-    });
+  function pick(file: File | string, words?: string) {
+    const id =
+      typeof file === "string" ? `link-${Date.now()}` : String(Date.now());
+    if (typeof file === "string") {
+      setPhoto({ id, input: file });
+    } else {
+      const refused = !PHOTO_TYPES.includes(file.type)
+        ? 415
+        : file.size > (semanticSearch?.imageMaxBytes ?? 0)
+          ? 413
+          : undefined;
+      setPhoto({
+        id,
+        input: file,
+        refused,
+        url: refused ? undefined : URL.createObjectURL(file),
+      });
+    }
     const params = new URLSearchParams({ photo: id });
     if (words?.trim()) params.set("search", words.trim());
     const category =
@@ -98,7 +109,9 @@ export function PhotoSearchProvider({ children }: { children: ReactNode }) {
     <PhotoSearchContext
       value={enabled ? (isAuthenticated ? pick : "/login") : null}
     >
-      <PhotoContext value={value}>{children}</PhotoContext>
+      <PageSearchContext value={links ? pick : null}>
+        <PhotoContext value={value}>{children}</PhotoContext>
+      </PageSearchContext>
     </PhotoSearchContext>
   );
 }

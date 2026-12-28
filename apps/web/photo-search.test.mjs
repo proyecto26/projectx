@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
 import { down, json, listen, range, startStack } from "./search-stack.mjs";
 import { startWeb } from "./start-web.mjs";
@@ -56,6 +56,317 @@ function hold() {
     },
   };
 }
+
+const links = { ...semantic, SEARCH_PAGE_ENABLED: "true" };
+const url = "https://shop.example.test/item/123?color=blue&ref=private-marker";
+const linkBody = JSON.stringify({ url });
+const pagePath = "/photo-search?page=1";
+
+test("product links need both search flags", async (t) => {
+  for (const config of [semantic, { SEARCH_PAGE_ENABLED: "true" }]) {
+    const { origin, calls } = await startStack(t, config);
+    const path = origin + pagePath;
+    assert.equal((await fetch(path, { headers: { Cookie } })).status, 404);
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie, Origin: origin },
+      body: linkBody,
+    });
+    assert.equal(response.status, 404);
+    assert.deepEqual(calls.search, []);
+  }
+});
+
+test("product link web route", { timeout: 30000 }, async (t) => {
+  const { origin, calls, control } = await startStack(t, links);
+  const send = (body = linkBody, headers = {}, query = "") =>
+    fetch(origin + pagePath + query, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie,
+        Origin: origin,
+        ...headers,
+      },
+      body,
+      duplex: "half",
+    });
+  t.beforeEach(() => {
+    calls.search.length = 0;
+    control.answer = null;
+  });
+
+  await t.test(
+    "only a signed-in, same-origin request can submit a link",
+    async () => {
+      assert.equal((await fetch(origin + pagePath)).status, 401);
+      for (const cookie of ["", await signedIn(0), await signedIn(1, "")])
+        assert.equal((await send(linkBody, { Cookie: cookie })).status, 401);
+      assert.equal(
+        (await send(linkBody, { Origin: "https://other.test" })).status,
+        403,
+      );
+      assert.equal(
+        (await send(linkBody, { "Sec-Fetch-Site": "cross-site" })).status,
+        403,
+      );
+      assert.equal(
+        (await send(linkBody, { "Content-Type": "text/plain" })).status,
+        415,
+      );
+      assert.deepEqual(calls.search, []);
+    },
+  );
+
+  await t.test(
+    "rejects credentials, custom ports, words and excessive bytes before search",
+    async () => {
+      for (const value of [
+        "http://example.test",
+        "https://user:pass@example.test",
+        "https://@example.test",
+        "https://example.test/with spaces",
+        "https://example.test:8080",
+        `https://example.test/${"á".repeat(1020)}`,
+      ])
+        assert.equal((await send(JSON.stringify({ url: value }))).status, 400);
+      assert.equal((await send("{")).status, 400);
+      assert.equal((await send(JSON.stringify({ url, q: "hat" }))).status, 400);
+      assert.equal((await send(linkBody, {}, "&search=hat")).status, 400);
+      const huge = Buffer.alloc(4097);
+      assert.equal((await send(huge)).status, 413);
+      assert.equal((await send(new Blob([huge]).stream())).status, 413);
+      assert.deepEqual(calls.search, []);
+    },
+  );
+
+  await t.test(
+    "checks UTF-8 after JSON decoding and allows the exact limit",
+    async () => {
+      const url = "https://example.test/".padEnd(2048, "a");
+      assert.equal((await send(JSON.stringify({ url }))).status, 200);
+      assert.equal((await send(`{"url":"${url}\\u0062"}`)).status, 400);
+      assert.deepEqual(calls.search, [{ url }]);
+    },
+  );
+
+  await t.test(
+    "only the private search endpoint gets the link and selected category",
+    async () => {
+      let path;
+      control.answer = (_body, _res, req) => {
+        path = req.url;
+      };
+      const response = await send(
+        linkBody,
+        {
+          Origin: origin.replace("http:", "https:"),
+          "X-Forwarded-Proto": "https",
+        },
+        "&category=Sports",
+      );
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+      const page = await response.json();
+      assert.deepEqual([page.mode, page.next], ["vector", { cursor: "12" }]);
+      assert.equal(JSON.stringify(page).includes("private-marker"), false);
+      assert.equal(path, "/search/products/page");
+      assert.deepEqual(calls.search, [{ url, categories: ["Sports"] }]);
+    },
+  );
+
+  await t.test(
+    "shares upload slots with photos and releases them afterwards",
+    async () => {
+      const { asked, answer, release } = hold();
+      control.answer = answer;
+      const first = send();
+      try {
+        await asked;
+        assert.equal(
+          (await send(linkBody, { Cookie: await signedIn(1, "new-token") }))
+            .status,
+          429,
+        );
+        const photo = await fetch(`${origin}/photo-search`, {
+          method: "POST",
+          headers: { "Content-Type": "image/png", Cookie },
+          body: PNG,
+        });
+        assert.equal(photo.status, 429);
+      } finally {
+        release();
+      }
+      assert.equal((await first).status, 200);
+      assert.equal((await send()).status, 200);
+    },
+  );
+
+  await t.test(
+    "maps errors without a product fallback or a redirect",
+    async () => {
+      for (const [status, code] of [
+        [400, "INVALID_SEARCH"],
+        [404],
+        [422, "PAGE_IMAGE_UNAVAILABLE"],
+        [503, "SEARCH_UNAVAILABLE"],
+      ]) {
+        control.answer = refuse(status, code);
+        const response = await send();
+        assert.equal(response.status, status);
+        assert.equal((await response.text()).includes("private-marker"), false);
+      }
+      control.answer = (_body, res) => {
+        res.writeHead(307, { Location: "/do-not-follow" });
+        res.end();
+        return true;
+      };
+      assert.equal((await send()).status, 503);
+      assert.equal(calls.search.length, 5);
+      assert.deepEqual(calls.product, []);
+    },
+  );
+});
+
+test("product link browser flow", { timeout: 120000 }, async (t) => {
+  const { origin, calls, control } = await startStack(t, links);
+  const path = `${origin}/marketplace?category=Sports`;
+  const guest = await fetch(path);
+  assert.equal(guest.status, 200);
+  assert.doesNotMatch(await guest.text(), /placeholder="Search or paste a/);
+  const engine = process.env.SEARCH_BROWSER === "webkit" ? webkit : chromium;
+  const browser = await engine.launch({
+    executablePath:
+      process.env[`PLAYWRIGHT_${engine.name().toUpperCase()}_EXECUTABLE_PATH`],
+  });
+  t.after(() => browser.close());
+  for (const width of [390, 1440]) {
+    await t.test(
+      `${engine.name()} ${width}px keeps the link out of suggestions and history`,
+      async (t) => {
+        calls.search.length = 0;
+        control.answer = null;
+        const page = await browser.newPage({
+          viewport: { width, height: 844 },
+          hasTouch: width < 768,
+        });
+        t.after(() => page.close());
+        page.setDefaultTimeout(10000);
+        const urls = [];
+        const errors = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("request", (request) => urls.push(request.url()));
+        page.on("framenavigated", (frame) => urls.push(frame.url()));
+        await page.route(
+          (url) => url.origin !== origin,
+          (route) => route.abort(),
+        );
+        const cookies = [
+          {
+            name: "__auth",
+            value: Cookie.slice("__auth=".length),
+            url: origin,
+            httpOnly: true,
+          },
+        ];
+        await page.context().addCookies(cookies);
+        await page.goto(path, { waitUntil: "networkidle" });
+        const button = (name) =>
+          page.getByRole("button", { name, exact: true });
+        const field = page.getByRole("searchbox", {
+          name: "Search products",
+        });
+        async function open() {
+          if (width < 768) {
+            await button("Open search").tap();
+            await page.waitForFunction(() => {
+              const main = document.querySelector("main");
+              return (
+                main.inert && getComputedStyle(main).filter.includes("blur")
+              );
+            });
+          }
+          assert.match(
+            await field.getAttribute("placeholder"),
+            /paste a .*link/,
+          );
+        }
+        await open();
+        for (const value of ["https", "https://shop.example.test/item", url]) {
+          await field.fill(value);
+          await page.waitForTimeout(350);
+        }
+        assert.deepEqual(calls.search, []);
+        assert.equal(await button("Search by photo").count(), 0);
+        if (width < 768) await button("Search").tap();
+        else await field.press("Enter");
+        await page.getByText("Showing the best 12 matches").waitFor();
+        assert.deepEqual(calls.search, [{ url, categories: ["Sports"] }]);
+        assert.match(
+          page.url(),
+          /marketplace\?photo=link-\d+&category=Sports$/,
+        );
+        assert.equal(
+          await page.locator("main").evaluate((node) => node.inert),
+          false,
+        );
+        assert.equal(
+          await page.getByLabel("Refine your photo search").count(),
+          0,
+        );
+        await button("Show more products").click();
+        await page.getByText("Showing the best 24 matches").waitFor();
+        assert.deepEqual(calls.search[1], { cursor: "12" });
+        assert.equal(
+          await page.evaluate(() =>
+            JSON.stringify([
+              history.state,
+              sessionStorage,
+              localStorage,
+              document.body.innerText,
+            ]).includes("private-marker"),
+          ),
+          false,
+        );
+        await page.reload({ waitUntil: "networkidle" });
+        await page
+          .getByText("This link is no longer in this tab", { exact: false })
+          .waitFor();
+        assert.equal(calls.search.length, 2);
+        control.answer = refuse(422, "PAGE_IMAGE_UNAVAILABLE");
+        await open();
+        await field.fill(url);
+        await field.press("Enter");
+        await page
+          .getByText("We couldn’t find a usable image", { exact: false })
+          .waitFor();
+        await button("Remove link").click();
+        await page.waitForURL(path);
+        await open();
+        const attempts = [];
+        await page.route("**/photo-search?*", (route) => {
+          attempts.push(route.request().method());
+          return route.fulfill({
+            contentType: "text/html",
+            body: "<h1>Log in</h1>",
+          });
+        });
+        await field.fill(url);
+        await field.press("Enter");
+        await page
+          .getByText("Product link search is unavailable right now.")
+          .waitFor();
+        assert.equal(calls.search.length, 3);
+        assert.deepEqual(attempts, ["GET"]);
+        assert.equal(
+          urls.some((value) => /shop\.example|private-marker/.test(value)),
+          false,
+        );
+        assert.deepEqual(errors, []);
+      },
+    );
+  }
+});
 
 test("photo and similar web routes", { timeout: 60000 }, async (t) => {
   const { origin, calls, control } = await startStack(t, semantic);
