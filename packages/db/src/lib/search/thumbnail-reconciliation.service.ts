@@ -72,10 +72,20 @@ export class ThumbnailReconciliationService {
   /** Read the latest URL in the activity. Never persist a URL in retry state. */
   async current(productId: number) {
     const rows = await this.prisma.$queryRaw<
-      { imageUrl: string | null; linkedUrl: string | null; updatedAt: Date }[]
+      {
+        imageUrl: string | null;
+        linkedUrl: string | null;
+        updatedAt: Date;
+        assetId: number | null;
+        generation: number | null;
+        sha256: string | null;
+      }[]
     >`
-      SELECT p.image_url AS "imageUrl", pa.source_image_url AS "linkedUrl", p.updated_at AS "updatedAt"
+      SELECT p.image_url AS "imageUrl", pa.source_image_url AS "linkedUrl", p.updated_at AS "updatedAt",
+        a.id AS "assetId", a.ingest_generation AS generation, a.sha256
       FROM product p LEFT JOIN product_asset pa ON pa.product_id=p.id AND pa.role='thumbnail'
+      LEFT JOIN asset a ON a.id=pa.asset_id AND a.status='embedded' AND a.deleted_at IS NULL
+        AND a.source='product' AND a.origin_url=p.image_url AND a.external_id=p.image_url
       WHERE p.id=${productId}`;
     return rows.length ? rows[0] : null;
   }
