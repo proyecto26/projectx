@@ -11,7 +11,7 @@ import {
   CancelledFailure,
 } from "@temporalio/common";
 import { MockActivityEnvironment } from "@temporalio/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Limiter } from "../src/common/limiter";
 import {
@@ -223,20 +223,32 @@ describe("embedAssets", () => {
   });
 
   it("heartbeats while a read is slower than the heartbeat interval", async () => {
-    const blobs = new MemoryBlobReader({ delayMs: 120 });
-    const t = setup({ heartbeatEveryMs: 20 }, blobs);
+    const interval = 20;
+    const beats: unknown[] = [];
+    const blobs = new MemoryBlobReader({
+      onRead: () => {
+        // Keep the read pending for three ticks, independent of host load.
+        vi.advanceTimersByTime(3 * interval);
+      },
+    });
+    const t = setup({ heartbeatEveryMs: interval }, blobs);
     const a = t.add(1);
     const mock = env();
-    const beats: unknown[] = [];
     mock.on("heartbeat", (details: unknown) => beats.push(details));
-    const result = await mock.run(t.embedAssets, {
-      items: [a],
-      profileId: PROFILE,
-      dispatchId: DISPATCH,
-    });
-    expect(result.embedded).toBe(1);
-    expect(beats.length).toBeGreaterThanOrEqual(4);
-    expect(beats[0]).toEqual({ next: 0 });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const result = await mock.run(t.embedAssets, {
+        items: [a],
+        profileId: PROFILE,
+        dispatchId: DISPATCH,
+      });
+      expect(result.embedded).toBe(1);
+      expect(beats).toEqual(Array(4).fill({ next: 0 }));
+      vi.advanceTimersByTime(interval);
+      expect(beats).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("pushes the repair deadline of pending items on its own cadence", async () => {
