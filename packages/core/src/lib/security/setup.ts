@@ -2,6 +2,7 @@ import { ForbiddenException, type INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
+import { visitorKey } from "./visitor";
 
 export function setupAppSecurity(app: INestApplication): void {
   const configService = app.get(ConfigService);
@@ -41,16 +42,28 @@ export function setupAppSecurity(app: INestApplication): void {
     credentials: true,
   });
 
-  // Limit repeated requests for brute-force attacks. A service that the web app
-  // asks for all its users turns it off: they arrive from one address.
   if (configService.get("app.rateLimit") !== false) {
-    app.use(
-      rateLimit({
-        windowMs: 5 * 60 * 1000, // 5 minutes
-        max: 1000, // limit each IP to 1000 requests per windowMs
-        message:
-          "Too many requests from this IP, please try again after 5 minutes",
-      }),
-    );
+    const proxies = configService.get<string[]>("app.trustedVisitorProxies");
+    const limits = {
+      windowMs: 5 * 60 * 1000,
+      message:
+        "Too many requests from this IP, please try again after 5 minutes",
+      ...(proxies && { keyGenerator: visitorKey(proxies) }),
+    };
+    app.use(rateLimit({ ...limits, limit: 1000 }));
+
+    // Requesting a new code must not spend the budget for entering it.
+    if (configService.get("app.apiPrefix") === "auth") {
+      for (const path of ["/auth/login", "/auth/verify-code"]) {
+        app.use(
+          path,
+          rateLimit({
+            ...limits,
+            limit: 10,
+            skip: (request) => request.method !== "POST",
+          }),
+        );
+      }
+    }
   }
 }

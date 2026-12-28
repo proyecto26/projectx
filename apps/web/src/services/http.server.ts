@@ -1,5 +1,6 @@
 import isEmpty from "lodash/isEmpty";
 import { getAccessTokenOrRedirect } from "../cookies/auth.server";
+import { visitorHeaders } from "./visitor.server";
 
 const DEFAULT_TIMEOUT = 4000;
 
@@ -59,6 +60,9 @@ async function authRequest<T>(
   const headers = new Headers(options.headers);
   if (!headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${accessToken}`);
+  }
+  for (const [name, value] of Object.entries(visitorHeaders(request))) {
+    headers.set(name, value);
   }
   options.headers = headers;
   return await httpRequest<T>(resource, options);
