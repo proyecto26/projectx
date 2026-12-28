@@ -1,4 +1,5 @@
 import {
+  isSearchThumbnailKey,
   type ProductSearchErrorCode,
   type ProductSearchResponseDto,
   SEARCH_QUERY_MAX_LENGTH,
@@ -9,6 +10,7 @@ import {
 import axios, { isAxiosError } from "axios";
 import {
   productAPIUrl,
+  publicImageBucket,
   searchAPIUrl,
   semanticSearch,
 } from "@/config/app.config.server";
@@ -86,7 +88,19 @@ export async function requestSearch(
   );
   checkPage(data?.products, data?.totalEstimate);
   return {
-    products: data.products,
+    products: data.products.map((product, index) => {
+      const score = data.scores?.[index];
+      const key = score?.thumbnailKey;
+      return {
+        ...product,
+        thumbnailUrl:
+          publicImageBucket &&
+          score?.productId === product.id &&
+          isSearchThumbnailKey(key)
+            ? new URL(key, publicImageBucket).href
+            : undefined,
+      };
+    }),
     total: data.totalEstimate,
     totalIsCapped: data.totalIsCapped,
     degraded: data.degraded,

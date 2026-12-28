@@ -1,6 +1,8 @@
 import type { ProductDto, ProductSearchMode } from "@projectx/models";
 
-export type CatalogPage = { products: ProductDto[]; total: number };
+/** The scored copy is for display only. Keep imageUrl for the cart and product page. */
+export type CatalogProduct = ProductDto & { thumbnailUrl?: string };
+export type CatalogPage = { products: CatalogProduct[]; total: number };
 
 /**
  * Where the next page of a search is. A cursor belongs to the search service, a

@@ -1,4 +1,4 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 import { ProductDto } from "../product/product.dto";
 
@@ -17,10 +17,25 @@ export type ProductSearchErrorCode =
   | "PRODUCT_NOT_FOUND"
   | "PRODUCT_NOT_INDEXED";
 
+/** Only published images may be appended to the public bucket URL. */
+export function isSearchThumbnailKey(key: unknown): key is string {
+  return (
+    typeof key === "string" &&
+    /^assets\/[1-9]\d*-[1-9]\d*-[a-f0-9]{64}\.(?:jpg|png|webp)$/.test(key)
+  );
+}
+
 /** Where a product stood in the ranking. A branch that didn't match it is null. */
 export class ProductSearchScoreDto {
   @ApiProperty({ type: Number })
   productId!: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Published image scored for this product, omitted on lexical matches",
+    type: String,
+  })
+  thumbnailKey?: string;
 
   @ApiProperty({ description: "Fused score, only for ordering", type: Number })
   score!: number;

@@ -146,6 +146,7 @@ services:
       PRODUCT_API_URL: http://product:8083
       ORDER_API_URL: http://order:8082
       SEARCH_API_URL: http://search:8084
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
       SEARCH_SEMANTIC_ENABLED: *semantic
       BROWSER_API_BASE: /api
       FORWARD_GATEWAY_VISITOR: "true"

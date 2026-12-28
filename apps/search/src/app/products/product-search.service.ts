@@ -19,6 +19,7 @@ import {
   StagedImageError,
 } from "@projectx/embeddings/ingestion";
 import {
+  isSearchThumbnailKey,
   type ProductSearchErrorCode,
   type ProductSearchResponseDto,
   SEARCH_SUGGESTIONS_MAX,
@@ -87,6 +88,8 @@ export const searchError = (
 
 const scoreOf = ({
   productId,
+  assetId,
+  storageKey,
   score,
   similarity,
   lexicalScore,
@@ -95,6 +98,13 @@ const scoreOf = ({
   lexicalRank,
 }: ProductSearchHit) => ({
   productId,
+  // currentProducts already checked the asset generation. An unchanged
+  // publication can reuse the key of an earlier generation of this asset.
+  ...(assetId !== null &&
+    isSearchThumbnailKey(storageKey) &&
+    storageKey.startsWith(`assets/${assetId}-`) && {
+      thumbnailKey: storageKey,
+    }),
   score,
   similarity,
   lexicalScore,

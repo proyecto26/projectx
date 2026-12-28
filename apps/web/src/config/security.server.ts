@@ -1,7 +1,7 @@
 import { Environment } from "@projectx/models";
 import { replaceNewLinesWithSpaces } from "@projectx/ui";
 
-import { environment } from "./app.config.server";
+import { environment, publicImageBucket } from "./app.config.server";
 
 const localDomains =
   environment === Environment.Development
@@ -42,6 +42,7 @@ export const imgSrc = replaceNewLinesWithSpaces(`
   https://gravatar.com
   https://*.githubusercontent.com
   https://tailwindui.com
+  ${publicImageBucket?.origin ?? ""}
   ${catalogAssets}
 `);
 

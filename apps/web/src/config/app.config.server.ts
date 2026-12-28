@@ -27,3 +27,18 @@ export const searchAPIUrl = process.env.SEARCH_API_URL;
 /** Search by photo and similar products. The search service reads the same flag. */
 export const semanticSearch =
   !!searchAPIUrl && process.env.SEARCH_SEMANTIC_ENABLED?.trim() === "true";
+
+/** Resolve the public bucket once for both the image URLs and the CSP. */
+function publicBucket(value: string | undefined) {
+  if (!value || /[?#\\\s]/.test(value) || !URL.canParse(value)) return;
+  const url = new URL(value);
+  if (url.username || url.password) return;
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!loopback && !/^[a-z0-9.-]+$/.test(url.hostname)) return;
+  if (url.protocol !== "https:" && !(loopback && url.protocol === "http:"))
+    return;
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/`;
+  return url;
+}
+
+export const publicImageBucket = publicBucket(process.env.S3_PUBLIC_URL);
