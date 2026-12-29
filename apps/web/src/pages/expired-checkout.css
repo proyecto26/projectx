@@ -1,0 +1,5 @@
+/* The sign-in document replaces the expired session. Skip the outgoing
+   snapshot during this handoff, including the immediate redirect to login. */
+@view-transition {
+  navigation: none;
+}
