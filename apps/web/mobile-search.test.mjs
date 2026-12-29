@@ -81,6 +81,10 @@ test("mobile search", { timeout: 90000 }, async (t) => {
           exact: true,
         });
         assert.equal(await brand.getAttribute("href"), "/marketplace");
+        const mark = brand.locator('img[alt=""]');
+        assert.equal(await mark.getAttribute("src"), "/logo.svg");
+        assert.ok(await mark.isVisible(), path);
+        assert.ok(await mark.evaluate((img) => img.naturalWidth > 0), path);
         return header.evaluate((el) => ({
           height: el.offsetHeight,
           controls: Array.from(el.querySelectorAll("a,button,input"))
@@ -211,6 +215,9 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         .context()
         .addCookies([{ name: "__auth", value: cookie, url: origin }]);
       await visit("/profile");
+      const mark = page.locator('header img[src="/logo.svg"]');
+      assert.equal(await mark.isVisible(), width >= 360);
+      assert.ok(await open.isVisible());
       await page.evaluate(
         (theme) => {
           document.documentElement.dataset.theme = theme;
