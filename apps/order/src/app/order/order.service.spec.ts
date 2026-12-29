@@ -181,6 +181,6 @@ describe("OrderService", () => {
     });
     const detail = await service.getAdminOrderDetail(1);
     expect(detail.subtotal).toBe(20);
-    expect(detail.items[0].price).toBe(10);
+    expect(detail.items).toMatchObject([{ price: 10 }]);
   });
 });
