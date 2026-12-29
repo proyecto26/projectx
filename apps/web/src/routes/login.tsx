@@ -13,6 +13,7 @@ import type { Route } from "./+types/login";
 
 enum FormIntents {
   LOGIN = "login",
+  RESEND = "resend",
   VERIFY_CODE = "verify-code",
 }
 
@@ -36,12 +37,38 @@ export const action = async ({ request }: Route.ActionArgs) => {
   const headers = visitorHeaders(request);
   const email = formData.get("email");
   const intent = formData.get("intent");
-  if (intent === FormIntents.LOGIN) {
+  if (intent === FormIntents.LOGIN || intent === FormIntents.RESEND) {
+    const resend = intent === FormIntents.RESEND;
     try {
-      await axios.post(`${AUTH_API}/login`, { email }, { headers });
-      return { ok: true, intent };
+      const response = await axios.post<{ retryAfterSeconds: number }>(
+        `${AUTH_API}/login`,
+        resend ? { email, resend } : { email },
+        { headers },
+      );
+      return {
+        ok: true,
+        intent,
+        retryAfterSeconds: response.data.retryAfterSeconds,
+      };
     } catch (error) {
-      return loginError(error, "Failed to send login email");
+      if (axios.isAxiosError(error) && error.response?.status === 429) {
+        const retryAfterSeconds = error.response.data?.retryAfterSeconds;
+        if (
+          resend &&
+          Number.isInteger(retryAfterSeconds) &&
+          retryAfterSeconds > 0
+        ) {
+          return data(
+            {
+              ok: false,
+              error: "Please wait before requesting another code.",
+              retryAfterSeconds,
+            },
+            { status: 429 },
+          );
+        }
+      }
+      return loginError(error, "We couldn’t send your code. Please try again.");
     }
   } else if (intent === FormIntents.VERIFY_CODE) {
     const code = formData.get("code");

@@ -1,9 +1,11 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Expose, Transform } from "class-transformer";
 import {
+  IsBoolean,
   IsEmail,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Max,
   MaxLength,
@@ -21,6 +23,14 @@ export class AuthLoginDto {
   @Transform(({ value }) => transformToLowerCase(value))
   @IsString()
   email!: string;
+}
+
+export class AuthRequestCodeDto extends AuthLoginDto {
+  @ApiPropertyOptional({ description: "Replace an existing login code" })
+  @Expose()
+  @IsOptional()
+  @IsBoolean()
+  resend?: boolean;
 }
 
 export class AuthVerifyDto extends AuthLoginDto {

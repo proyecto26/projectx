@@ -1,8 +1,13 @@
-import { HttpException, HttpStatus, Injectable, Logger } from "@nestjs/common";
+import { HttpException, HttpStatus, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { AuthService, verifyLoginCodeUpdate } from "@projectx/core";
 import {
-  type AuthLoginDto,
+  AuthService,
+  type LoginDelivery,
+  requestLoginCodeUpdate,
+  verifyLoginCodeUpdate,
+} from "@projectx/core";
+import {
+  type AuthRequestCodeDto,
   AuthResponseDto,
   type AuthVerifyDto,
 } from "@projectx/models";
@@ -11,14 +16,14 @@ import {
   getWorkflowDescription,
   isWorkflowRunning,
 } from "@proyecto26/temporal-workflows";
-import { WorkflowExecutionAlreadyStartedError } from "@temporalio/common";
+import { WithStartWorkflowOperation } from "@temporalio/client";
+import { WorkflowIdConflictPolicy } from "@temporalio/common";
 import { plainToInstance } from "class-transformer";
 
 import { loginUserWorkflow } from "../workflows";
 
 @Injectable()
 export class AppService {
-  readonly logger = new Logger(AppService.name);
   private readonly taskQueue: string;
 
   constructor(
@@ -48,38 +53,55 @@ export class AppService {
     return workflowClient;
   }
 
-  /**
-   * Initiates the login process by sending a verification email.
-   * @param body AuthLoginDto containing the user's email.
-   * @returns A message indicating the email was sent.
-   */
-  async login(body: AuthLoginDto) {
-    this.logger.log(`sendLoginEmail(${body.email}) - sending email`);
-    try {
-      await this.getWorkflowClient().start(loginUserWorkflow, {
-        args: [body],
+  async login({ email, resend }: AuthRequestCodeDto) {
+    const client = this.getWorkflowClient();
+    const startWorkflowOperation = new WithStartWorkflowOperation(
+      loginUserWorkflow,
+      {
+        args: [{ email }],
         taskQueue: this.taskQueue,
-        workflowId: this.getWorkflowIdByEmail(body.email),
-        searchAttributes: {
-          Email: [body.email],
-        },
-      });
-      return { message: "Login email sent successfully" };
-    } catch (error) {
-      if (error instanceof WorkflowExecutionAlreadyStartedError) {
-        this.logger.log(
-          `sendLoginEmail(${body.email}) - workflow already started`,
-        );
-        return { message: "Login email already sent" };
-      }
+        workflowId: this.getWorkflowIdByEmail(email),
+        workflowIdConflictPolicy: WorkflowIdConflictPolicy.USE_EXISTING,
+        searchAttributes: { Email: [email] },
+      },
+    );
+
+    let delivery: LoginDelivery;
+    try {
+      // Bound the HTTP wait even when no worker is polling the task queue.
+      delivery = await client.withDeadline(Date.now() + 15_000, () =>
+        client.executeUpdateWithStart(requestLoginCodeUpdate, {
+          startWorkflowOperation,
+          args: [resend === true],
+        }),
+      );
+    } catch {
       throw new HttpException(
-        "Error starting workflow",
-        HttpStatus.INTERNAL_SERVER_ERROR,
-        {
-          cause: error,
-        },
+        "Could not request a login code",
+        HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
+
+    const { status, retryAfterSeconds } = delivery;
+    if (status === "failed") {
+      throw new HttpException(
+        "Could not send a login code",
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    if (status === "cooldown") {
+      throw new HttpException(
+        { message: "Wait before requesting a new code", retryAfterSeconds },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    return {
+      message:
+        status === "sent"
+          ? "Login email sent successfully"
+          : "Login email already sent",
+      retryAfterSeconds,
+    };
   }
 
   /**
