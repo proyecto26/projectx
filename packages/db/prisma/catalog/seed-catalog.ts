@@ -52,7 +52,7 @@ export const CATALOG_SKU_PREFIXES = ["SI-", "AT-", "NV-"];
  * Creates or updates every catalog product, so running the seed again applies
  * changes to catalog.json. Legacy demo products, and catalog products that were
  * removed from catalog.json (e.g. a withdrawn source), are discontinued, not
- * deleted, because order items and manufacturer prices still point to them.
+ * deleted, because order items can still point to them.
  * Adding a SKU back makes it available again.
  */
 export async function seedCatalog(
