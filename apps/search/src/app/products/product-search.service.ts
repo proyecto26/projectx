@@ -44,6 +44,9 @@ const PAGE_SIZE = 12;
 const MAX_RESULTS = 200;
 /** Least cosine similarity of a vector match. It never applies to the fused score. */
 const MIN_SIMILARITY = 0.4;
+// Calibrated against photos with and without a catalog item. See VISUAL_SEARCH.md.
+const MIN_PHOTO_SIMILARITY = 0.71;
+const STRONG_PHOTO_SIMILARITY = 0.9;
 /**
  * Every product resembles every other one a little, so a list without words is
  * short, and one of similar products also has a floor for the mean likeness of
@@ -194,13 +197,24 @@ export class ProductSearchService {
         if (!text || error instanceof UnreadableImageError) throw error;
         this.logger.warn(`Lexical search only: ${reasonOf(error)}`);
       }
-      return this.firstPage(
-        { text, vector, degraded: !vector, embedMs: elapsed(started) },
+      const page = await this.firstPage(
+        {
+          text,
+          vector,
+          minSimilarity: text ? MIN_SIMILARITY : MIN_PHOTO_SIMILARITY,
+          degraded: !vector,
+          embedMs: elapsed(started),
+        },
         filters,
         [sha256(image), text],
         options.limit ?? PAGE_SIZE,
         signal,
       );
+      // Only the first page describes confidence in the whole photo ranking.
+      const best = page.scores[0]?.similarity;
+      return !text && best != null && best < STRONG_PHOTO_SIMILARITY
+        ? { ...page, suggestionsOnly: true }
+        : page;
     }, signal);
   }
 

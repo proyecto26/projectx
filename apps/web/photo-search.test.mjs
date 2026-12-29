@@ -176,6 +176,29 @@ test("product link web route", { timeout: 30000 }, async (t) => {
   );
 
   await t.test(
+    "forwards a weak link result without exposing its score",
+    async () => {
+      control.answer = (_body, res) => {
+        json(res, {
+          products: range(1, 1),
+          scores: [{ productId: 1, similarity: 0.75 }],
+          cursor: null,
+          totalEstimate: 1,
+          totalIsCapped: false,
+          mode: "vector",
+          degraded: false,
+          suggestionsOnly: true,
+        });
+        return true;
+      };
+      const page = await (await send()).json();
+      assert.equal(page.suggestionsOnly, true);
+      assert.equal(page.degraded, false);
+      assert.ok(!("scores" in page));
+    },
+  );
+
+  await t.test(
     "shares upload slots with photos and releases them afterwards",
     async () => {
       const { asked, answer, release } = hold();
@@ -664,6 +687,32 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     };
   }
   const images = () => calls.search.filter(({ image }) => image);
+
+  await t.test(
+    "labels weak visual suggestions separately from search errors",
+    async () => {
+      const { page, pick, results } = await visit("/marketplace");
+      control.answer = (_body, res) => {
+        json(res, {
+          products: range(1, 2),
+          cursor: null,
+          totalEstimate: 2,
+          totalIsCapped: false,
+          degraded: false,
+          mode: "vector",
+          suggestionsOnly: true,
+        });
+        return true;
+      };
+      await pick();
+      await results(2);
+      await page
+        .getByText("No close match. These products look similar.")
+        .waitFor();
+      assert.equal(await page.getByText("Try again").count(), 0);
+      await page.close();
+    },
+  );
 
   await t.test("searches with the keyboard and shows the photo", async () => {
     const view = await visit("/marketplace?category=Sports");
