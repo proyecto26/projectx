@@ -98,14 +98,15 @@ sequenceDiagram
   - `/order/:referenceId`: Get order status
 
 ### Product Service (Port 8083)
-- Product catalog management
-- Product availability by status
-- Product search and filtering
-- Public endpoints:
-  - `/health`: Service health check
-- Protected endpoints (require JWT):
-  - `/products`: List and manage products
-  - `/products/:id`: Get product details
+
+The product service exposes a read-only catalog. Its public endpoints support the following requests.
+
+| Request | Result |
+| --- | --- |
+| `GET /product` | Product listings with search, category filters and pagination |
+| `GET /product/categories` | Catalog categories |
+| `GET /product/:id` | Product details |
+| `GET /health` | Service health |
 
 Customers can buy a product only when its status is `Available`. The order service checks each product before starting the order workflow and again when it creates the order.
 
