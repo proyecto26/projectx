@@ -133,6 +133,13 @@ test("mobile search", { timeout: 90000 }, async (t) => {
       page.on("pageerror", (e) => errors.push(e.message));
       const visit = async (path) =>
         page.goto(origin + path, { waitUntil: "networkidle" });
+      await visit("/credits");
+      assert.ok(await page.locator("main dl a").count());
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        width,
+        "The Credits header and long dataset links fit the viewport",
+      );
       await visit("/marketplace?category=Sports");
       const open = page.getByRole("button", {
         name: "Open search",
