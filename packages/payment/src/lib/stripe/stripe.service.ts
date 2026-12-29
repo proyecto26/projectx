@@ -14,6 +14,11 @@ import {
   type PaymentFailureClassification,
 } from "./payment-failure";
 
+type RequestBudget = Pick<
+  Stripe.RequestOptions,
+  "timeout" | "maxNetworkRetries"
+>;
+
 @Injectable()
 export class StripeService {
   private readonly logger = new Logger(StripeService.name);
@@ -39,11 +44,16 @@ export class StripeService {
 
   async getPaymentIntent(
     paymentIntentId: string,
+    requestOptions?: RequestBudget,
   ): Promise<Stripe.PaymentIntent> {
     try {
-      return await this.stripe.paymentIntents.retrieve(paymentIntentId, {
-        expand: ["payment_method"],
-      });
+      return await this.stripe.paymentIntents.retrieve(
+        paymentIntentId,
+        {
+          expand: ["payment_method"],
+        },
+        requestOptions,
+      );
     } catch (error) {
       this.logger.error(`Error retrieving payment intent: ${error}`);
       throw new InternalServerErrorException(
@@ -58,6 +68,7 @@ export class StripeService {
   async createPaymentIntent(
     options: Stripe.PaymentIntentCreateParams,
     idempotencyKey?: string,
+    requestOptions?: RequestBudget,
   ): Promise<Stripe.PaymentIntent> {
     try {
       return await this.stripe.paymentIntents.create(
@@ -67,7 +78,7 @@ export class StripeService {
           },
           ...options,
         },
-        idempotencyKey ? { idempotencyKey } : undefined,
+        idempotencyKey ? { ...requestOptions, idempotencyKey } : requestOptions,
       );
     } catch (error) {
       this.logger.error(`Error creating payment intent: ${error}`);

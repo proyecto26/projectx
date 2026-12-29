@@ -117,6 +117,26 @@ describe("OrderAdminController", () => {
     });
   });
 
+  it("closes a paymentless order even if its workflow already ended", async () => {
+    jest.spyOn(service, "getPendingOrder").mockResolvedValue({
+      status: "Pending",
+      referenceId: "ref-1",
+      userId: 8,
+      payment: null,
+    });
+    const close = jest
+      .spyOn(service, "closeUnattachedOrder")
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    await expect(controller.cancelOrder(2)).resolves.toEqual({
+      message: "Order cancelled",
+    });
+    expect(close).toHaveBeenCalledWith(8, "ref-1", "Cancelled");
+    // If the setup activity won the race, the admin has to refresh before cancelling.
+    await expect(controller.cancelOrder(2)).rejects.toThrow("Order changed");
+    expect(app.cancelOrder).not.toHaveBeenCalled();
+  });
+
   it("sends cancellation to the workflow of the persisted buyer", async () => {
     jest.spyOn(service, "getPendingOrder").mockResolvedValue({
       status: "Pending",

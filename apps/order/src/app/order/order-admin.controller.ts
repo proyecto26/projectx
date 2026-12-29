@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -18,6 +19,7 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import { JwtAuthGuard } from "@projectx/core";
+import { OrderStatus } from "@projectx/models";
 import { AppService } from "../app.service";
 import { AdminGuard } from "./admin.guard";
 import {
@@ -129,6 +131,16 @@ export class OrderAdminController {
     @Param("id", ParseIntPipe) id: number,
   ): Promise<{ message: string }> {
     const order = await this.orderService.getPendingOrder(id);
+    if (!order.payment) {
+      const closed = await this.orderService.closeUnattachedOrder(
+        order.userId,
+        order.referenceId,
+        OrderStatus.Cancelled,
+      );
+      if (!closed)
+        throw new BadRequestException("Order changed, please refresh");
+      return { message: "Order cancelled" };
+    }
     // The payment workflow resolves races with Stripe before persisting a final state.
     await this.appService.cancelOrder({ id: order.userId }, order.referenceId);
     return { message: "Cancellation requested" };

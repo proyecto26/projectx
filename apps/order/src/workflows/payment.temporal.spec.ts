@@ -37,6 +37,7 @@ const makeActivities = () => ({
     order: { id: 1, referenceId: data.order.referenceId },
     clientSecret: "secret",
   })),
+  resolveFailedSetup: jest.fn(async () => ({ orderId: 1, status: "Failed" })),
   cancelPayment: jest.fn(async () => "cancelled"),
   reportPaymentFailed: jest.fn(async () => undefined),
   reportPaymentConfirmed: jest.fn(async () => undefined),
@@ -179,6 +180,101 @@ async function replayBoth(orderWorkflowId: string) {
 }
 
 describe("payments on a Temporal server", () => {
+  it("keeps both query and stream pending until a charge is durably recorded", async () => {
+    const report = activities.reportPaymentConfirmed;
+    for (let i = 0; i < 12; i++)
+      report.mockRejectedValueOnce(new Error("Database unavailable"));
+    await withWorker(async () => {
+      const handle = await startOrder();
+      await untilPaymentStarted(referenceOf(handle.workflowId));
+      const offset = () =>
+        handle.query<number>("__temporal_workflow_stream_offset");
+      const pending = await offset();
+      const start = await env.currentTimeMs();
+      await handle.signal(
+        paymentWebHookEventSignal,
+        event("payment_intent.succeeded"),
+      );
+      for (let i = 0; i < 50 && !report.mock.calls.length; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(report).toHaveBeenCalledWith(1);
+      expect((await handle.query(getOrderStateQuery)).status).toBe("Pending");
+      expect(await offset()).toBe(pending);
+      await handle.result();
+      expect((await env.currentTimeMs()) - start).toBeGreaterThan(180_000);
+      expect(report).toHaveBeenCalledTimes(13);
+      expect((await handle.query(getOrderStateQuery)).status).toBe("Confirmed");
+      expect(await offset()).toBe(pending + 1);
+      expect(activities.createOrder).toHaveBeenCalledTimes(1);
+      expect(activities.cancelPayment).not.toHaveBeenCalled();
+      await replayBoth(handle.workflowId);
+    });
+  }, 60_000);
+
+  it("also persists a cancellation after a long database outage", async () => {
+    for (let i = 0; i < 12; i++)
+      activities.reportPaymentFailed.mockRejectedValueOnce(
+        new Error("Database unavailable"),
+      );
+    await withWorker(async () => {
+      const handle = await startOrder();
+      await handle.signal(cancelWorkflowSignal);
+      await expect(handle.result()).rejects.toThrow();
+      expect(activities.reportPaymentFailed).toHaveBeenCalledTimes(13);
+      expect(activities.cancelPayment).toHaveBeenCalledTimes(1);
+      expect((await handle.query(getOrderStateQuery)).status).toBe("Cancelled");
+      await replayBoth(handle.workflowId);
+    });
+  }, 60_000);
+
+  it("releases the buyer before durable setup cleanup and permits a fresh checkout", async () => {
+    activities.createOrder
+      .mockRejectedValueOnce(new Error("Stripe unavailable"))
+      .mockRejectedValueOnce(new Error("Stripe unavailable"));
+    for (let i = 0; i < 12; i++)
+      activities.resolveFailedSetup.mockRejectedValueOnce(
+        new Error("Database unavailable"),
+      );
+    await withWorker(async () => {
+      const referenceId = `ref-${++nextId}`;
+      const handle = await env.client.workflow.start(createOrder, {
+        taskQueue,
+        workflowId: `order-${referenceId}`,
+        args: [{ user: { id: 1 }, order: { referenceId, items: [] } } as never],
+      });
+      const start = await env.currentTimeMs();
+      await expect(
+        handle.executeUpdate(createOrderUpdate),
+      ).rejects.toMatchObject({ cause: { type: "PaymentSetupFailed" } });
+      expect((await env.currentTimeMs()) - start).toBeLessThan(6_000);
+      expect(activities.createOrder).toHaveBeenCalledTimes(2);
+      await handle.signal(cancelWorkflowSignal);
+      expect((await handle.query(getOrderStateQuery)).status).toBe("Pending");
+      await expect(handle.result()).rejects.toMatchObject({
+        cause: { type: "PaymentSetupFailed" },
+      });
+      expect(activities.resolveFailedSetup).toHaveBeenCalledWith(
+        1,
+        referenceId,
+      );
+      expect(activities.resolveFailedSetup).toHaveBeenCalledTimes(13);
+      expect((await handle.query(getOrderStateQuery)).status).toBe("Failed");
+      expect(activities.cancelPayment).not.toHaveBeenCalled();
+      await Worker.runReplayHistory(
+        { workflowBundle },
+        await handle.fetchHistory(),
+      );
+      const retry = await startOrder();
+      await retry.signal(
+        paymentWebHookEventSignal,
+        event("payment_intent.succeeded"),
+      );
+      await retry.result();
+      expect((await retry.query(getOrderStateQuery)).status).toBe("Confirmed");
+    });
+  }, 60_000);
+
   it("lets the customer retry a decline and confirms the order", async () => {
     await withWorker(async () => {
       const handle = await startOrder();

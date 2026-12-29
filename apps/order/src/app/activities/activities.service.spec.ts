@@ -5,6 +5,14 @@ import { ApplicationFailure } from "@temporalio/common";
 import type { OrderService } from "../order/order.service";
 import { ActivitiesService } from "./activities.service";
 
+jest.mock("@temporalio/activity", () => ({
+  ...jest.requireActual("@temporalio/activity"),
+  activityInfo: () => ({
+    scheduledTimestampMs: 1000,
+    scheduleToCloseTimeoutMs: 5000,
+  }),
+}));
+
 const activitiesWith = (createOrder: jest.Mock) =>
   new ActivitiesService({ createOrder } as unknown as OrderService);
 
@@ -25,6 +33,12 @@ describe("ActivitiesService.createOrder", () => {
       nonRetryable: true,
       details: [{ productIds: [8, 9] }],
     });
+  });
+
+  it("carries the original setup deadline into the database operation", async () => {
+    const create = jest.fn();
+    await activitiesWith(create).createOrder({} as never);
+    expect(create).toHaveBeenCalledWith({}, 6000);
   });
 
   it("lets other errors be retried", async () => {
