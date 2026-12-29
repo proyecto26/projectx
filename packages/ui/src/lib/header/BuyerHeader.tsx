@@ -1,5 +1,5 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
-import { ArrowRight, Layers, Moon, Search, Sun, UserRound } from "lucide-react";
+import { ArrowRight, Moon, Search, Sun, UserRound } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
 import {
   Form,
@@ -44,12 +44,12 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
           to="/marketplace"
           className={`mr-auto flex min-h-11 items-center gap-1 font-extrabold text-xl tracking-tight ${compact ? "" : "md:mr-6"}`}
         >
-          <Layers
-            className={
-              compact
-                ? "hidden text-(--primary) min-[360px]:block"
-                : "text-(--primary)"
-            }
+          <img
+            src="/logo.svg"
+            alt=""
+            width={24}
+            height={24}
+            className={compact ? "hidden min-[360px]:block" : undefined}
           />
           ProjectX
         </Link>

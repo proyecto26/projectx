@@ -40,7 +40,7 @@ A template that doesn't stop at a toy. It runs a real end-to-end business flow (
 
 ## Brand Commitments
 
-- **Name:** ProjectX, by Proyecto 26. The logo exists as a README asset (GitHub user-attachments).
+- **Name:** ProjectX, by Proyecto 26. The [original illustration](apps/web/public/projectx.jpeg) appears in the README and installed app. Use the [compact mark](apps/web/public/logo.svg) at small sizes.
 - **Personality:** *opinionated, workmanlike, generous.*
   - Opinionated: make the stack decisions and own them. Don't hedge with "or swap this for X."
   - Workmanlike: boring-in-the-best-sense tools, wired cleanly. Craft lives in the seams (generators, types, migrations), not in surface pyrotechnics.
