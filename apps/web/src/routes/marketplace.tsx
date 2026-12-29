@@ -183,6 +183,7 @@ function useSearchList(search: Parameters<typeof useProductSearch>[0]) {
     totalIsCapped: pages[0]?.totalIsCapped,
     ranked: !!pages[0] && pages[0].mode !== "lexical",
     degraded: pages[0]?.degraded,
+    suggestionsOnly: pages[0]?.suggestionsOnly,
   } satisfies Partial<CatalogProps>;
   const status = statusOf(results.error);
   // A refused first page ends the list, also while it is asked for again. An

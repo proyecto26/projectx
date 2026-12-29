@@ -13,6 +13,7 @@ export type SearchPageParam = { cursor: string } | { page: number };
 export type SearchPage = CatalogPage & {
   /** More products than `total` may match */
   totalIsCapped: boolean;
+  suggestionsOnly?: boolean;
   /** The search service, or a part of it, was unavailable */
   degraded: boolean;
   /** The product service answered, because search couldn't */

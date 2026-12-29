@@ -1,0 +1,42 @@
+{
+  "dev": {
+    "simready": [
+      "food_produce_orange_b01",
+      "food_egg_chicken_b07",
+      "food_processed_jam_c01",
+      "food_prepared_baguette_d01",
+      "food_condiment_ketchup_a02",
+      "food_produce_freshCarrot_a01",
+      "pallet_block_a09",
+      "barrier_gate_safety_a02",
+      "cart_medical_utility_a02",
+      "ladder_step_aluminium_d04",
+      "vehicle_forklift_red_b01",
+      "tools_fireExtinguisher_CO2_a01"
+    ],
+    "pages": {
+      "1000": "595f877db08b24b75f7b59aa9a37d420786ac41ad8f270e98fb1daba7ebe0ca2",
+      "999": "73e9950d4a2474d784171186208fc2821ff57d04bd1e55304c478273dd9dc341"
+    }
+  },
+  "holdout": {
+    "simready": [
+      "food_produce_banana_m01",
+      "food_prepared_cake_d01",
+      "food_produce_garlic_d01",
+      "food_processed_milk_e01",
+      "food_fish_steelheadSalmon_a01",
+      "food_can_tomatoSoup_a01",
+      "vehicleSupport_frame_straightening_crane_a01",
+      "furniture_table_coffee_low_a01",
+      "trashCan_domed_blue_b01",
+      "safety_mobileShutoff_a02",
+      "cart_mobile_d01",
+      "pallet_wood_wing_a01"
+    ],
+    "pages": {
+      "998": "325cc2618aac461e0fff34670dbb76fc3f4a8f41096f9559d841e11606e301b2",
+      "997": "90e333f9959dd1a6fd4ad8d04e8f28d60900b9ae0625b290d61b4f9bd89c3c38"
+    }
+  }
+}

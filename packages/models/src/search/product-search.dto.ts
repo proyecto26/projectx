@@ -108,6 +108,13 @@ export class ProductSearchResponseDto {
   })
   totalIsCapped!: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      "Photo or product link returned only weak suggestions on the first page",
+    type: Boolean,
+  })
+  suggestionsOnly?: boolean;
+
   @ApiProperty({ enum: ["lexical", "vector", "hybrid"] })
   mode!: ProductSearchMode;
 

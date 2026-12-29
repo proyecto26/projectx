@@ -36,6 +36,7 @@ export type CatalogProps = {
   totalIsCapped?: boolean;
   /** Products are ordered by likeness, and `total` doesn't count matches */
   ranked?: boolean;
+  suggestionsOnly?: boolean;
   /** Search answered without its ranking */
   degraded?: boolean;
   degradedText?: string;
@@ -63,6 +64,7 @@ export function MarketplacePage({
   total,
   totalIsCapped,
   ranked,
+  suggestionsOnly,
   degraded,
   degradedText = "Search is limited right now, so some matches may be missing.",
 }: CatalogProps) {
@@ -214,6 +216,11 @@ export function MarketplacePage({
                     </button>
                   )}
                 </div>
+              )}
+              {suggestionsOnly && !failed && !waiting && visible.length > 0 && (
+                <output className="mb-4 block rounded-lg bg-(--muted) px-3 py-3 text-sm">
+                  No close match. These products look similar.
+                </output>
               )}
               {degraded && !failed && (
                 <div className="mb-4 flex flex-wrap items-center gap-x-3 rounded-lg bg-(--muted) px-3 py-1 text-sm">

@@ -102,6 +102,7 @@ export async function requestSearch(
       };
     }),
     total: data.totalEstimate,
+    ...(data.suggestionsOnly === true && { suggestionsOnly: true }),
     totalIsCapped: data.totalIsCapped,
     degraded: data.degraded,
     fallback: false,

@@ -182,7 +182,7 @@ All return the response of a text search. Its `cursor` goes to `POST /search/pro
 
 A vector is only compared with embeddings of its own profile. Search finds that profile as [the indexer does](SEARCH_WORKFLOWS.md#embedding-profile) and rejects a query vector of another one, which degrades a text or mixed search and answers `503` for an image alone. An ambiguous profile does the same, and `503` for similar products.
 
-Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. The [30 photo labels](#staging-photo-baseline) cover known items and alternatives. They do not calibrate a cutoff for absent products. So a list without words, by photo or by product, has at most 8 products.
+Text and mixed searches use a cosine similarity floor of 0.40 for vector candidates, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic text search can return every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. A [photo or product link](#photo-matches-and-suggestions) uses a separate floor. Lists without words return at most eight products.
 
 ### Similar products
 
@@ -364,6 +364,32 @@ Held-out queries:
 - No-match queries still return something: 94% of the `dev` ones and all held-out ones in lexical search, and all of them, with the whole catalog, in hybrid search. Calculated from the same scores, a floor of 0.25 in lexical search too would lower that to 31% on `dev`, but it loses recall on Spanish (0.219 to 0.188) and descriptions (0.153 to 0.014).
 - `motors` finds none of the three motors in either mode, because "gear motors" in two descriptions is an exact match and there is no stemming.
 - Latency didn't change: hybrid p50 82 ms and p95 98 ms, lexical 5 ms and 8 ms (`dev` queries with a match, 5 runs, one at a time).
+
+#### Photo matches and suggestions
+
+An upload without words and the main image from a product link take the same path. The database applies a cosine floor of **0.71** with the shopper's filters before taking eight items. A successful search with no eligible item returns an empty list and a null cursor. The storefront shows “No products found”. A failed comparison still returns 503. If the best result falls below **0.90**, the first page sets `suggestionsOnly`. The storefront labels the list and keeps the scores private. Higher scores indicate visual resemblance and cannot establish product identity.
+
+I calibrated these values on the 117 seed products with the pinned q4 profile. [The negative set](../../../apps/search/quality/photo-negatives.json) labels 24 absent objects by the IDs and image hashes in [the retrieval sample](../../../apps/search/quality/retrieval-sample.tsv), plus four absent books by [product page](../../../apps/search/quality/product-pages.json) and cover hash. It includes food, material handling, safety equipment and furniture. Each split contains 12 objects and two book pages. The original book, item 1000, belongs to development. I split the unchanged [positive labels](../../../apps/search/quality/photos.json) by zero-based position, even for development and odd for holdout.
+
+On development I compared floors from 0.40 through 0.99 in 0.01 increments. I minimized the count of absent queries returning anything while keeping all original top-one hits and at least 90% of baseline alternative hits. Ties favored more alternative hits, then a lower floor. The strong threshold is the first hundredth above the highest negative score on development. I froze both settings before evaluating the holdout.
+
+| Measure | Development before | Development after | Holdout before | Holdout after |
+| --- | ---: | ---: | ---: | ---: |
+| Absent queries returning anything | 14/14 | 11/14 | 14/14 | 11/14 |
+| Absent queries returning an unqualified list | 14/14 | 0/14 | 14/14 | 0/14 |
+| Unrelated items returned | 112 | 86 | 112 | 77 |
+| Original ranked first | 15/15 | 15/15 | 15/15 | 15/15 |
+| Labelled alternative in the first eight after excluding the original | 13/15 | 12/15 | 13/15 | 13/15 |
+
+The holdout still returned suggestions for **78.6%** of absent queries. The book cover that previously returned a baseball now gives an empty list. The measured rate is specific to these labels, images and catalog. Known queries reuse indexed images. Different angles, backgrounds and other catalogs require new labels. This evaluation uses exhaustive cosine ranking with half-precision inputs. PostgreSQL integration tests cover the live filtering and response paths separately. Text, mixed, similar-product ranking and the production rollout decision are unchanged.
+
+Use Node 24 and the private q4 cache from [the retrieval comparison](#quantized-retrieval-against-the-reference). Set `MODEL_CACHE_DIR` to the verified serving model directory. The evaluation reads the two book pages per split through the link reader with only `books.toscrape.com` allowed. A changed source image fails the run. Run the holdout with the values fixed on development.
+
+```sh
+pnpm turbo run build --filter=@projectx/search
+node apps/search/quality/measure-photo-matches.mjs dev "$cache"
+node apps/search/quality/measure-photo-matches.mjs holdout "$cache" 0.71 0.90
+```
 
 #### Staging photo baseline
 
