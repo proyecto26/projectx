@@ -1,6 +1,7 @@
 import { WorkflowClientError } from "@proyecto26/temporal-workflow-client";
 import { useEffect, useRef, useState } from "react";
 import {
+  data,
   Form,
   isRouteErrorResponse,
   type MetaFunction,
@@ -59,7 +60,7 @@ export async function action({ request, params }: Route.ActionArgs) {
   try {
     await csrf.validate(form, request.headers);
   } catch {
-    throw new Response(null, { status: 403 });
+    return data({ expiredForm: true }, { status: 403 });
   }
   const session = await getAuthSession(request);
   return redirectDocument(`/login?checkout=${referenceId}`, {
@@ -68,13 +69,14 @@ export async function action({ request, params }: Route.ActionArgs) {
   });
 }
 
-function ExpiredCheckout() {
+function ExpiredCheckout({ expiredForm = false } = {}) {
   const token = useAuthenticityToken();
   return (
     <section role="alert" className="mx-auto max-w-lg space-y-4 px-4 py-12">
       <link rel="stylesheet" href={expiredCheckoutStyles} />
       <h1 className="font-bold text-2xl">Your session expired</h1>
       <p>Sign in with the same account to return to this checkout.</p>
+      {expiredForm && <p>Your form expired. Please try again.</p>}
       <Form method="post">
         <input type="hidden" name="csrf" value={token} />
         <button
@@ -99,8 +101,12 @@ export function ErrorBoundary() {
   return <CheckoutUnavailable />;
 }
 
-export default function Checkout({ loaderData }: Route.ComponentProps) {
+export default function Checkout({
+  loaderData,
+  actionData,
+}: Route.ComponentProps) {
   const { key } = useLocation();
+  if (actionData?.expiredForm) return <ExpiredCheckout expiredForm />;
   return <CheckoutAttempt key={key} referenceId={loaderData.referenceId} />;
 }
 

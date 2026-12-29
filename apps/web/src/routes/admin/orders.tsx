@@ -40,7 +40,7 @@ export async function action({ request }: Route.ActionArgs) {
     await csrf.validate(form, request.headers);
   } catch {
     return data(
-      { error: "Your form expired. Reload before trying again." },
+      { error: "Your form expired. Review the order and try again." },
       { status: 403 },
     );
   }

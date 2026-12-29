@@ -84,6 +84,7 @@ export function LoginPage() {
         csrf,
         email: formData.email,
         checkout: params.get("checkout") ?? "",
+        returnTo: params.get("returnTo") ?? "",
         code,
         intent: FormIntents.VERIFY_CODE,
       },

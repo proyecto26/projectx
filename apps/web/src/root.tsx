@@ -1,6 +1,6 @@
 import { SEARCH_IMAGE_MAX_BYTES, type UserDto } from "@projectx/models";
 import type React from "react";
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
 
 import {
   data,
@@ -12,6 +12,8 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  type ShouldRevalidateFunction,
+  useRevalidator,
   useRouteError,
   useRouteLoaderData,
 } from "react-router";
@@ -57,12 +59,19 @@ export const links: LinksFunction = () => [
   },
 ];
 
+// A rejected form needs a fresh authenticity token before the next attempt.
+export const shouldRevalidate: ShouldRevalidateFunction = ({
+  actionStatus,
+  defaultShouldRevalidate,
+}) => actionStatus === 403 || defaultShouldRevalidate;
+
 export const loader = async ({ request }: Route.LoaderArgs) => {
   const [csrfToken, cookieHeader] = await csrf.commitToken(request);
   const theme = request.headers.get("Cookie")?.includes("theme=dark")
     ? THEME.DARK
     : THEME.LIGHT;
-  const { getAuthUser, getAuthAccessToken } = await getAuthSession(request);
+  const { getAuthUser, getAuthAccessToken, expiresIn } =
+    await getAuthSession(request);
   const accessToken = getAuthAccessToken();
   const user = getAuthUser();
   return data(
@@ -73,6 +82,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       accessToken,
       ENV: getEnv(),
       isAuthenticated: !!accessToken,
+      expiresIn,
       semanticSearch: semanticSearch
         ? { imageMaxBytes: SEARCH_IMAGE_MAX_BYTES, pageSearch }
         : null,
@@ -160,32 +170,45 @@ const AppWithProviders = withQueryClientProvider(
 );
 
 export default function ({ loaderData }: Route.ComponentProps) {
-  const { user, ...props } = loaderData;
+  const { user, expiresIn, ...props } = loaderData;
+  const { revalidate } = useRevalidator();
+  const refresh = useEffectEvent(() => {
+    void revalidate();
+  });
+  // A tab can stay open past expiry. Use the remaining server lifetime to
+  // avoid depending on the shopper’s clock. Revalidate loaders, never actions.
+  useEffect(() => {
+    if (expiresIn === undefined) return;
+    const timer = window.setTimeout(
+      () => refresh(),
+      Math.min(expiresIn, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [expiresIn]);
   return <AppWithProviders {...props} email={user?.email} />;
 }
 
 export const ErrorBoundary = () => {
   const error = useRouteError();
-
+  const missing = isRouteErrorResponse(error) && error.status === 404;
   return (
-    <div>
-      {isRouteErrorResponse(error) ? (
-        <div>
-          <h1>
-            {error.status} {error.statusText}
-          </h1>
-          <p>{error.data}</p>
-        </div>
-      ) : error instanceof Error ? (
-        <div>
-          <h1>Error</h1>
-          <p>{error.message}</p>
-          <p>The stack trace is:</p>
-          <pre>{error.stack}</pre>
-        </div>
-      ) : (
-        <h1>Unknown Error</h1>
-      )}
-    </div>
+    <main className="buyer">
+      <div className="mx-auto flex min-h-dvh max-w-lg flex-col items-start justify-center gap-4 px-5 py-12">
+        <h1 className="font-bold text-3xl tracking-tight">
+          {missing ? "Page not found" : "We couldn’t load this page"}
+        </h1>
+        <p className="text-(--muted-foreground)">
+          {missing
+            ? "Check the address or browse the marketplace."
+            : "Try again in a moment or return to the marketplace."}
+        </p>
+        <a
+          className="buyer-action inline-flex items-center rounded-xl px-5 font-semibold"
+          href="/marketplace"
+        >
+          Back to marketplace
+        </a>
+      </div>
+    </main>
   );
 };
