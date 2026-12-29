@@ -1,8 +1,8 @@
 import axios from "axios";
 import { orderAPIUrl } from "@/config/app.config.server";
 import {
+  expiredSession,
   getAccessTokenOrRedirect,
-  logoutRedirect,
 } from "@/cookies/auth.server";
 import type {
   AdminOrderCountsDto,
@@ -25,7 +25,7 @@ export async function adminOrders(request: Request) {
     const status = axios.isAxiosError(error)
       ? error.response?.status
       : undefined;
-    if (status === 401) throw await logoutRedirect(request);
+    if (status === 401) throw await expiredSession(request);
     throw new Response(null, {
       status: status === 403 || status === 404 || status === 400 ? status : 502,
     });

@@ -1,5 +1,8 @@
 import isEmpty from "lodash/isEmpty";
-import { getAccessTokenOrRedirect } from "../cookies/auth.server";
+import {
+  expiredSession,
+  getAccessTokenOrRedirect,
+} from "../cookies/auth.server";
 import { visitorHeaders } from "./visitor.server";
 
 const DEFAULT_TIMEOUT = 4000;
@@ -13,6 +16,7 @@ export type HttpOptions = RequestInit & {
 async function httpRequest<T>(
   resource: string,
   options: HttpOptions = { timeout: DEFAULT_TIMEOUT },
+  authenticatedRequest?: Request,
 ): Promise<T | undefined> {
   const { timeout, ...rest } = options;
   const headers = new Headers(options.headers);
@@ -29,6 +33,8 @@ async function httpRequest<T>(
       signal: controller.signal,
     });
     clearTimeout(id);
+    if (authenticatedRequest && response.status === 401)
+      throw await expiredSession(authenticatedRequest);
     if (!response.ok) {
       if (options.errorHandler) {
         options.errorHandler(response);
@@ -39,6 +45,7 @@ async function httpRequest<T>(
     const message = await response.text();
     return isEmpty(message) ? undefined : JSON.parse(message);
   } catch (error) {
+    if (error instanceof Response) throw error;
     if (Object.hasOwn(rest, "defaultResponse")) {
       return rest.defaultResponse as T;
     }
@@ -65,7 +72,7 @@ async function authRequest<T>(
     headers.set(name, value);
   }
   options.headers = headers;
-  return await httpRequest<T>(resource, options);
+  return await httpRequest<T>(resource, options, request);
 }
 
 export { httpRequest, authRequest };

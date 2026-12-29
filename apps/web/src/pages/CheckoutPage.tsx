@@ -59,7 +59,8 @@ export const CheckoutPage = ({
   const [paying, setPaying] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   useEffect(() => {
-    if (orderId && !finished) void load(`/order/${orderId}/summary`);
+    if (orderId && !finished)
+      void load(`/order/${orderId}/summary?from=checkout`);
   }, [orderId, finished, load]);
   const order = data?.order.id === orderId ? data?.order : undefined;
   if (orderId && (finished || (order && order.status !== "Pending")))

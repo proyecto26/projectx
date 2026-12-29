@@ -4,7 +4,7 @@ import isInteger from "lodash/isInteger";
 import { data, redirect } from "react-router";
 
 import { authAPIUrl } from "@/config/app.config.server";
-import { getAuthSession } from "@/cookies/auth.server";
+import { getAuthSession, loginDestination } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
 import { LoginPage } from "@/pages/LoginPage";
 import { logger } from "@/services/logger.server";
@@ -32,7 +32,14 @@ function loginError(error: unknown, message: string) {
 
 export const action = async ({ request }: Route.ActionArgs) => {
   const formData = await request.clone().formData();
-  await csrf.validate(formData, request.headers);
+  try {
+    await csrf.validate(formData, request.headers);
+  } catch {
+    return data(
+      { ok: false, error: "Your form expired. Please try again." },
+      { status: 403 },
+    );
+  }
   const headers = visitorHeaders(request);
   const email = formData.get("email");
   const intent = formData.get("intent");
@@ -68,7 +75,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
           checkout,
         )
           ? `/checkout/${checkout}`
-          : "/marketplace";
+          : (loginDestination(formData.get("returnTo")) ?? "/marketplace");
       return redirect(destination, {
         status: 302,
         headers: {

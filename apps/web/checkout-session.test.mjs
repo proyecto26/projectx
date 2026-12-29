@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
+import { waitForPage } from "./search-browser.mjs";
 
 const buyer = { id: 1, email: "buyer@example.test" };
 const secret = randomUUID();
@@ -307,6 +308,12 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
             form: { intent: "sign-in", csrf: "invalid" },
           });
           assert.equal(invalid.status(), 403);
+          if (kind === "lookup 401") {
+            await page.context().clearCookies({ name: "__csrf" });
+            await signIn.click();
+            await page.getByText(/form expired/i).waitFor();
+            assert.equal(scenario.created, 0);
+          }
           await signIn.click();
         }
         if (kind === "guest" || kind.endsWith("401")) {
@@ -333,10 +340,21 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
         }
         await page.waitForURL(`${origin}/order/17/summary`);
         if (kind.startsWith("retry")) assert.equal(scenario.lookups, 2);
-        // Let route discovery finish before interrupting the document in WebKit.
-        await page.getByRole("heading", { name: "Order confirmed" }).waitFor();
+        const receiptReady = async () => {
+          await page
+            .getByRole("heading", { name: "Order confirmed" })
+            .waitFor();
+          // WebKit aborts lazy route discovery if we reload or close as soon
+          // as the heading renders. Wait until the history link is registered.
+          await waitForPage(page, () =>
+            Boolean(
+              window.__reactRouterManifest?.routes["routes/order/history"],
+            ),
+          );
+        };
+        await receiptReady();
         await page.reload();
-        await page.getByRole("heading", { name: "Order confirmed" }).waitFor();
+        await receiptReady();
         assert.equal(scenario.created, existing ? 0 : 1);
         assert.equal(
           scenario.requests.length,
