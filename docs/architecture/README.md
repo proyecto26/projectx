@@ -99,13 +99,17 @@ sequenceDiagram
 
 ### Product Service (Port 8083)
 - Product catalog management
-- Inventory tracking
+- Product availability by status
 - Product search and filtering
 - Public endpoints:
   - `/health`: Service health check
 - Protected endpoints (require JWT):
   - `/products`: List and manage products
   - `/products/:id`: Get product details
+
+Customers can buy a product only when its status is `Available`. The order service checks each product before starting the order workflow and again when it creates the order.
+
+The template does not track stock counts. If your store needs them, add stock tracking to your catalog and checkout.
 
 ### Shared Libraries
 - `@projectx/core`: Core utilities and configurations

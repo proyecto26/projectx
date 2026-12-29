@@ -121,8 +121,8 @@ For detailed information about the project, please refer to:
   - **Key Features**: Cart management, order tracking, and payment integration.
 
 - **apps/product**: 
-  - **Purpose**: Manages product catalog and inventory.
-  - **Key Features**: Product listing, details, and inventory management.
+  - **Purpose**: Serves the product catalog.
+  - **Key Features**: Product listings, details, and category filters.
 
 - **apps/web**: 
   - **Purpose**: The main web application interface.
