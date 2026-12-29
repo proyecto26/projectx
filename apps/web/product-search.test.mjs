@@ -1,7 +1,7 @@
 // Build web first, then run node --test apps/web/product-search.test.mjs.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
+import { launchSearchBrowser, waitForPage } from "./search-browser.mjs";
 import { down, json, listen, range, startStack } from "./search-stack.mjs";
 import { startWeb } from "./start-web.mjs";
 
@@ -130,10 +130,7 @@ test("search without SEARCH_API_URL", { timeout: 30000 }, async (t) => {
 
 test("search results page", { timeout: 90000 }, async (t) => {
   const { origin, calls, control } = await startStack(t);
-  const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-  });
-  t.after(() => browser.close());
+  const browser = await launchSearchBrowser(t);
 
   async function visit(path) {
     calls.search.length = calls.product.length = 0;
@@ -153,7 +150,8 @@ test("search results page", { timeout: 90000 }, async (t) => {
       retry: page.getByRole("button", { name: "Try again" }),
       names: () => page.locator("article h2").allTextContents(),
       results: (count) =>
-        page.waitForFunction(
+        waitForPage(
+          page,
           (n) => document.querySelectorAll("article").length === n,
           count,
         ),
@@ -211,7 +209,8 @@ test("search results page", { timeout: 90000 }, async (t) => {
     await page.keyboard.press("Enter");
     await results(30);
     assert.deepEqual(await names(), resultNames(30));
-    await page.waitForFunction(
+    await waitForPage(
+      page,
       () => document.activeElement?.textContent === "Showing all 30 products",
     );
     assert.equal(await more.count(), 0);
@@ -517,10 +516,7 @@ test("search thumbnails use the public bucket and recover on a missing object", 
   assert.ok(
     products.every((p) => p.imageUrl === original && !("thumbnailKey" in p)),
   );
-  const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-  });
-  t.after(() => browser.close());
+  const browser = await launchSearchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const fetched = new Set();
   await page.route("**/*", (route) => {

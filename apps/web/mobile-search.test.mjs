@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
-import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
+import { launchSearchBrowser, waitForPage } from "./search-browser.mjs";
 import { startWeb } from "./start-web.mjs";
 
 const buyer = { id: 1, email: "buyer@example.test" };
@@ -54,12 +54,7 @@ test("mobile search", { timeout: 90000 }, async (t) => {
       SESSION_SECRET: secret,
     },
   );
-  const engine = process.env.SEARCH_BROWSER ?? "chromium";
-  const browser = await (engine === "webkit" ? webkit : chromium).launch({
-    executablePath:
-      process.env[`PLAYWRIGHT_${engine.toUpperCase()}_EXECUTABLE_PATH`],
-  });
-  t.after(() => browser.close());
+  const browser = await launchSearchBrowser(t);
   const storage = createCookieSessionStorage({
     cookie: { name: "__auth", secrets: [secret] },
   });
@@ -201,8 +196,11 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         await page
           .getByRole("heading", { name: "Order history", exact: true })
           .waitFor();
-        await page.waitForFunction(
+        await waitForPage(
+          page,
           () => !!window.__reactRouterDataRouter?.state.initialized,
+          undefined,
+          4500,
         );
         await open.tap();
         await input.waitFor();

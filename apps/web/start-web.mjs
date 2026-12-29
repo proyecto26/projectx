@@ -1,9 +1,17 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 
 /** Serves the built web app until the test ends, with every API at `api` */
 export async function startWeb(t, api, env = {}) {
+  // Parallel fixtures otherwise all probe port 3000 before binding it.
+  // react-router-serve logs the configured port, so PORT=0 would print 0.
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const testPort = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
   const web = spawn(
     process.execPath,
     ["node_modules/@react-router/serve/bin.cjs", "build/server/index.js"],
@@ -11,6 +19,7 @@ export async function startWeb(t, api, env = {}) {
       cwd: import.meta.dirname,
       stdio: ["ignore", "pipe", "inherit"],
       env: {
+        PORT: String(testPort),
         HOST: "127.0.0.1",
         NODE_ENV: "development",
         ENVIRONMENT: "development",
