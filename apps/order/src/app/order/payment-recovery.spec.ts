@@ -40,6 +40,7 @@ function arrange() {
   };
   const orders = {
     createOrder: jest.fn().mockResolvedValue(pending),
+    closeUnattachedOrder: jest.fn().mockResolvedValue(true),
     getOrderByReferenceId: jest.fn(),
   };
   const service = new OrderService(
@@ -93,25 +94,21 @@ describe("payment recovery", () => {
   });
 
   it("closes an insert committed after the setup deadline before calling Stripe", async () => {
-    const { service, tx, stripe } = arrange();
+    const { service, orders, stripe } = arrange();
     await expect(service.createOrder(data, 1)).rejects.toThrow(
       "Payment setup expired",
     );
-    expect(tx.order.updateMany).toHaveBeenCalledWith({
-      where: {
-        userId: 5,
-        referenceId: "ref",
-        status: "Pending",
-        payment: null,
-      },
-      data: { status: "Failed" },
-    });
+    expect(orders.closeUnattachedOrder).toHaveBeenCalledWith(
+      5,
+      "ref",
+      "Failed",
+    );
     expect(stripe.createPaymentIntent).not.toHaveBeenCalled();
   });
 
   it("preserves an admin cancellation that won the cleanup race", async () => {
     const { service, tx, stripe, orders } = arrange();
-    tx.order.updateMany.mockResolvedValueOnce({ count: 0 });
+    orders.closeUnattachedOrder.mockResolvedValueOnce(false);
     orders.getOrderByReferenceId.mockResolvedValue({
       ...pending,
       status: "Cancelled",
@@ -162,24 +159,18 @@ describe("payment recovery", () => {
       orderId: 2,
       status: "Failed",
     });
-    expect(tx.order.updateMany).toHaveBeenCalledWith({
-      where: {
-        userId: 5,
-        referenceId: "ref",
-        status: "Pending",
-        payment: null,
-      },
-      data: { status: "Failed" },
-    });
+    expect(orders.closeUnattachedOrder).toHaveBeenCalledWith(
+      5,
+      "ref",
+      "Failed",
+    );
     expect(stripe.getPaymentIntent).not.toHaveBeenCalled();
     expect(tx.payment.create).not.toHaveBeenCalled();
   });
 
   it("reconciles an attached intent after a timeout even if it is processing", async () => {
     const { service, tx, stripe, orders } = arrange();
-    tx.order.updateMany
-      .mockResolvedValueOnce({ count: 0 })
-      .mockResolvedValueOnce({ count: 0 });
+    orders.closeUnattachedOrder.mockResolvedValue(false);
     orders.getOrderByReferenceId.mockResolvedValue({
       ...pending,
       payment: { transactionId: "pi" },

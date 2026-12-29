@@ -33,19 +33,23 @@ export class OrderService {
 
   async createOrder({ user, order }: OrderWorkflowData, deadline?: number) {
     // The repository returns the existing row on an activity retry.
-    const newOrder = await this.orderRepositoryService.createOrder(user.id, {
-      ...order,
-      shippingCost: 10,
-      taxAmount: 0,
-    });
+    const newOrder = await this.orderRepositoryService.createOrder(
+      user.id,
+      {
+        ...order,
+        shippingCost: 10,
+        taxAmount: 0,
+      },
+      deadline,
+    );
     if (
       newOrder.userId !== user.id ||
       newOrder.status !== OrderStatus.Pending
     ) {
       throw new BadRequestException("Order is not available for checkout");
     }
-    // A slow insert can commit after Temporal has timed out and cleanup found
-    // no row. Never issue a new intent for it or overwrite an admin cancellation.
+    // The deadline can also expire during the commit. Never start a new
+    // intent after that point or overwrite an admin cancellation.
     if (deadline !== undefined && Date.now() >= deadline) {
       await this.closeUnattachedOrder(
         user.id,
@@ -142,27 +146,16 @@ export class OrderService {
     }
   }
 
-  // Read payment membership after acquiring the parent lock. A concurrent
-  // attachment may have committed while this transaction waited for it.
   async closeUnattachedOrder(
     userId: number,
     referenceId: string,
     status: OrderStatus.Failed | OrderStatus.Cancelled,
   ) {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "order"
-        WHERE user_id = ${userId} AND reference_id = ${referenceId} FOR UPDATE`;
-      const { count } = await tx.order.updateMany({
-        where: {
-          userId,
-          referenceId,
-          status: OrderStatus.Pending,
-          payment: null,
-        },
-        data: { status },
-      });
-      return count === 1;
-    });
+    return this.orderRepositoryService.closeUnattachedOrder(
+      userId,
+      referenceId,
+      status,
+    );
   }
 
   async resolveFailedSetup(userId: number, referenceId: string) {
