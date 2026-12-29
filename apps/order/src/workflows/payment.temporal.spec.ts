@@ -4,6 +4,7 @@ import {
   createOrderUpdate,
   getOrderStateQuery,
   type PaymentWebhookEvent,
+  PROCESS_PAYMENT_TIMEOUT,
   PRODUCT_UNAVAILABLE,
   paymentWebHookEventSignal,
 } from "@projectx/core/workflows";
@@ -13,6 +14,7 @@ import { TestWorkflowEnvironment } from "@temporalio/testing";
 import {
   bundleWorkflowCode,
   DefaultLogger,
+  PromiseCompletionTimeoutError,
   Runtime,
   Worker,
 } from "@temporalio/worker";
@@ -27,7 +29,10 @@ let env: TestWorkflowEnvironment;
 let workflowBundle: { code: string };
 let nextId = 0;
 
-const activities = {
+let active: { worker: Worker; done: Promise<void> } | undefined;
+let activities: ReturnType<typeof makeActivities>;
+
+const makeActivities = () => ({
   createOrder: jest.fn(async (data: { order: { referenceId: string } }) => ({
     order: { id: 1, referenceId: data.order.referenceId },
     clientSecret: "secret",
@@ -35,11 +40,10 @@ const activities = {
   cancelPayment: jest.fn(async () => "cancelled"),
   reportPaymentFailed: jest.fn(async () => undefined),
   reportPaymentConfirmed: jest.fn(async () => undefined),
-};
+});
 
 beforeAll(async () => {
   Runtime.install({ logger: new DefaultLogger("WARN") });
-  env = await TestWorkflowEnvironment.createTimeSkipping();
   workflowBundle = await bundleWorkflowCode({
     workflowsPath: path.join(__dirname, "index.ts"),
     logger: {
@@ -53,14 +57,27 @@ beforeAll(async () => {
   });
 }, 240_000);
 
-afterAll(async () => {
-  await env?.teardown();
-});
+beforeEach(async () => {
+  // An interrupted test can leave open workflows and queued mock responses.
+  activities = makeActivities();
+  env = await TestWorkflowEnvironment.createTimeSkipping();
+}, 60_000);
 
-beforeEach(() => {
-  for (const activity of Object.values(activities)) activity.mockClear();
-  activities.cancelPayment.mockImplementation(async () => "cancelled");
-});
+afterEach(async () => {
+  try {
+    // Jest timeouts do not reject the callback passed to runUntil.
+    if (active) {
+      const { worker, done } = active;
+      if (worker.getState() === "RUNNING") worker.shutdown();
+      await done.catch((error: unknown) => {
+        // Shutting down a worker with a pending callback rejects runUntil.
+        if (!(error instanceof PromiseCompletionTimeoutError)) throw error;
+      });
+    }
+  } finally {
+    await env?.teardown();
+  }
+}, 60_000);
 
 const event = (
   type: string,
@@ -86,14 +103,20 @@ const declined = (attempt: string, retryable = true) =>
     retryable,
   });
 
-async function withWorker<T>(run: () => Promise<T>) {
+async function withWorker(run: () => Promise<void>) {
   const worker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue,
     workflowBundle,
     activities,
   });
-  return worker.runUntil(run);
+  const done = worker.runUntil(run);
+  active = { worker, done };
+  try {
+    await done;
+  } finally {
+    active = undefined;
+  }
 }
 
 async function startOrder(
@@ -127,6 +150,21 @@ async function untilPaymentStarted(referenceId: string) {
 
 const referenceOf = (workflowId: string) => workflowId.replace(/^order-/, "");
 
+async function expectRetryableDecline(
+  handle: Awaited<ReturnType<typeof startOrder>>,
+) {
+  let state = await handle.query(getOrderStateQuery);
+  for (let i = 0; i < 50 && !state.paymentFailure; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    state = await handle.query(getOrderStateQuery);
+  }
+  expect(state.paymentFailure).toEqual({
+    reason: "insufficient_funds",
+    attempts: 1,
+    retryable: true,
+  });
+}
+
 // The histories of the order and of its payment process replay with this code
 async function replayBoth(orderWorkflowId: string) {
   for (const workflowId of [
@@ -147,16 +185,7 @@ describe("payments on a Temporal server", () => {
       await untilPaymentStarted(referenceOf(handle.workflowId));
       await handle.signal(paymentWebHookEventSignal, declined("ch_1"));
       await handle.signal(paymentWebHookEventSignal, declined("ch_1"));
-      let state = await handle.query(getOrderStateQuery);
-      for (let i = 0; i < 50 && !state.paymentFailure; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        state = await handle.query(getOrderStateQuery);
-      }
-      expect(state.paymentFailure).toEqual({
-        reason: "insufficient_funds",
-        attempts: 1,
-        retryable: true,
-      });
+      await expectRetryableDecline(handle);
       await handle.signal(
         paymentWebHookEventSignal,
         event("payment_intent.succeeded"),
@@ -222,10 +251,17 @@ describe("payments on a Temporal server", () => {
       const handle = await startOrder();
       await untilPaymentStarted(referenceOf(handle.workflowId));
       await handle.signal(paymentWebHookEventSignal, declined("ch_1"));
-      // Time skips while waiting for the result
-      await expect(handle.result()).rejects.toThrow();
+      await expectRetryableDecline(handle);
+      expect(activities.cancelPayment).not.toHaveBeenCalled();
+
+      await env.sleep(PROCESS_PAYMENT_TIMEOUT);
+      await expect(handle.result()).rejects.toBeInstanceOf(WorkflowFailedError);
       expect(activities.cancelPayment).toHaveBeenCalledTimes(1);
-      expect(activities.reportPaymentFailed).toHaveBeenCalled();
+      expect(activities.cancelPayment).toHaveBeenCalledWith(
+        referenceOf(handle.workflowId),
+      );
+      expect(activities.reportPaymentFailed).toHaveBeenCalledWith(1, "Failed");
+      expect((await handle.query(getOrderStateQuery)).status).toBe("Failed");
     });
   }, 60_000);
 
