@@ -44,6 +44,15 @@ export const getLoginStateQuery = defineQuery<LoginWorkflowState | null>(
 );
 
 // DEFINE UPDATES
+export type LoginDelivery = {
+  status: "sent" | "existing" | "cooldown" | "failed";
+  retryAfterSeconds: number;
+};
+
+export const requestLoginCodeUpdate = defineUpdate<LoginDelivery, [boolean]>(
+  "requestLoginCodeUpdate",
+) as ReturnType<typeof defineUpdate<LoginDelivery, [boolean]>>;
+
 /**
  * Verify the login code
  */

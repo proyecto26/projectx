@@ -11,9 +11,15 @@ import {
   ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
+  ApiTooManyRequestsResponse,
 } from "@nestjs/swagger";
-import { AuthLoginDto, AuthResponseDto, AuthVerifyDto } from "@projectx/models";
+import {
+  AuthRequestCodeDto,
+  AuthResponseDto,
+  AuthVerifyDto,
+} from "@projectx/models";
 
 import { AppService } from "./app.service";
 
@@ -24,22 +30,27 @@ export class AppController {
 
   /**
    * Endpoint to initiate the login process by sending a verification email.
-   * @param body AuthLoginDto containing the user's email.
+   * @param body AuthRequestCodeDto containing the user's email.
    * @returns A message indicating the email was sent.
    */
   @ApiOperation({
     summary: "Login with email",
-    description: "This endpoint allow a user to login with email",
+    description: "Request a login code or replace a previously sent code",
   })
   @ApiCreatedResponse({
-    description: "The email for login was sent successfully",
+    description:
+      "The provider accepted the email or a code is already available",
   })
   @ApiBadRequestResponse({
-    description: "There was an error sending the email",
+    description: "Invalid email or resend option",
   })
+  @ApiTooManyRequestsResponse({
+    description: "Wait before requesting a new code",
+  })
+  @ApiServiceUnavailableResponse({ description: "Could not send a login code" })
   @Post("login")
   @HttpCode(HttpStatus.CREATED)
-  login(@Body() body: AuthLoginDto) {
+  login(@Body() body: AuthRequestCodeDto) {
     return this.appService.login(body);
   }
 

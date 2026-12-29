@@ -19,12 +19,14 @@ const INPUT_CLASS_NAMES = `
 
 enum FormIntents {
   LOGIN = "login",
+  RESEND = "resend",
   VERIFY_CODE = "verify-code",
 }
 
 type SubmitResponse = {
   ok: boolean;
-  intent: FormIntents;
+  intent?: FormIntents;
+  retryAfterSeconds?: number;
   error?: string;
 };
 
@@ -34,35 +36,49 @@ export function LoginPage() {
   const fetcher = useFetcher<SubmitResponse>();
   const [loginState, setLoginState] = useState<LoginState>("email");
   const [formData, setFormData] = useState<FormData>({ email: "", code: "" });
-  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const loading = fetcher.state !== "idle";
+  const resending = fetcher.formData?.get("intent") === FormIntents.RESEND;
 
-  const handleEmailSubmit = async (e: React.SubmitEvent) => {
-    e.preventDefault();
-    setLoading(true);
+  const requestCode = (intent: FormIntents.LOGIN | FormIntents.RESEND) => {
+    setError(undefined);
+    setFormData((prev) => ({ ...prev, code: "" }));
 
     fetcher.submit(
       {
         csrf,
         email: formData.email,
-        intent: FormIntents.LOGIN,
+        intent,
       },
       { method: "post", action: "/login" },
     );
   };
 
   useEffect(() => {
-    if (fetcher?.data?.ok) {
-      setLoading(false);
-      if (fetcher.data.intent === FormIntents.LOGIN) {
-        setLoginState("code");
-      }
-    } else if (fetcher?.data?.error) {
-      setLoading(false);
-    }
-  }, [fetcher.data]);
+    const result = fetcher.data;
+    // Revalidation can still be running when data arrives. Mounting disabled
+    // code fields here would discard the buyer’s first keystrokes.
+    if (loading || !result) return;
+    setError(result.error);
+    if (result.ok) setLoginState("code");
+
+    const seconds = result.retryAfterSeconds;
+    if (seconds === undefined) return;
+    setSecondsLeft(seconds);
+  }, [fetcher.data, loading]);
+
+  useEffect(() => {
+    if (secondsLeft <= 0) return;
+    const timer = window.setTimeout(
+      () => setSecondsLeft(secondsLeft - 1),
+      1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [secondsLeft]);
 
   const onVerifyCode = async (code = formData.code) => {
-    setLoading(true);
+    setError(undefined);
     fetcher.submit(
       {
         csrf,
@@ -112,7 +128,13 @@ export function LoginPage() {
           Log in
         </h2>
         {loginState === "email" ? (
-          <fetcher.Form onSubmit={handleEmailSubmit} className="space-y-4">
+          <fetcher.Form
+            onSubmit={(e) => {
+              e.preventDefault();
+              requestCode(FormIntents.LOGIN);
+            }}
+            className="space-y-4"
+          >
             <div>
               <label
                 htmlFor="email"
@@ -125,6 +147,7 @@ export function LoginPage() {
                   type="email"
                   id="email"
                   name="email"
+                  disabled={loading}
                   value={formData.email}
                   onChange={handleInputChange}
                   className={classnames("w-full px-4 py-2", INPUT_CLASS_NAMES)}
@@ -162,43 +185,65 @@ export function LoginPage() {
                   renderInput={(props) => (
                     <input
                       {...props}
+                      disabled={loading}
                       className={classnames(
                         props.className,
-                        "h-14 flex-1 p-0 text-2xl",
+                        "h-14 min-w-0 flex-1 p-0 text-2xl",
                         INPUT_CLASS_NAMES,
                       )}
                     />
                   )}
                 />
               </div>
-              <p className="mb-2 text-gray-500 text-sm dark:text-gray-400">
-                We've sent a 6-character code to {formData.email}. The code
-                expires shortly, so please enter it soon.
+              <p className="wrap-anywhere mb-2 text-gray-500 text-sm dark:text-gray-400">
+                Enter the latest 6-digit code sent to {formData.email}. It
+                expires in 10 minutes.
               </p>
             </div>
             <button
               type="submit"
               className={`w-full rounded-lg bg-purple-600 px-4 py-2 font-semibold text-white hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2 ${loading ? "cursor-not-allowed opacity-50" : ""}`}
-              disabled={loading}
+              disabled={loading || formData.code.length !== 6}
             >
-              {loading ? "Verifying..." : "Verify Code"}
+              {loading && !resending ? "Verifying..." : "Verify Code"}
             </button>
             <button
               type="button"
+              className="min-h-11 w-full rounded-lg font-semibold text-purple-700 hover:underline focus-visible:ring-2 focus-visible:ring-purple-500 disabled:text-gray-500 disabled:no-underline dark:text-purple-300 dark:disabled:text-gray-400"
+              onClick={() => requestCode(FormIntents.RESEND)}
+              disabled={loading || secondsLeft > 0}
+            >
+              {resending ? "Sending..." : "Send a new code"}
+              {secondsLeft > 0 && ` in ${secondsLeft}s`}
+            </button>
+            {!loading &&
+              fetcher.data?.ok &&
+              fetcher.data.intent === FormIntents.RESEND && (
+                <output className="block text-center text-sm">
+                  New code sent. Only the latest code works.
+                </output>
+              )}
+            <button
+              type="button"
               className="w-full rounded-lg bg-gray-200 px-4 py-2 font-semibold text-gray-700 hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-2 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
-              onClick={() => setLoginState("email")}
+              disabled={loading}
+              onClick={() => {
+                setError(undefined);
+                setLoginState("email");
+              }}
             >
               Back to Email
             </button>
           </form>
         )}
-        {fetcher.data?.error && (
+        {error && (
           <motion.p
+            role="alert"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             className="mt-4 text-red-600 text-sm dark:text-red-400"
           >
-            {fetcher.data.error}
+            {error}
           </motion.p>
         )}
       </motion.div>
