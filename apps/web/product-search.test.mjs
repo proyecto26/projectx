@@ -161,6 +161,43 @@ test("search results page", { timeout: 90000 }, async (t) => {
   }
   const resultNames = (count) => range(1, count).map(({ name }) => name);
 
+  await t.test("sort labels fit without stretching", async () => {
+    const { page } = await visit("/marketplace?category=Sports");
+    const sort = page.getByLabel("Sort loaded products");
+    const filters = page.getByRole("button", { name: "Filters (1)" });
+    for (const width of [320, 390, 767, 768, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const { inset, arrow, room } = await sort.evaluate(async (el) => {
+        await document.fonts.ready;
+        const style = getComputedStyle(el);
+        const context = document.createElement("canvas").getContext("2d");
+        context.font = style.font;
+        const labels = Array.from(
+          el.options,
+          (o) => context.measureText(o.text).width,
+        );
+        const left = Number.parseFloat(style.paddingLeft);
+        return {
+          inset: Number.parseFloat(style.paddingRight),
+          // The form style places the arrow 8px from the right edge.
+          arrow: Number.parseFloat(style.backgroundSize) + 8,
+          room: el.clientWidth - left - Math.floor(Math.max(...labels)),
+        };
+      });
+      assert.ok(inset >= arrow, `chevron needs space at ${width}px`);
+      assert.ok(room >= inset, `clipped sort at ${width}px`);
+      assert.ok(room - arrow <= 8, `loose sort at ${width}px`);
+      const box = await sort.boundingBox();
+      assert.ok(box.height >= 44 && box.x + box.width <= width);
+      if (width < 1024) {
+        const button = await filters.boundingBox();
+        assert.equal(button.y, box.y, `wrapped controls at ${width}px`);
+        assert.ok(button.height >= 44 && button.x + button.width < box.x);
+      }
+    }
+    await page.close();
+  });
+
   await t.test("loads pages in order and keeps the focus", async () => {
     const { page, more, names, results } = await visit(
       "/marketplace?search=golf",
