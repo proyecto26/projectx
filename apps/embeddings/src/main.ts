@@ -18,8 +18,6 @@ async function main() {
   class RootModule {}
 
   const app = await bootstrapApp(RootModule);
-  // Always (not only in development): workers drain on SIGTERM before exit
-  app.enableShutdownHooks();
   if (config.role === "text") return;
 
   // The restart policy brings back a process whose worker died
