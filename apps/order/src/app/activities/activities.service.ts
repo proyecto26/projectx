@@ -1,6 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { type OrderWorkflowData, PRODUCT_UNAVAILABLE } from "@projectx/core";
 import { type OrderStatus, ProductUnavailableError } from "@projectx/models";
+import { activityInfo } from "@temporalio/activity";
 import { ApplicationFailure } from "@temporalio/common";
 
 import { OrderService } from "../order/order.service";
@@ -13,7 +14,14 @@ export class ActivitiesService {
 
   async createOrder(data: OrderWorkflowData) {
     try {
-      return await this.orderService.createOrder(data);
+      // Use the first schedule time, not the start of this particular retry.
+      const { scheduledTimestampMs, scheduleToCloseTimeoutMs } = activityInfo();
+      return await this.orderService.createOrder(
+        data,
+        scheduleToCloseTimeoutMs > 0
+          ? scheduledTimestampMs + scheduleToCloseTimeoutMs
+          : undefined,
+      );
     } catch (error) {
       // Retrying can't make a discontinued product available again
       if (error instanceof ProductUnavailableError) {
@@ -25,6 +33,10 @@ export class ActivitiesService {
       }
       throw error;
     }
+  }
+
+  async resolveFailedSetup(userId: number, referenceId: string) {
+    return this.orderService.resolveFailedSetup(userId, referenceId);
   }
 
   async cancelPayment(referenceId: string) {

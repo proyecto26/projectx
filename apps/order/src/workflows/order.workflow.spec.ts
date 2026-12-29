@@ -11,6 +11,7 @@ jest.mock("@temporalio/workflow", () => ({
   defineQuery: (name: string) => ({ type: "query", name }),
   defineUpdate: (name: string) => ({ type: "update", name }),
   allHandlersFinished: () => true,
+  patched: () => true,
   log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   proxyActivities: () => ({
     createOrder: async () => {

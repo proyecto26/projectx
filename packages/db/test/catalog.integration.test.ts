@@ -272,7 +272,7 @@ describe("catalog seed on an existing database", () => {
   });
 });
 
-describe("ordering products that can't be sold", () => {
+describe("placing orders against the catalog", () => {
   const orders = () =>
     new OrderRepositoryService(client as unknown as PrismaService);
   const orderFor = (referenceId: string, productIds: number[]) =>
@@ -340,6 +340,127 @@ describe("ordering products that can't be sold", () => {
       orderFor("legacy-order", [fixture.legacyIds["TECH-001"]]),
     );
     expect(existing.id).toBe(fixture.orderId);
+  });
+
+  const waitForCheckoutLock = async () => {
+    await expect
+      .poll(
+        async () => {
+          const { rows } = await pool.query(
+            `SELECT EXISTS (
+           SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         ) AS waiting`,
+          );
+          return rows[0].waiting;
+        },
+        { timeout: 3000, interval: 20 },
+      )
+      .toBe(true);
+  };
+
+  it("waits for an invisible insert and closes it without help from the activity", async () => {
+    const referenceId = "worker-lost-after-commit";
+    let inserted!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      inserted = resolve;
+    });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const delayed = client.$extends({
+      query: {
+        order: {
+          async create({ args, query }) {
+            const row = await query(args);
+            inserted();
+            await hold;
+            return row;
+          },
+        },
+      },
+    });
+    const writer = new OrderRepositoryService(
+      delayed as unknown as PrismaService,
+    );
+    const creating = writer.createOrder(
+      fixture.ownerId,
+      orderFor(referenceId, [available]),
+      Date.now() + 5000,
+    );
+    await Promise.race([ready, creating]);
+    const closing = orders().closeUnattachedOrder(
+      fixture.ownerId,
+      referenceId,
+      "Failed",
+    );
+    try {
+      await waitForCheckoutLock();
+      expect(
+        await client.order.findUnique({ where: { referenceId } }),
+      ).toBeNull();
+    } finally {
+      release();
+    }
+    await creating;
+    await expect(closing).resolves.toBe(true);
+    expect(
+      await client.order.findUnique({ where: { referenceId } }),
+    ).toMatchObject({ status: "Failed" });
+  });
+
+  it("checks the deadline after waiting on cleanup and cannot insert a late order", async () => {
+    const referenceId = "expired-setup";
+    const lock = await pool.connect();
+    await lock.query("BEGIN");
+    await lock.query(
+      "SELECT pg_advisory_xact_lock(hashtext('projectx:order'), hashtext($1))",
+      [referenceId],
+    );
+    const result = orders()
+      .createOrder(
+        fixture.ownerId,
+        orderFor(referenceId, [available]),
+        Date.now() - 1,
+      )
+      .catch((error: unknown) => error);
+    try {
+      await waitForCheckoutLock();
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+    }
+    expect(await result).toMatchObject({ message: "Payment setup expired" });
+    expect(
+      await client.order.findUnique({ where: { referenceId } }),
+    ).toBeNull();
+  });
+
+  it("never closes an attached payment as a setup failure or an admin cancellation", async () => {
+    const referenceId = "attached-before-cleanup";
+    const order = await orders().createOrder(
+      fixture.ownerId,
+      orderFor(referenceId, [available]),
+      Date.now() + 5000,
+    );
+    await client.payment.create({
+      data: {
+        orderId: order.id,
+        amount: order.totalPrice,
+        status: "Pending",
+        transactionId: "test",
+        provider: "Stripe",
+      },
+    });
+    for (const status of ["Failed", "Cancelled"] as const) {
+      await expect(
+        orders().closeUnattachedOrder(fixture.ownerId, referenceId, status),
+      ).resolves.toBe(false);
+    }
+    expect(
+      await client.order.findUnique({ where: { referenceId } }),
+    ).toMatchObject({ status: "Pending" });
   });
 
   it("creates an order with available products", async () => {

@@ -481,6 +481,9 @@ importers:
       '@proyecto26/temporal-workflows':
         specifier: workspace:*
         version: link:../../packages/workflows
+      '@temporalio/activity':
+        specifier: 1.25.0
+        version: 1.25.0(long@5.3.2)(protobufjs@8.8.1)
       '@temporalio/client':
         specifier: 1.25.0
         version: 1.25.0(long@5.3.2)(protobufjs@8.8.1)
