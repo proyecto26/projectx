@@ -18,8 +18,6 @@ async function main() {
   class RootModule {}
 
   const app = await bootstrapApp(RootModule);
-  // Always (not only in development): requests and activities drain on SIGTERM
-  app.enableShutdownHooks();
 
   // The restart policy brings back a process whose worker died
   await app.get(IndexingWorkerService).died;

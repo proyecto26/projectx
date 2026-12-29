@@ -9,15 +9,16 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Environment } from "@projectx/models";
 import { Logger, LoggerErrorInterceptor } from "nestjs-pino";
 
+import { HealthController } from "../health/health.controller";
 import { setupAppSecurity } from "../security";
 import { setupAppSwagger } from "../swagger";
 
 const TRUSTED_IPS = ["127.0.0.1"];
 
-type NestFactoryCreate = [
-  module: Type<unknown>,
-  options?: NestApplicationOptions,
-];
+interface BootstrapOptions extends NestApplicationOptions {
+  /** Only services whose requests require a running worker opt in. */
+  worker?: Type<{ getStatus(): string }>;
+}
 
 let logger: Logger;
 
@@ -30,15 +31,18 @@ declare const module: {
 };
 
 export async function bootstrapApp<T extends NestExpressApplication>(
-  ...params: NestFactoryCreate
+  root: Type<unknown>,
+  { worker, ...options }: BootstrapOptions = {},
 ) {
   try {
-    // Enable logging to buffer
-    params[1] = params[1] || {};
-    params[1].bufferLogs = true;
+    const app = await NestFactory.create<T>(root, {
+      ...options,
+      bufferLogs: true,
+      // Refuse new requests, including /health, before workers begin draining.
+      return503OnClosing: true,
+    });
 
-    // Initialize app
-    const app = await NestFactory.create<T>(...params);
+    if (worker) app.get(HealthController).monitorWorker(app.get(worker));
 
     logger = app.get(Logger);
     app.useLogger(logger);
@@ -69,11 +73,8 @@ export async function bootstrapApp<T extends NestExpressApplication>(
     setupAppSecurity(app);
     logger.log("Security is enabled");
 
-    // Local development
-    if (env === Environment.Development) {
-      app.enableShutdownHooks();
-      logger.log("Shutdown hooks are enabled");
-    }
+    // Exit after Nest finishes cleanup, even if the worker also handles SIGTERM.
+    app.enableShutdownHooks([], { useProcessExit: true });
 
     // Register the proxy's IP address (load balancer or reverse proxy)
     app.set("trust proxy", (ip: string) => TRUSTED_IPS.includes(ip));
