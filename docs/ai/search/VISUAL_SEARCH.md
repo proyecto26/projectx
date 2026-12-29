@@ -182,7 +182,7 @@ All return the response of a text search. Its `cursor` goes to `POST /search/pro
 
 A vector is only compared with embeddings of its own profile. Search finds that profile as [the indexer does](SEARCH_WORKFLOWS.md#embedding-profile) and rejects a query vector of another one, which degrades a text or mixed search and answers `503` for an image alone. An ambiguous profile does the same, and `503` for similar products.
 
-Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. Images have no labelled queries yet. So a list without words, by photo or by product, has at most 8 products.
+Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. The [30 photo labels](#staging-photo-baseline) cover known items and alternatives. They do not calibrate a cutoff for absent products. So a list without words, by photo or by product, has at most 8 products.
 
 ### Similar products
 
@@ -404,7 +404,57 @@ node apps/search/quality/report-photos.mjs < photos.jsonl
 node apps/search/quality/measure.mjs --split dev --runs 1 http://search:8084
 ```
 
-Keep semantic search off in production. Step 7.1 still needs a controlled indexing load on the deployment target and the paired q4 and fp32 comparison on 500 fixed images. The eight-result storefront cannot establish top-ten overlap for that comparison.
+#### Staging latency during indexing
+
+On 2026-12-28 I repeated the internal HTTP measurements on the same mobile QA VPS at `ce742d8`. PostgreSQL still had the same 117 linked thumbnails. Search and the text worker each had one CPU and the image worker had two. The previous baseline ran with normal schedules and no requested bulk work.
+
+| Requests during indexing | Count | p50 | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Hybrid text | 94 | 134 ms | 170 ms | 176 ms |
+| Photo | 30 | 16,734 ms | 18,287 ms | 19,065 ms |
+
+All 124 responses were HTTP 200 and none reported degradation. Every photo put its original product first. The text p95 stayed below the 300 ms target. Photo p95 went from 15,905 to 18,287 ms, about 2.4 seconds more. This measures server time before any shopper upload or network overhead.
+
+One client submitted the 30 labelled photos in order, one at a time. A second client ran the 94 positive dev queries in order, with a 100 ms pause between responses. Both started after the first new thumbnail was embedded. The streams overlapped only at the start. Measurements include response body parsing inside the Search container. They exclude a text warm-up and the public gateway, browser and authentication. The baseline used separate streams. This compares two observed workloads and cannot isolate the effect of indexing alone.
+
+Two concurrent clients submitted bulk jobs from the first 40 NV- SKUs in catalog order. Each client reused one unlinked test asset within a single dedicated test source, waiting for `ingestAsset` to finish before the next change. There was no change to a product link. I checked for active bulk workflows before each request. Together they finished 33 ingestions. I deleted the two test assets through the workflow and verified zero active test assets and 117 live embedded assets at the end.
+
+The [timing trace](../../../apps/search/quality/staging-indexing.json) lists completions in milliseconds from the start of the probe. Each request row contains its completion time, duration, in-flight workflows at completion and cumulative completed workflows. Rows follow the same input order as the earlier baseline. For each stream, sort the second column and take the value at one-based rank `ceil(count × p)`.
+
+An earlier pilot stopped when an existing test image changed because my test expected the admission generation to survive publication of changed bytes. I checked the new generation, removed the two pilot assets through `deleteAsset` and restarted with a fresh source. Pilot observations are excluded.
+
+#### Quantized retrieval against the reference
+
+The [fixed manifest](../../../apps/search/quality/retrieval-sample.tsv) contains 500 distinct image digests. Its SHA-256 is `7408b2dd25d65d0ec7fde7cd6c3211063b632f4cc7638f20963fd797c5e4dbeb`. I kept all 117 seed products in catalog order and added 383 thumbnails from [NVIDIA SimReady Assets converted by codepawl](https://huggingface.co/datasets/codepawl/simready-glb/tree/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). I excluded seed URLs, kept the CC-BY-4.0 rows with a simple WebP thumbnail name, sorted by SHA-256 of the UTF-8 asset name and took the first 383. The extra images are distractors in an offline comparison. They have no catalog products or relevance judgments. The original seed credits remain in [catalog.json](../../../packages/db/prisma/catalog/catalog.json).
+
+Both runs use the locked model revision, 768 dimensions, 280 image tokens and the same query prompt. I use exact cosine ranking, breaking ties by manifest order. Each of 500 images searches the other 499. Photo relevance uses the 30 fixed labels with the source removed. Each related SKU earns 1. The 94 positive dev text queries search all 500 images, with gains of 3 for relevant and 1 for related products. Unjudged images have zero gain. I also report overlap on all 110 dev queries, including the 16 with no labelled match, as a separate diagnostic. It does not change the predeclared positive-only comparison. No held-out queries enter this comparison. These scores measure the model alone. The storefront uses product filtering, hybrid ranking for text and an eight-item photo cap.
+
+On 2026-12-28 I ran both profiles locally on CPU using the same pinned image bytes. I split each profile into two independent processes with two inference threads each. Each processed alternating manifest rows. I checked both sets of 610 vectors against the expected profiles and digests. The single-process commands below also load the completed cache. A separate implementation ranked by squared Euclidean distance on unit vectors and reproduced the overlap and nDCG values. The [full result](../../../apps/search/quality/retrieval-results.json) includes hashes of the model locks, labels and manifest.
+
+| Input | Queries for overlap | Mean overlap | p10 | Labelled | q4 nDCG@10 | fp32 nDCG@10 | Difference | Paired 95% interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Image | 500 | 0.8060 | 0.70 | 30 | 0.4861 | 0.4602 | +0.0259 | −0.0342 to +0.0924 |
+| Text | 94 | 0.7479 | 0.60 | 94 | 0.5657 | 0.5868 | −0.0211 | −0.0512 to +0.0092 |
+
+Both mean overlaps missed the target. Image p10 met the threshold and text p10 missed it. The image score was higher with q4 and text was lower. Both absolute differences exceed 0.02. Both intervals include zero, so these data do not establish a direction of change in relevance. Including all 110 dev text queries gives 0.7327 mean overlap and 0.50 p10.
+
+For each modality, the overlap gates are a mean of at least 0.90 and a nearest-rank 10th percentile of at least 0.70. The absolute difference in mean nDCG@10 must be at most 0.02. Intervals use 10,000 paired bootstrap resamples of per-query q4 minus fp32 scores with seed 20261116. The report exits with status 1 if either modality fails a gate. The sample is small and its added images are unjudged, so this cannot estimate relevance on other catalogs.
+
+Run from the repository root with Node 24. Set `MODEL_CACHE_DIR` to a private model directory. Fetch each lock once if absent. The image URLs are public and pinned. Keep the cache outside the checkout. The recorded comparison intentionally returns status 1. A missing file or invalid profile instead throws an error before producing a report. Repeating the same command resumes verified image vectors. The report needs no network or model.
+
+```sh
+pnpm turbo run build --filter=@projectx/embeddings
+MODEL_LOCK=serving pnpm --filter @projectx/embeddings models:fetch
+MODEL_LOCK=reference pnpm --filter @projectx/embeddings models:fetch
+cache=$(mktemp -d)
+node apps/search/quality/measure-retrieval.mjs q4 "$cache"
+node apps/search/quality/measure-retrieval.mjs fp32 "$cache"
+node apps/search/quality/measure-retrieval.mjs report "$cache"
+```
+
+**Production decision for #125**
+
+Keep semantic search disabled in production. The q4 profile failed the fixed retrieval criteria. Preserve the current thresholds and use the same manifest for any future candidate. The fp32 graph is a reference only. The photo latency and the no-match example in [#142](https://github.com/proyecto26/projectx/issues/142) are additional reasons to test with real shopper images before release.
 
 ### 4. Workflows
 
@@ -432,4 +482,4 @@ Keep semantic search off in production. Step 7.1 still needs a controlled indexi
 
 ### 7. KPIs
 
-- [ ] 7.1 KPI runs on the catalog corpus. Text queries are labelled and measured on a laptop ([Search quality](#search-quality)). [Staging baseline](#staging-photo-baseline) covers text and photos. Controlled indexing load and the q4 and fp32 comparison remain open
+- [x] 7.1 Measure [catalog quality](#staging-photo-baseline), [latency during indexing](#staging-latency-during-indexing) and [q4 against fp32](#quantized-retrieval-against-the-reference). The measurements are complete. Production activation is blocked.
