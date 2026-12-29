@@ -4,6 +4,8 @@ import {
   BackgroundVariant,
   type Connection,
   Controls,
+  type Edge,
+  type IsValidConnection,
   MiniMap,
   type OnConnectEnd,
   ReactFlow,
@@ -64,8 +66,8 @@ export function Canvas() {
   const memoEdgeTypes = useMemo(() => edgeTypes, []);
 
   // Connection validation using CONNECTION_RULES
-  const isValidConnection = useCallback(
-    (connection: Connection) => {
+  const isValidConnection = useCallback<IsValidConnection>(
+    (connection) => {
       const { source, target } = connection;
       if (!source || !target || source === target) return false;
 
@@ -247,7 +249,7 @@ export function Canvas() {
         setTimeout(() => {
           useWorkflowStore
             .getState()
-            .setEdges(addEdge(edge, useWorkflowStore.getState().edges));
+            .setEdges(addEdge<Edge>(edge, useWorkflowStore.getState().edges));
         }, 0);
       }
 
