@@ -16,8 +16,8 @@ graph TB
         Product[Product Service]
         Temporal[Temporal Server]
         DB[(PostgreSQL)]
-        Email[Email Service]
-        Payment[Payment Service]
+        Email[Email package]
+        Payment[Payment package]
     end
 
     Web --> Auth
@@ -28,7 +28,7 @@ graph TB
     Product --> DB
     Order --> Temporal
     Order --> Payment
-    Order --> Email
+    Auth --> Temporal
     Auth --> Email
     Payment --> Stripe[Stripe API]
     Email --> Resend[Resend API]
@@ -43,10 +43,10 @@ sequenceDiagram
     participant E as Email Service
     participant O as Order Service
 
-    C->>A: POST /login (email)
+    C->>A: POST /auth/login (email)
     A->>E: Send verification code
     E-->>C: Email with code
-    C->>A: POST /verify-code
+    C->>A: POST /auth/verify-code
     A-->>C: JWT Token
     C->>O: Request with JWT
     Note over O: Validate JWT
@@ -61,41 +61,43 @@ sequenceDiagram
     participant O as Order Service
     participant T as Temporal
     participant S as Stripe
-    participant E as Email Service
 
-    C->>O: Create Order
+    C->>O: POST /order
     O->>T: Start Payment Workflow
     T->>S: Create Payment Intent
     S-->>T: Payment Intent Created
-    T->>C: Return Client Secret
+    T-->>O: Return Client Secret
+    O-->>C: Return Checkout Details
     C->>S: Complete Payment
-    S->>O: Webhook: Payment Success
+    S->>O: POST /order/webhook
     O->>T: Signal Payment Status
-    T->>E: Send Confirmation Email
-    E-->>C: Email Sent
+    T->>O: Record payment and order status
 ```
 
 ## Service Architecture
 
 ### Auth Service (Port 8081)
-- JWT-based authentication
-- User management
-- Session handling
-- Public endpoints:
-  - `/login`: Email-based login
-  - `/verify-code`: Verify login code
-  - `/health`: Service health check
+
+Auth manages user accounts and signs JWTs after a successful code check.
+
+| Public request | Result |
+| --- | --- |
+| `POST /auth/login` | Start email verification |
+| `POST /auth/verify-code` | Verify the login code |
+| `GET /health` | Service health |
 
 ### Order Service (Port 8082)
-- Order management
-- Payment processing
-- Webhook handling
-- Temporal workflow orchestration
-- Public endpoints:
-  - `/health`: Service health check
-- Protected endpoints (require JWT):
-  - `/order`: Create and manage orders
-  - `/order/:referenceId`: Get order status
+
+Order coordinates checkout and payments through Temporal. It accepts signed Stripe events at `POST /order/webhook` and serves a public health check at `GET /health`. Buyer requests require a JWT.
+
+| Buyer request | Result |
+| --- | --- |
+| `POST /order` | Start checkout |
+| `GET /order/history` | Order history |
+| `GET /order/summary/:orderId` | Order summary |
+| `GET /order/status/:referenceId` | Order status |
+| `GET /order/stream/:referenceId` | Order updates |
+| `DELETE /order/:referenceId` | Request cancellation |
 
 ### Product Service (Port 8083)
 
@@ -120,7 +122,7 @@ The template does not track stock counts. If your store needs them, add stock tr
 - `@projectx/db`: Database access and models
 - `@projectx/email`: Email service integration
 - `@projectx/payment`: Payment provider integration
-- `@proyecto26/temporal-workflows`: Temporal workflow definitions
+- `@proyecto26/temporal-workflows` provides the NestJS client and worker integration.
 
 ## Data Flow
 
@@ -129,7 +131,7 @@ flowchart LR
     subgraph User Flow
         Login --> CreateOrder
         CreateOrder --> ProcessPayment
-        ProcessPayment --> SendEmail
+        ProcessPayment --> UpdateOrder
     end
 
     subgraph System Flow
@@ -137,8 +139,9 @@ flowchart LR
         O[Order Service] --> D
         P[Product Service] --> D
         O --> T[Temporal]
-        T --> P[Payment Service]
-        T --> E[Email Service]
+        T --> Stripe[Stripe payment activities]
+        A --> T
+        T --> E[Login email activities]
     end
 ```
 
@@ -205,7 +208,4 @@ Each service requires specific environment variables:
 The auth activity derives the code from the login secret, recipient and Temporal run and activity IDs. Its [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys) uses the same run and activity IDs across attempts. The footer year comes from the initial schedule time to keep the request stable through a year boundary. Rotate the login secret only after pending sends finish.
 
 ## Health Monitoring
-Both services implement health checks that monitor:
-- Database connectivity
-- Memory usage (heap and RSS)
-- External service dependencies 
+Auth, Order and Product expose `GET /health` outside their API prefixes. The shared checks cover PostgreSQL connectivity and process memory. Check [Compose service status](INFRASTRUCTURE.md#commands) separately.

@@ -1,25 +1,50 @@
-# Backend (Turborepo)
+# Run the backend on the host
 
-## Common scripts
+Use Node.js 24.9 or later in the 24.x line and the pnpm version in the root `package.json`. Run commands from the repository root. Follow the [initial setup](../../README.md) to install dependencies and configure the secrets in `.env`.
 
-- Install: `pnpm install`
-- Build all: `pnpm build` (runs `turbo run build`)
-- Dev (per app):
-  - Auth: `pnpm --filter auth dev`
-  - Order: `pnpm --filter order dev`
-  - Product: `pnpm --filter product dev`
-- Lint/format: `pnpm check` (Biome)
+## Configure local addresses
 
-## Prisma
+The sample file uses Compose hostnames. When the applications run on your machine, update these entries in the root `.env`. Keep the port definitions above the entries that reference them.
 
-- Generate: `pnpm --filter @projectx/db run prisma:generate`
-- Migrate (deploy): `pnpm --filter @projectx/db run prisma:migrate`
-- Seed: `pnpm --filter @projectx/db run prisma:seed`
+```dotenv
+POSTGRES_HOST=127.0.0.1
+TEMPORAL_HOST=127.0.0.1:${TEMPORAL_PORT}
+S3_ENDPOINT=http://127.0.0.1:${S3_PORT}
+EMBED_TEXT_URL=http://127.0.0.1:${EMBED_TEXT_PORT}
+EMBED_IMAGE_URL=http://127.0.0.1:${EMBED_IMAGE_PORT}
+```
 
-## Temporal
+Keep the `DATABASE_URL` expression from `.env.example` so it picks up `POSTGRES_HOST`. Restore the container addresses before running the applications in Compose.
 
-- Temporal services are managed via `docker-compose.yml`. Ensure `db`, `temporal`, `temporal-ui`, and `temporal-admin-tools` are running.
+## Prepare a local database
 
-## Debugging
+Use a fresh development database. Start the [dependencies](../architecture/INFRASTRUCTURE.md#services) and wait for the storage and namespace setup jobs to finish successfully.
 
-- Attach to ports: Auth 9229, Order 9230, Product 9231 (see `.vscode/launch.json`).
+```sh
+docker compose up -d db storage storage-setup temporal temporal-create-namespace temporal-ui
+docker compose ps -a
+pnpm build
+pnpm prisma:migrate
+pnpm prisma:seed
+```
+
+Run `pnpm prisma:generate` to regenerate the Prisma client after a schema change.
+
+## Start the applications
+
+`pnpm dev` starts Auth, Order, Product and Web together. Use the individual commands below in separate terminals when you only need part of the stack. Each reads the root `.env`.
+
+| Command | Default address |
+| --- | --- |
+| `pnpm dev:auth` | http://localhost:8081/health |
+| `pnpm dev:order` | http://localhost:8082/health |
+| `pnpm dev:product` | http://localhost:8083/health |
+| `pnpm dev:web` | http://localhost:3000/ |
+
+Start search separately with `pnpm dev:search`. For semantic search, provision the [embedding models](../ai/search/EMBEDDINGS_SERVICE.md) and run `pnpm dev:embed-text` and `pnpm dev:embed-image` in separate terminals.
+
+## Checks and debugging
+
+Run `pnpm lint` to check the workspace, `pnpm lint:fix` to apply Biome fixes and `pnpm test` for the test suites.
+
+When the APIs run in Compose, the [VS Code launch configurations](../../.vscode/launch.json) attach to Auth on 9229, Order on 9230 and Product on 9231.

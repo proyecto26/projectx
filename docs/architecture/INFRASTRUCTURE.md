@@ -3,18 +3,28 @@
 ## Docker Environment
 
 ### Services
-- **Apps**: `auth`, `order`, `product`, `web`
-- **Infrastructure**:
-  - `db`: PostgreSQL 17 + PostGIS 3.6 + pgvector, built from `docker/postgres/Dockerfile`
-  - `storage`: S3-compatible object store (RustFS) for product images and 3D assets; `storage-setup` creates the bucket (public `assets/`, private `staging/` and `query/` with expiry rules) and exits
-  - `temporal`: Workflow Engine
-  - `elasticsearch`: Search attributes support
-  - `maildev`: Local email testing
+The root [Compose file](../../docker-compose.yml) runs the backend. Run the storefront separately on the host with `pnpm dev:web`.
+
+| Services | Role |
+| --- | --- |
+| `auth`, `order`, `product`, `search` | HTTP APIs on ports 8081 through 8084 by default |
+| `db` | PostgreSQL 17 with PostGIS and pgvector, built from [docker/postgres/Dockerfile](../../docker/postgres/Dockerfile) |
+| `storage`, `storage-setup` | RustFS and the one-time bucket setup for public assets and private uploads |
+| `temporal`, `temporal-ui`, `elasticsearch` | Workflow server, web UI and Temporal visibility |
+| `temporal-admin-tools`, `temporal-create-namespace` | Initialize Temporal storage, namespace and search attributes, then exit |
+| `builder` | Install dependencies, build workspace packages, migrate and seed the database, then exit |
+| `model-fetch`, `embed-text`, `embed-image` | Fetch model files once and serve text and image embeddings on the internal network |
+| `ngrok-order` | Optional tunnel for the Order API |
 
 ### Commands
-- **Start All**: `docker compose up -d`
-- **Rebuild**: `docker compose up -d --build`
-- **Logs**: `docker compose logs -f [service_name]`
+
+```sh
+docker compose up -d
+docker compose ps -a
+docker compose logs -f order
+```
+
+Run `docker compose up -d --build` after changing an image. For a host development setup, start [only the dependencies](../backend/README.md#prepare-a-local-database).
 
 ### Upgrading an existing checkout to pgvector and storage
 The data volume is kept (same Postgres major), but three steps are needed:
@@ -40,8 +50,8 @@ Located in `deployment/scripts/temporal/`:
 - **Environment**: `.env` file at root drives all service config.
 
 ## Best Practices
-- **Persistence**: Database volumes are persistent. Use `docker compose down -v` to reset.
-- **Health Checks**: All services implement Docker health checks. Dependent services wait for `service_healthy` condition.
+- **Persistence**: Database volumes are persistent. Use `docker compose down` to keep local data. Adding `-v` deletes the volumes.
+- **Health Checks**: Compose waits for healthy dependencies where configured. A setup job should exit with code 0.
 - **Restart Policy**: `on-failure` or `unless-stopped` recommended for stability.
 
 ## Visitor limits
