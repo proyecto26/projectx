@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { PlopTypes } from "@turbo/gen";
@@ -5,7 +6,7 @@ import type { PlopTypes } from "@turbo/gen";
 // Helper to find next available port
 function getNextAvailablePort(basePath: string): number {
   const appsDir = path.join(basePath, "apps");
-  const existingPorts = [8081, 8082, 8083]; // auth, order, product defaults
+  const existingPorts = [8086]; // The search and embedding services use 8084–8086.
 
   if (fs.existsSync(appsDir)) {
     const apps = fs.readdirSync(appsDir, { withFileTypes: true });
@@ -43,25 +44,105 @@ function getNextAvailablePort(basePath: string): number {
   return maxPort + 1;
 }
 
-// Helper to get next debug port
-function getNextDebugPort(basePath: string): number {
-  const baseDebugPort = 9229; // auth uses 9229, order 9230, product 9231
-  const appsDir = path.join(basePath, "apps");
-  let maxDebugPort = baseDebugPort - 1;
+// A cleanup can reduce the number of apps without freeing Search's debug port.
+function getNextDebugPort(root: string) {
+  const compose = fs.readFileSync(
+    path.join(root, "docker-compose.yml"),
+    "utf8",
+  );
+  const ports = Array.from(compose.matchAll(/:(9\d{3})"/g), ([, port]) =>
+    Number(port),
+  );
+  return Math.max(9233, ...ports) + 1;
+}
 
-  if (fs.existsSync(appsDir)) {
-    const apps = fs.readdirSync(appsDir, { withFileTypes: true });
-    maxDebugPort =
-      baseDebugPort + apps.filter((a) => a.isDirectory()).length - 1;
-  }
+function formatGenerated(root: string, ...files: string[]) {
+  execFileSync(
+    process.execPath,
+    [
+      path.join(root, "node_modules/@biomejs/biome/bin/biome"),
+      "check",
+      "--write",
+      ...files,
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  return "Checked the generated files with Biome";
+}
 
-  return maxDebugPort + 1;
+function serviceSetup(
+  root: string,
+  debugPort: number,
+  temporal: boolean,
+): PlopTypes.ActionType[] {
+  return [
+    {
+      type: "modify",
+      path: "package.json",
+      transform: (content: string, ans: Record<string, unknown>) => {
+        const pkg = JSON.parse(content);
+        const service = ans.serviceName as string;
+        for (const script of ["build", "dev"])
+          pkg.scripts[`${script}:${service}`] =
+            `turbo run ${script} --filter=${service}`;
+        pkg.scripts = Object.fromEntries(
+          Object.entries(pkg.scripts).sort(([a], [b]) => a.localeCompare(b)),
+        );
+        return `${JSON.stringify(pkg, null, 2)}\n`;
+      },
+    } as PlopTypes.ActionType,
+    {
+      type: "modify",
+      path: "docker-compose.yml",
+      transform: (content: string, ans: Record<string, unknown>) => {
+        const service = ans.serviceName as string;
+        const port = `${service.toUpperCase().replace(/-/g, "_")}_PORT`;
+        const mapping = `\${${port}:-${ans.port}}`;
+        const block = `
+  ${service}:
+    <<: *service-common
+    init: true
+    depends_on:
+      builder:
+        condition: service_completed_successfully${temporal ? "\n      temporal:\n        condition: service_healthy" : ""}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        cd /app/apps/${service} && \\
+        exec pnpm start:debug
+    ports:
+      - "${mapping}:${mapping}"
+      - "${debugPort}:${debugPort}"
+`;
+        const build = /^( +pnpm turbo run build [^&\n]+?)( +&&)/m;
+        const modules = /^( +)# Packages node_modules/gm;
+        if (
+          !build.test(content) ||
+          !content.includes("# Packages node_modules") ||
+          !content.includes("\nnetworks:")
+        )
+          throw new Error(
+            "Cannot locate the Compose builder, module volumes or services",
+          );
+        return content
+          .replace(build, `$1 --filter=${service}^...$2`)
+          .replace(
+            modules,
+            `$1- /app/apps/${service}/node_modules\n$1# Packages node_modules`,
+          )
+          .replace("\nnetworks:", `${block}\nnetworks:`);
+      },
+    } as PlopTypes.ActionType,
+    (answers) => formatGenerated(root, `apps/${answers?.serviceName}`),
+  ];
 }
 
 export default function generator(plop: PlopTypes.NodePlopAPI): void {
   // Get the root path
   const rootPath = plop.getDestBasePath();
 
+  plop.setHelper("json", (value: string) => JSON.stringify(value));
   // Custom helpers
   plop.setHelper("upperSnakeCase", (text: string) => {
     return text
@@ -101,7 +182,7 @@ export default function generator(plop: PlopTypes.NodePlopAPI): void {
         message: "What port should the service run on?",
         default: () => getNextAvailablePort(rootPath).toString(),
         validate: (input: string) => {
-          const port = Number.parseInt(input, 10);
+          const port = /^\d+$/.test(input) ? Number(input) : Number.NaN;
           if (Number.isNaN(port) || port < 1 || port > 65535) {
             return "Port must be a valid number between 1 and 65535";
           }
@@ -226,109 +307,7 @@ export default function generator(plop: PlopTypes.NodePlopAPI): void {
         },
       ];
 
-      // Phase 3: Add automation actions
-      actions.push(
-        // Update root package.json
-        {
-          type: "modify",
-          path: "package.json",
-          transform: (content: string, ans: Record<string, unknown>) => {
-            const pkg = JSON.parse(content);
-            const svcName = ans.serviceName as string;
-
-            // Add dev script
-            pkg.scripts[`dev:${svcName}`] = `turbo run dev --filter=${svcName}`;
-            // Add build script
-            pkg.scripts[`build:${svcName}`] =
-              `turbo run build --filter=${svcName}`;
-
-            // Sort scripts alphabetically for consistency
-            const sortedScripts: Record<string, string> = {};
-            for (const key of Object.keys(pkg.scripts).sort()) {
-              sortedScripts[key] = pkg.scripts[key];
-            }
-            pkg.scripts = sortedScripts;
-
-            return JSON.stringify(pkg, null, 2);
-          },
-        } as PlopTypes.ActionType,
-        // Update docker-compose.yml
-        {
-          type: "modify",
-          path: "docker-compose.yml",
-          transform: (content: string, ans: Record<string, unknown>) => {
-            const svcName = ans.serviceName as string;
-            const svcPort = ans.port as string;
-            const upperName = svcName.toUpperCase().replace(/-/g, "_");
-
-            // Find the position to insert (before ngrok-order or at end of services)
-            const insertMarker = "  ngrok-order:";
-            const serviceBlock = `
-  ${svcName}:
-    <<: *service-common
-    container_name: ${svcName}
-    init: true
-    depends_on:
-      builder:
-        condition: service_completed_successfully
-    command:
-      - /bin/sh
-      - -c
-      - |
-        cd /app/apps/${svcName} && \\
-        exec pnpm start:debug
-    ports:
-      - "\${${upperName}_PORT:-${svcPort}}:\${${upperName}_PORT:-${svcPort}}"
-      - "${debugPort}:${debugPort}"
-
-`;
-            if (content.includes(insertMarker)) {
-              return content.replace(insertMarker, serviceBlock + insertMarker);
-            }
-            // Fallback: append before networks section
-            return content.replace(/\nnetworks:/, `${serviceBlock}\nnetworks:`);
-          },
-        } as PlopTypes.ActionType,
-        // Update x-service-common volumes to include new service node_modules
-        {
-          type: "modify",
-          path: "docker-compose.yml",
-          transform: (content: string, ans: Record<string, unknown>) => {
-            const svcName = ans.serviceName as string;
-            const nodeModulesLine = `    - /app/apps/${svcName}/node_modules`;
-
-            // Find the Apps node_modules section and add after the last app
-            const appsNodeModulesPattern =
-              /( {4}- \/app\/apps\/\w+\/node_modules\n)( {4}# Packages node_modules)/;
-            if (appsNodeModulesPattern.test(content)) {
-              return content.replace(
-                appsNodeModulesPattern,
-                `$1${nodeModulesLine}\n$2`,
-              );
-            }
-            return content;
-          },
-        } as PlopTypes.ActionType,
-        // Update builder command to include new service
-        {
-          type: "modify",
-          path: "docker-compose.yml",
-          transform: (content: string, ans: Record<string, unknown>) => {
-            const svcName = ans.serviceName as string;
-
-            // Add filter for new service in builder turbo command
-            const builderPattern =
-              /(pnpm turbo run build --filter=auth\^\.\.\. --filter=order\^\.\.\. --filter=product\^\.\.\.)( &&)/;
-            if (builderPattern.test(content)) {
-              return content.replace(
-                builderPattern,
-                `$1 --filter=${svcName}^...$2`,
-              );
-            }
-            return content;
-          },
-        } as PlopTypes.ActionType,
-      );
+      actions.push(...serviceSetup(rootPath, debugPort, false));
 
       // Final message
       actions.push({
@@ -382,7 +361,7 @@ Swagger docs: http://localhost:{{port}}/{{serviceName}}/docs
         message: "What port should the service run on?",
         default: () => getNextAvailablePort(rootPath).toString(),
         validate: (input: string) => {
-          const port = Number.parseInt(input, 10);
+          const port = /^\d+$/.test(input) ? Number(input) : Number.NaN;
           if (Number.isNaN(port) || port < 1 || port > 65535) {
             return "Port must be a valid number between 1 and 65535";
           }
@@ -566,98 +545,7 @@ Swagger docs: http://localhost:{{port}}/{{serviceName}}/docs
         },
       ];
 
-      // Phase 3: Add automation actions (same as basic service)
-      actions.push(
-        {
-          type: "modify",
-          path: "package.json",
-          transform: (content: string, ans: Record<string, unknown>) => {
-            const pkg = JSON.parse(content);
-            const svcName = ans.serviceName as string;
-
-            pkg.scripts[`dev:${svcName}`] = `turbo run dev --filter=${svcName}`;
-            pkg.scripts[`build:${svcName}`] =
-              `turbo run build --filter=${svcName}`;
-
-            const sortedScripts: Record<string, string> = {};
-            for (const key of Object.keys(pkg.scripts).sort()) {
-              sortedScripts[key] = pkg.scripts[key];
-            }
-            pkg.scripts = sortedScripts;
-
-            return JSON.stringify(pkg, null, 2);
-          },
-        } as PlopTypes.ActionType,
-        {
-          type: "modify",
-          path: "docker-compose.yml",
-          transform: (content: string, ans: Record<string, unknown>) => {
-            const svcName = ans.serviceName as string;
-            const svcPort = ans.port as string;
-            const upperName = svcName.toUpperCase().replace(/-/g, "_");
-
-            const insertMarker = "  ngrok-order:";
-            const serviceBlock = `
-  ${svcName}:
-    <<: *service-common
-    container_name: ${svcName}
-    init: true
-    depends_on:
-      builder:
-        condition: service_completed_successfully
-    command:
-      - /bin/sh
-      - -c
-      - |
-        cd /app/apps/${svcName} && \\
-        exec pnpm start:debug
-    ports:
-      - "\${${upperName}_PORT:-${svcPort}}:\${${upperName}_PORT:-${svcPort}}"
-      - "${debugPort}:${debugPort}"
-
-`;
-            if (content.includes(insertMarker)) {
-              return content.replace(insertMarker, serviceBlock + insertMarker);
-            }
-            return content.replace(/\nnetworks:/, `${serviceBlock}\nnetworks:`);
-          },
-        } as PlopTypes.ActionType,
-        {
-          type: "modify",
-          path: "docker-compose.yml",
-          transform: (content: string, ans: Record<string, unknown>) => {
-            const svcName = ans.serviceName as string;
-            const nodeModulesLine = `    - /app/apps/${svcName}/node_modules`;
-
-            const appsNodeModulesPattern =
-              /( {4}- \/app\/apps\/\w+\/node_modules\n)( {4}# Packages node_modules)/;
-            if (appsNodeModulesPattern.test(content)) {
-              return content.replace(
-                appsNodeModulesPattern,
-                `$1${nodeModulesLine}\n$2`,
-              );
-            }
-            return content;
-          },
-        } as PlopTypes.ActionType,
-        {
-          type: "modify",
-          path: "docker-compose.yml",
-          transform: (content: string, ans: Record<string, unknown>) => {
-            const svcName = ans.serviceName as string;
-
-            const builderPattern =
-              /(pnpm turbo run build --filter=auth\^\.\.\. --filter=order\^\.\.\. --filter=product\^\.\.\.[^&]*)( &&)/;
-            if (builderPattern.test(content)) {
-              return content.replace(
-                builderPattern,
-                `$1 --filter=${svcName}^...$2`,
-              );
-            }
-            return content;
-          },
-        } as PlopTypes.ActionType,
-      );
+      actions.push(...serviceSetup(rootPath, debugPort, true));
 
       // Final message
       actions.push({
@@ -694,7 +582,7 @@ Initial Workflow: {{workflowName}}{{pascalCase serviceName}}Workflow
         type: "list",
         name: "serviceName",
         message: "Which service should the workflow be added to?",
-        choices: () => {
+        choices: (() => {
           const appsDir = path.join(rootPath, "apps");
           if (!fs.existsSync(appsDir)) return [];
 
@@ -710,8 +598,8 @@ Initial Workflow: {{workflowName}}{{pascalCase serviceName}}Workflow
               );
               return fs.existsSync(temporalConfig);
             })
-            .map((dirent) => dirent.name);
-        },
+            .map((dirent) => ({ name: dirent.name, value: dirent.name }));
+        })(),
       },
       {
         type: "input",
@@ -751,6 +639,14 @@ Initial Workflow: {{workflowName}}{{pascalCase serviceName}}Workflow
           if (content.includes(exportLine)) return content;
           return `${content.trim()}\n${exportLine}\n`;
         },
+      },
+      (answers) => {
+        const folder = `apps/${answers?.serviceName}/src/workflows`;
+        return formatGenerated(
+          rootPath,
+          `${folder}/${answers?.workflowName}.workflow.ts`,
+          `${folder}/index.ts`,
+        );
       },
     ],
   });

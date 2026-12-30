@@ -48,6 +48,8 @@ jobs:
         run: node --test --test-concurrency=1 apps/web/product-search.test.mjs apps/web/photo-search.test.mjs apps/web/mobile-search.test.mjs apps/web/session-recovery.test.mjs
       - name: Check the published packages
         run: pnpm check:packages
+      - name: Build a renamed workspace and generated services
+        run: bash .github/scripts/check-cli.sh
 
   database:
     runs-on: ubuntu-latest

@@ -16,6 +16,9 @@ interface GenerateOptions {
   withEmail?: boolean;
   withPayment?: boolean;
   service?: string;
+  description?: string;
+  workflow?: string;
+  yes?: boolean;
 }
 
 export async function generateCommand(
@@ -33,6 +36,17 @@ export async function generateCommand(
     process.exit(1);
   }
 
+  if (
+    options.yes &&
+    (!inputType ||
+      !options.name ||
+      (inputType === "workflow" && !options.service))
+  ) {
+    console.error(
+      "--yes requires a generator type and --name. For workflow also supply --service.",
+    );
+    process.exit(1);
+  }
   // If type not provided, ask for it
   let generatorType = inputType;
   if (!generatorType) {
@@ -65,6 +79,23 @@ export async function generateCommand(
     generatorType = selectedType;
   }
 
+  if (
+    options.name &&
+    !(
+      generatorType === "workflow" ? /^[a-z][a-zA-Z0-9]*$/ : /^[a-z][a-z0-9-]*$/
+    ).test(options.name)
+  ) {
+    console.error("Use a lowercase service name or a camelCase workflow name.");
+    process.exit(1);
+  }
+  if (
+    options.workflow !== undefined &&
+    !/^[a-z][a-zA-Z0-9]*$/.test(options.workflow)
+  ) {
+    console.error("The initial workflow name must be camelCase.");
+    process.exit(1);
+  }
+
   switch (generatorType) {
     case "service":
       await generateService(projectRoot, options, false);
@@ -82,6 +113,18 @@ export async function generateCommand(
       );
       process.exit(1);
   }
+}
+
+async function runGenerator(
+  root: string,
+  generator: string,
+  answers: string[],
+) {
+  await execa("turbo", ["gen", generator, "--args", ...answers], {
+    cwd: root,
+    stdin: "ignore",
+    preferLocal: true,
+  });
 }
 
 async function generateService(
@@ -121,8 +164,22 @@ async function generateService(
     serviceName = kebabCase(nameInput);
   }
 
-  // Get port
-  let port = options.port;
+  if (serviceExists(projectRoot, serviceName)) {
+    console.error(`Service "${serviceName}" already exists`);
+    process.exit(1);
+  }
+  if (
+    options.port !== undefined &&
+    (!/^\d+$/.test(options.port) ||
+      Number(options.port) < 1 ||
+      Number(options.port) > 65535)
+  ) {
+    console.error("Port must be an integer from 1 to 65535.");
+    process.exit(1);
+  }
+  let port =
+    options.port ??
+    (options.yes ? String(getNextAvailablePort(projectRoot)) : undefined);
   if (!port) {
     const suggestedPort = getNextAvailablePort(projectRoot);
     const portInput = await prompts.text({
@@ -130,7 +187,8 @@ async function generateService(
       placeholder: suggestedPort.toString(),
       defaultValue: suggestedPort.toString(),
       validate: (value) => {
-        const p = Number.parseInt(value, 10);
+        if (!value) return undefined;
+        const p = /^\d+$/.test(value) ? Number(value) : Number.NaN;
         if (Number.isNaN(p) || p < 1 || p > 65535) {
           return "Port must be a valid number between 1 and 65535";
         }
@@ -143,15 +201,20 @@ async function generateService(
       process.exit(0);
     }
 
-    port = portInput;
+    port = portInput || String(suggestedPort);
   }
 
   // Get description
-  const descriptionInput = await prompts.text({
-    message: "Service description:",
-    placeholder: `${serviceName.charAt(0).toUpperCase() + serviceName.slice(1)} microservice`,
-    defaultValue: `${serviceName.charAt(0).toUpperCase() + serviceName.slice(1)} microservice${withTemporal ? " with Temporal workflows" : ""}`,
-  });
+  const description = `${serviceName.charAt(0).toUpperCase() + serviceName.slice(1)} microservice${withTemporal ? " with Temporal workflows" : ""}`;
+  const descriptionInput =
+    options.description ??
+    (options.yes
+      ? description
+      : await prompts.text({
+          message: "Service description:",
+          placeholder: description,
+          defaultValue: description,
+        }));
 
   if (prompts.isCancel(descriptionInput)) {
     console.log(chalk.yellow("\nOperation cancelled."));
@@ -162,7 +225,10 @@ async function generateService(
   let includeEmail = options.withEmail;
   let includePayment = options.withPayment;
 
-  if (includeEmail === undefined || includePayment === undefined) {
+  if (
+    !options.yes &&
+    (includeEmail === undefined || includePayment === undefined)
+  ) {
     const modules = await prompts.multiselect({
       message: "Include optional modules:",
       options: [
@@ -178,6 +244,10 @@ async function generateService(
         },
       ],
       required: false,
+      initialValues: [
+        ...(includeEmail ? ["email"] : []),
+        ...(includePayment ? ["payment"] : []),
+      ],
     });
 
     if (prompts.isCancel(modules)) {
@@ -190,14 +260,14 @@ async function generateService(
   }
 
   // For Temporal services, get workflow name
-  let workflowName = "process";
-  if (withTemporal) {
+  let workflowName = options.workflow ?? "process";
+  if (withTemporal && !options.workflow && !options.yes) {
     const workflowInput = await prompts.text({
       message: "Initial workflow name (camelCase):",
       placeholder: "process",
       defaultValue: "process",
       validate: (value) => {
-        if (!value || value.trim() === "") return "Workflow name is required";
+        if (!value) return undefined;
         if (!/^[a-z][a-zA-Z0-9]*$/.test(value)) {
           return "Must be camelCase (e.g., processOrder, handlePayment)";
         }
@@ -210,7 +280,7 @@ async function generateService(
       process.exit(0);
     }
 
-    workflowName = workflowInput;
+    workflowName = workflowInput || "process";
   }
 
   // Confirmation
@@ -226,9 +296,11 @@ async function generateService(
     `  Payment Module: ${chalk.green(includePayment ? "Yes" : "No")}`,
   );
 
-  const confirm = await prompts.confirm({
-    message: "Generate service with these settings?",
-  });
+  const confirm =
+    options.yes ||
+    (await prompts.confirm({
+      message: "Generate service with these settings?",
+    }));
 
   if (prompts.isCancel(confirm) || !confirm) {
     console.log(chalk.yellow("\nOperation cancelled."));
@@ -243,48 +315,15 @@ async function generateService(
       ? "nestjs-temporal-service"
       : "nestjs-service";
 
-    // Build arguments for turbo gen
-    // Args are passed positionally in order of prompts (plop bypass feature)
-    // Order for nestjs-service: serviceName, port, description, includeEmail, includePayment
-    // Order for nestjs-temporal-service: serviceName, port, description, workflowName, includeEmail, includePayment
-    const args = ["gen", generatorName];
-
-    if (withTemporal) {
-      // nestjs-temporal-service prompt order: serviceName, port, description, workflowName, includeEmail, includePayment
-      args.push(
-        "--args",
-        serviceName,
-        "--args",
-        port,
-        "--args",
-        descriptionInput,
-        "--args",
-        workflowName,
-        "--args",
-        includeEmail ? "yes" : "no",
-        "--args",
-        includePayment ? "yes" : "no",
-      );
-    } else {
-      // nestjs-service prompt order: serviceName, port, description, includeEmail, includePayment
-      args.push(
-        "--args",
-        serviceName,
-        "--args",
-        port,
-        "--args",
-        descriptionInput,
-        "--args",
-        includeEmail ? "yes" : "no",
-        "--args",
-        includePayment ? "yes" : "no",
-      );
-    }
-
-    await execa("turbo", args, {
-      cwd: projectRoot,
-      stdio: "pipe",
-    });
+    // Plop takes one answer for each prompt, in declaration order.
+    await runGenerator(projectRoot, generatorName, [
+      serviceName,
+      port,
+      descriptionInput,
+      ...(withTemporal ? [workflowName] : []),
+      includeEmail ? "yes" : "no",
+      includePayment ? "yes" : "no",
+    ]);
 
     spinner.succeed("Service files generated successfully!");
 
@@ -359,6 +398,11 @@ async function generateWorkflow(
     serviceName = serviceInput;
   }
 
+  if (!temporalServices.includes(serviceName)) {
+    console.error(`No Temporal service named "${serviceName}"`);
+    process.exit(1);
+  }
+
   // Get workflow name
   let workflowName = options.name;
   if (!workflowName) {
@@ -383,11 +427,16 @@ async function generateWorkflow(
   }
 
   // Get description
-  const descriptionInput = await prompts.text({
-    message: "Workflow description:",
-    placeholder: `Handles ${workflowName} process`,
-    defaultValue: `Handles ${workflowName} process`,
-  });
+  const description = `Handles ${workflowName} process`;
+  const descriptionInput =
+    options.description ??
+    (options.yes
+      ? description
+      : await prompts.text({
+          message: "Workflow description:",
+          placeholder: description,
+          defaultValue: description,
+        }));
 
   if (prompts.isCancel(descriptionInput)) {
     console.log(chalk.yellow("\nOperation cancelled."));
@@ -397,25 +446,11 @@ async function generateWorkflow(
   const spinner = ora("Generating workflow...").start();
 
   try {
-    // Args are passed positionally in order of prompts (plop bypass feature)
-    // Order for workflow: serviceName, workflowName, workflowDescription
-    await execa(
-      "turbo",
-      [
-        "gen",
-        "workflow",
-        "--args",
-        serviceName,
-        "--args",
-        workflowName,
-        "--args",
-        descriptionInput,
-      ],
-      {
-        cwd: projectRoot,
-        stdio: "pipe",
-      },
-    );
+    await runGenerator(projectRoot, "workflow", [
+      serviceName,
+      workflowName,
+      descriptionInput,
+    ]);
 
     spinner.succeed("Workflow generated successfully!");
 

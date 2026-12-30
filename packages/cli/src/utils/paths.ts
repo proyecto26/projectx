@@ -90,7 +90,7 @@ export function getTemporalServices(projectRoot: string): string[] {
  */
 export function getNextAvailablePort(projectRoot: string): number {
   const appsDir = getAppsDir(projectRoot);
-  const defaultPorts = [8081, 8082, 8083]; // auth, order, product
+  const defaultPorts = [8086]; // Search and embeddings use 8084–8086.
 
   if (!fs.existsSync(appsDir)) {
     return Math.max(...defaultPorts) + 1;

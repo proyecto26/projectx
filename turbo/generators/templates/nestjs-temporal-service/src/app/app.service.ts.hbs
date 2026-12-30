@@ -1,8 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { HttpException, HttpStatus, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ClientService } from "@proyecto26/temporal-workflows";
 import { WorkflowExecutionAlreadyStartedError } from "@temporalio/common";
-import { v4 as uuidv4 } from "uuid";
 
 import { {{workflowName}}{{pascalCase serviceName}}Workflow } from "../workflows";
 
@@ -38,7 +38,7 @@ export class AppService {
   }
 
   async start{{pascalCase workflowName}}Workflow(data: Record<string, unknown>) {
-    const workflowId = `{{workflowName}}-${uuidv4()}`;
+    const workflowId = `{{workflowName}}-${randomUUID()}`;
     this.logger.log(`Starting {{workflowName}} workflow: ${workflowId}`);
 
     try {

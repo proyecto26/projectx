@@ -299,6 +299,17 @@ This allows you to:
 - **Clean up example services**: Remove auth, order, product services to start fresh
 - **Update Docker configuration**: Adjust docker-compose.yml for your project name
 
+With `--yes`, supply a workspace name to skip the questions and update the Compose defaults. Keep a copy of any custom files before opting into `--cleanup`. It deletes the three sample services and their staging files. The storefront still needs API endpoints to replace those services. Existing local `.env` files stay untouched.
+
+```bash
+pnpm cli init --name lunar-shop --yes
+pnpm cli generate service --name parcels --port 8249 --yes
+pnpm cli generate temporal-service --name dispatch --port 8250 --workflow sendParcel --yes
+pnpm cli generate workflow --service dispatch --name trackParcel --yes
+pnpm install
+pnpm turbo run build lint test --filter=parcels --filter=dispatch
+```
+
 ### Example Workflow
 
 ```bash

@@ -8,11 +8,11 @@ import { EmailService } from "@projectx/email";
 export class ActivitiesService {
   readonly logger = new Logger(ActivitiesService.name);
 
-  constructor(
 {{#if includeEmail}}
+  constructor(
     @Inject(EmailService) private readonly emailService: EmailService,
-{{/if}}
   ) {}
+{{/if}}
 
   /**
    * Example activity for the {{workflowName}} workflow.

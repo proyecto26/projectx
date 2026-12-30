@@ -1,7 +1,7 @@
 {
   "name": "{{serviceName}}",
   "version": "0.0.1",
-  "description": "{{description}}",
+  "description": {{{json description}}},
   "author": "",
   "private": true,
   "license": "UNLICENSED",
@@ -9,6 +9,7 @@
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
+    "dev": "nest start --watch --exec \"node -r dotenv-mono/load\"",
     "start:dev": "nest start --watch --exec \"node --watch\"",
     "start:debug": "nest start --watch --exec \"node --watch --inspect=0.0.0.0:{{debugPort}}\"",
     "start:prod": "node dist/main",
@@ -36,6 +37,7 @@
 {{/if}}
     "class-transformer": "0.5.1",
     "class-validator": "0.14.3",
+    "dotenv-mono": "^1.5.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
   },
