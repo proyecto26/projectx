@@ -18,7 +18,9 @@ export class AppService {
    */
   async getProducts(): Promise<ProductDto[]> {
     this.logger.log("getProducts() - retrieving all products");
-    return await this.productRepository.findProducts();
+    return await this.productRepository.findProducts({
+      where: { status: "Available" },
+    });
   }
 
   /**
@@ -55,7 +57,7 @@ export class AppService {
   async getProductById(id: number): Promise<ProductDto | null> {
     this.logger.log(`getProductById(${id})`);
     const product = await this.productRepository.findProductById(id);
-    if (!product) return null;
+    if (!product || product.status !== "Available") return null;
     return plainToInstance(ProductDto, product, {
       excludeExtraneousValues: true,
       enableImplicitConversion: true,

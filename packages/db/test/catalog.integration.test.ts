@@ -309,6 +309,34 @@ describe("catalog seed on an existing database", () => {
     );
   });
 
+  it("keeps local edits and visibility through a catalog refresh", async () => {
+    const sku = catalog[0].sku;
+    const product = await client.product.findUniqueOrThrow({ where: { sku } });
+    try {
+      await client.product.update({
+        where: { sku },
+        data: {
+          name: "Store edition",
+          managedByStore: true,
+          status: "Unavailable",
+          estimatedPrice: 18.42,
+        },
+      });
+      await seedCatalog(client, fixture.ownerId, catalog);
+      const edited = await client.product.findUniqueOrThrow({ where: { sku } });
+      expect(edited.name).toEqual("Store edition");
+      expect(edited.status).toEqual("Unavailable");
+      expect(edited.estimatedPrice.toNumber()).toEqual(18.42);
+      expect(edited.id).toEqual(product.id);
+    } finally {
+      await client.product.update({
+        where: { sku },
+        data: { managedByStore: false },
+      });
+      await seedCatalog(client, fixture.ownerId, catalog);
+    }
+  });
+
   it("applies catalog changes on the next run", async () => {
     const [first, ...rest] = catalog;
     const renamed = { ...first, name: `${first.name} (edited)` };

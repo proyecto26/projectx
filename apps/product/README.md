@@ -24,3 +24,19 @@ The [MCP setup](../../README.md#product-catalog-mcp-server-) covers Streamable H
 pnpm build:product
 pnpm --filter product test --runInBand
 ```
+
+## Manage the catalog
+
+Sign in as a store administrator. The endpoints under `/product/admin/products` require a bearer token. The API checks membership on every request.
+
+| Method and suffix | Result |
+| --- | --- |
+| GET | Search names, SKUs and categories with `search`. Filter by `status`. Pages start at 1 and contain up to 20 entries. |
+| GET `/:id` | Load a product, including hidden entries. |
+| POST | Create a product. The service assigns the SKU and creator. |
+| PUT `/:id` | Replace the editable fields while preserving attribution, files and the SKU. |
+| PATCH `/:id/status` | Change only `status`. |
+
+POST and PUT accept `name`, `description`, `category`, `estimatedPrice` (USD with up to two decimal places), `status` and `imageUrl`. Set `imageUrl` to an empty string for no photo, or use a hosted HTTPS image on the configured `S3_PUBLIC_URL` origin, Hugging Face, Unsplash or GitHub's content host. Configure the same public bucket on Product and Web. The editor stores a URL. Image ingestion runs separately and still requires the source to be allowed by the search worker.
+
+Only `Available` products appear in the public catalog. Use `Unavailable` to pause sales or `Discontinued` to retire a listing. Both preserve order history and the price paid. An edit marks the product as store-managed so refreshing the sample catalog leaves that product alone.

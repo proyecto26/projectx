@@ -71,6 +71,30 @@ export class ProductRepositoryService {
     });
   }
 
+  async catalogPage(page: number, search?: string, status?: ProductStatus) {
+    const where: Prisma.ProductWhereInput = {
+      status,
+      ...(search && {
+        OR: [
+          { name: { contains: search, mode: "insensitive" } },
+          { sku: { contains: search, mode: "insensitive" } },
+          { category: { contains: search, mode: "insensitive" } },
+        ],
+      }),
+    };
+    const limit = 20;
+    const [products, total] = await this.prisma.$transaction([
+      this.prisma.product.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: { id: "desc" },
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+    return { products, total, limit };
+  }
+
   async findCategories(): Promise<string[]> {
     this.logger.verbose("findCategories() - retrieving distinct categories");
     const results = await this.prisma.product.findMany({
