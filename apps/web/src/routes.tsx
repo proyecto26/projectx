@@ -52,6 +52,7 @@ export default [
     ...prefix("admin", [
       route("/", "./routes/admin/index.tsx"),
       route("orders", "./routes/admin/orders.tsx"),
+      route("products", "./routes/admin/products.tsx"),
     ]),
   ]),
 ] satisfies RouteConfig;
