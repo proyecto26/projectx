@@ -53,14 +53,29 @@ export class SearchSessionService {
   }
 
   /** Null once it expired, whether or not the row is still there */
-  async find(id: string): Promise<SearchSession | null> {
+  async find(id: string): Promise<SearchSessionInput | null> {
     const [row] = await searchTransaction(
       this.prisma,
-      (tx) => tx.$queryRaw<SearchSession[]>`
-        SELECT mode::text AS mode, results, partial FROM search_session
+      (tx) => tx.$queryRaw<SearchSessionInput[]>`
+        SELECT mode::text AS mode, results, partial, profile_id AS "profileId", query_hash AS "queryHash"
+        FROM search_session
         WHERE id = ${id}::uuid AND expires_at > now() AT TIME ZONE 'UTC'`,
     );
     return row ?? null;
+  }
+
+  /** Reorder the session's bounded set before paging. Keep the original hit and
+   * its thumbnail identity together so every page still revalidates both. */
+  async byPrice(hits: readonly ProductSearchHit[], direction: "asc" | "desc") {
+    const byId = new Map(hits.map((hit) => [hit.productId, hit]));
+    const rows = await searchTransaction(this.prisma, (tx) =>
+      tx.product.findMany({
+        where: { id: { in: [...byId.keys()] } },
+        select: { id: true },
+        orderBy: [{ estimatedPrice: direction }, { id: "asc" }],
+      }),
+    );
+    return rows.flatMap(({ id }) => byId.get(id) ?? []);
   }
 
   /**

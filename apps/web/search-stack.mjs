@@ -63,8 +63,10 @@ export async function startStack(t, env = {}) {
       });
     calls.product.push(Object.fromEntries(url.searchParams));
     const page = Number(url.searchParams.get("page"));
+    const products = range(201, 213);
+    if (url.searchParams.get("sort") === "asc") products.reverse();
     json(res, {
-      products: page > 1 ? [productAt(213)] : range(201, 212),
+      products: products.slice((page - 1) * 12, page * 12),
       total: 13,
     });
   });
@@ -72,12 +74,17 @@ export async function startStack(t, env = {}) {
     const body = await readSearch(req);
     calls.search.push(body);
     if (control.answer?.(body, res, req)) return;
-    const offset = body.cursor ? Number(body.cursor) : 0;
+    const [rawOffset, order] = (body.cursor ?? "0").split("-");
+    const direction = body.reorder ?? order;
+    const offset = body.reorder ? 0 : Number(rawOffset);
     const total = body.q === "nothing" ? 0 : 30;
-    const products = range(offset + 1, Math.min(offset + 12, total));
+    const all = range(1, total);
+    if (direction === "asc") all.reverse();
+    const products = all.slice(offset, offset + 12);
+    const cursor = String(offset + 12) + (direction ? `-${direction}` : "");
     json(res, {
       products: body.suggest ? products.slice(0, 5) : products,
-      cursor: !body.suggest && offset + 12 < total ? `${offset + 12}` : null,
+      cursor: !body.suggest && offset + 12 < total ? cursor : null,
       totalEstimate: total,
       totalIsCapped: body.q === "capped",
       degraded: false,

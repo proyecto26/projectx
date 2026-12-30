@@ -925,8 +925,11 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     await button("Show more products").click();
     await results(24);
     assert.equal(images().length, 2, "the photo is sent again");
-    await page.getByLabel("Sort loaded products").selectOption("asc");
+    await page.getByLabel("Sort products").selectOption("asc");
     await page.waitForURL(/sort=asc/);
+    await page
+      .getByRole("heading", { name: "Result 30", exact: true })
+      .waitFor();
     assert.equal(images().length, 2, "sorting must not search again");
     await page.close();
   });
@@ -1086,7 +1089,7 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
         const url = route.request().url().replace(origin, off.origin);
         await route.fulfill({ response: await route.fetch({ url }) });
       });
-      await page.getByLabel("Sort loaded products").selectOption("asc");
+      await page.getByLabel("Sort products").selectOption("asc");
       await page.getByText("Image search is unavailable right now.").waitFor();
       assert.equal(await page.locator("article").count(), 0);
       assert.equal(await preview.count(), 0);

@@ -106,12 +106,7 @@ export function MarketplacePage({
     else next.delete(key);
     setParams(next);
   }
-  const visible = [...products];
-  if (sort === "asc" || sort === "desc")
-    visible.sort(
-      (a, b) =>
-        (a.estimatedPrice - b.estimatedPrice) * (sort === "asc" ? 1 : -1),
-    );
+  const visible = products;
   const count = `${total}${totalIsCapped ? "+" : ""}`;
   const filters = (
     <div className="grid gap-1">
@@ -162,7 +157,7 @@ export function MarketplacePage({
           Filters{category ? " (1)" : ""}
         </button>
         <select
-          aria-label="Sort loaded products"
+          aria-label="Sort products"
           value={sort}
           onChange={(e) => change("sort", e.target.value)}
           className="min-h-11 max-w-full rounded-lg border border-(--input-border) bg-(--background) pr-8 pl-2 text-center text-sm [text-align-last:center]"
@@ -260,11 +255,6 @@ export function MarketplacePage({
                   </Link>
                 </div>
               )}
-              {sort && more && (
-                <p className="mb-2 text-sm">
-                  Sorted by price within loaded products.
-                </p>
-              )}
               <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 md:gap-6 xl:grid-cols-4">
                 {visible.map((product) => (
                   <BuyerProduct key={product.id} product={product} />
@@ -276,7 +266,9 @@ export function MarketplacePage({
                     ? `Showing ${visible.length} of ${count} products`
                     : (more || visible.length > PAGE_SIZE) &&
                       (more || totalIsCapped
-                        ? `Showing the best ${visible.length} matches`
+                        ? sort
+                          ? `Showing ${visible.length} matches`
+                          : `Showing the best ${visible.length} matches`
                         : `Showing all ${visible.length} products`)}
                 </output>
                 {moreFailed && <p role="alert">Couldn’t load more products.</p>}

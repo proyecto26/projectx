@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   HttpCode,
@@ -20,6 +21,23 @@ import {
 import { ProductDto, ProductListResponseDto } from "@projectx/models";
 
 import { AppService } from "./app.service";
+
+const MAX_PAGE = 100_000;
+const MAX_LIMIT = 48;
+
+function positiveInteger(raw: unknown, name: string, max: number) {
+  if (raw === undefined) return;
+  if (
+    typeof raw !== "string" ||
+    !/^[0-9]+$/.test(raw) ||
+    Number(raw) < 1 ||
+    Number(raw) > max
+  )
+    throw new BadRequestException(
+      `${name} must be an integer between 1 and ${max}`,
+    );
+  return Number(raw);
+}
 
 @ApiTags("Product")
 @Controller()
@@ -62,12 +80,22 @@ export class AppController {
     required: false,
     type: Number,
     description: "Page number (default: 1)",
+    minimum: 1,
+    maximum: MAX_PAGE,
   })
   @ApiQuery({
     name: "limit",
     required: false,
     type: Number,
     description: "Items per page (default: 12)",
+    minimum: 1,
+    maximum: MAX_LIMIT,
+  })
+  @ApiQuery({
+    name: "sort",
+    required: false,
+    enum: ["asc", "desc"],
+    description: "Order by estimated price. Omit for newest first.",
   })
   @ApiOkResponse({
     description: "Products retrieved successfully",
@@ -82,16 +110,20 @@ export class AppController {
     minPrice?: number,
     @Query("maxPrice", new ParseFloatPipe({ optional: true }))
     maxPrice?: number,
-    @Query("page") page?: string,
-    @Query("limit") limit?: string,
+    @Query("page") page?: unknown,
+    @Query("limit") limit?: unknown,
+    @Query("sort") sort?: unknown,
   ) {
+    if (sort !== undefined && sort !== "asc" && sort !== "desc")
+      throw new BadRequestException("sort must be asc or desc");
     return this.appService.getProductsFiltered({
       category,
       search,
       minPrice,
       maxPrice,
-      page: page ? Number.parseInt(page, 10) : undefined,
-      limit: limit ? Number.parseInt(limit, 10) : undefined,
+      page: positiveInteger(page, "page", MAX_PAGE),
+      limit: positiveInteger(limit, "limit", MAX_LIMIT),
+      sort,
     });
   }
 

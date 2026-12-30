@@ -30,6 +30,7 @@ export class AppService {
     search?: string;
     minPrice?: number;
     maxPrice?: number;
+    sort?: "asc" | "desc";
     page?: number;
     limit?: number;
   }): Promise<ProductListResponseDto> {

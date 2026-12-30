@@ -161,7 +161,7 @@ test("search results page", { timeout: 90000 }, async (t) => {
 
   await t.test("sort labels fit without stretching", async () => {
     const { page } = await visit("/marketplace?category=Sports");
-    const sort = page.getByLabel("Sort loaded products");
+    const sort = page.getByLabel("Sort products");
     const filters = page.getByRole("button", { name: "Filters (1)" });
     for (const width of [320, 390, 767, 768, 1440]) {
       await page.setViewportSize({ width, height: 844 });
@@ -215,15 +215,80 @@ test("search results page", { timeout: 90000 }, async (t) => {
     );
     assert.equal(await more.count(), 0);
 
-    await page
-      .getByLabel("Sort loaded products")
-      .selectOption("Price: low to high");
+    await page.getByLabel("Sort products").selectOption("Price: low to high");
     await page.waitForURL(/sort=asc/);
     await page.getByText("Result 30").waitFor();
     assert.deepEqual(await names(), resultNames(30).reverse());
     assert.equal(calls.search.length, 3, "sorting must not search again");
     await page.close();
   });
+
+  await t.test(
+    "price order starts at the cheapest result on the last page without reranking",
+    async () => {
+      const { page, more, names, results } = await visit(
+        "/marketplace?search=golf&category=Sports",
+      );
+      const sort = page.getByLabel("Sort products");
+      await sort.selectOption("asc");
+      await page.getByText("Result 30", { exact: true }).waitFor();
+      assert.deepEqual(await names(), resultNames(30).reverse().slice(0, 12));
+      await more.click();
+      await results(24);
+      assert.deepEqual(await names(), resultNames(30).reverse().slice(0, 24));
+      assert.deepEqual(calls.search, [
+        { q: "golf", categories: ["Sports"] },
+        { cursor: "12", reorder: "asc" },
+        { cursor: "12-asc" },
+      ]);
+      await sort.selectOption("desc");
+      await page.getByText("Result 1", { exact: true }).waitFor();
+      assert.deepEqual(await names(), resultNames(12));
+      await sort.selectOption("");
+      await page.waitForURL((url) => !url.searchParams.has("sort"));
+      await more.click();
+      await results(24);
+      assert.deepEqual(await names(), resultNames(24));
+      assert.deepEqual(calls.search.at(-1), { cursor: "12" });
+      await page.close();
+    },
+  );
+
+  await t.test(
+    "plain categories and search fallback keep the order on every page",
+    async () => {
+      for (const suffix of ["", "&search=golf"]) {
+        const { page, more, names, results } = await visit(
+          "/marketplace?category=Sports",
+        );
+        if (suffix) {
+          control.answer = down;
+          await page.goto(origin + "/marketplace?category=Sports&search=golf", {
+            waitUntil: "networkidle",
+          });
+        }
+        await page.getByLabel("Sort products").selectOption("asc");
+        await page.getByText("Result 213", { exact: true }).waitFor();
+        assert.equal((await names())[0], "Result 213");
+        await more.click();
+        await results(13);
+        assert.deepEqual(
+          await names(),
+          range(201, 213)
+            .reverse()
+            .map((p) => p.name),
+        );
+        assert.deepEqual(calls.product.at(-1), {
+          category: "Sports",
+          ...(suffix && { search: "golf" }),
+          page: "2",
+          limit: "12",
+          sort: "asc",
+        });
+        await page.close();
+      }
+    },
+  );
 
   await t.test("an expired search runs again", async () => {
     const { page, more, names, results } = await visit(

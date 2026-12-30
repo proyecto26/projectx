@@ -1,5 +1,12 @@
 import type { ProductDto, ProductSearchMode } from "@projectx/models";
 
+export type PriceOrder = "asc" | "desc";
+
+export function priceOrder(params: URLSearchParams): PriceOrder | undefined {
+  const value = params.get("sort");
+  return value === "asc" || value === "desc" ? value : undefined;
+}
+
 /** The scored copy is for display only. Keep imageUrl for the cart and product page. */
 export type CatalogProduct = ProductDto & { thumbnailUrl?: string };
 export type CatalogPage = { products: CatalogProduct[]; total: number };
