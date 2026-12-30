@@ -3,25 +3,33 @@ import type { ExecutionContext } from "@nestjs/common";
 import { Test, type TestingModule } from "@nestjs/testing";
 import { JwtAuthGuard } from "@projectx/core";
 import { PrismaService } from "@projectx/db";
-import request from "supertest";
 import { AppService } from "../app.service";
 import { OrderService } from "./order.service";
 import { OrderAdminController } from "./order-admin.controller";
 
 describe("OrderAdminController", () => {
+  let module: TestingModule;
   let controller: OrderAdminController;
   let service: OrderService;
   let app: AppService;
 
   beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       controllers: [OrderAdminController],
       providers: [
         { provide: AppService, useValue: createMock<AppService>() },
         { provide: PrismaService, useValue: createMock<PrismaService>() },
         { provide: OrderService, useValue: createMock<OrderService>() },
       ],
-    }).compile();
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate(ctx: ExecutionContext) {
+          ctx.switchToHttp().getRequest().user = { id: 1 };
+          return true;
+        },
+      })
+      .compile();
 
     controller = module.get<OrderAdminController>(OrderAdminController);
     service = module.get(OrderService);
@@ -34,29 +42,12 @@ describe("OrderAdminController", () => {
   });
 
   it("checks current membership before showing the admin link", async () => {
+    const { default: request } = await import("supertest");
     const lookup = jest
       .fn()
       .mockResolvedValueOnce({ userId: 1 })
       .mockResolvedValueOnce(null);
-    const module = await Test.createTestingModule({
-      controllers: [OrderAdminController],
-      providers: [
-        { provide: AppService, useValue: {} },
-        { provide: OrderService, useValue: {} },
-        {
-          provide: PrismaService,
-          useValue: { userRole: { findFirst: lookup } },
-        },
-      ],
-    })
-      .overrideGuard(JwtAuthGuard)
-      .useValue({
-        canActivate(ctx: ExecutionContext) {
-          ctx.switchToHttp().getRequest().user = { id: 1 };
-          return true;
-        },
-      })
-      .compile();
+    module.get(PrismaService).userRole.findFirst = lookup;
     const server = module.createNestApplication();
     await server.init();
     try {
