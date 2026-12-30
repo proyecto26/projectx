@@ -34,4 +34,20 @@ describe("order environment", () => {
       }),
     ).not.toThrow();
   });
+
+  it.each(["0", "10", "6.25"])("allows a flat shipping fee of %s", (amount) => {
+    expect(validate({ ORDER_SHIPPING_USD: amount })).not.toThrow();
+  });
+
+  it.each([
+    "",
+    "-2",
+    "NaN",
+    "4.567",
+    "1e3",
+  ])("rejects an invalid shipping fee %s", (amount) => {
+    expect(validate({ ORDER_SHIPPING_USD: amount })).toThrow(
+      "ORDER_SHIPPING_USD",
+    );
+  });
 });

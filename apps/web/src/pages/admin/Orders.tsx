@@ -2,6 +2,7 @@ import { Form, Link, useNavigation, useSearchParams } from "react-router";
 import { useAuthenticityToken } from "remix-utils/csrf/react";
 import type { AdminOrderDetailDto } from "@/types/admin-orders";
 import type { Route } from "../../routes/admin/+types/orders";
+import { ShipTo } from "../checkout/ShipTo";
 import { Metrics, money, OrderList } from "./Dashboard";
 
 type Props = Route.ComponentProps["loaderData"] & {
@@ -78,7 +79,7 @@ function OrderDetail({
             {detail.customer.firstName} {detail.customer.lastName}
           </p>
           <p>{detail.customer.email}</p>
-          {detail.shippingAddress && <p>{detail.shippingAddress}</p>}
+          <ShipTo address={detail.shippingAddress} />
           <button
             type="button"
             className="btn btn-outline min-h-11"

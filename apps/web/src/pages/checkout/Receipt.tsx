@@ -1,4 +1,5 @@
 import type { OrderSummaryDto } from "@projectx/models";
+import { ShipTo } from "./ShipTo";
 
 const currency = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -13,6 +14,7 @@ export type BuyerReceipt = Pick<
   | "referenceId"
   | "items"
   | "subtotal"
+  | "shippingAddress"
   | "shippingCost"
   | "taxAmount"
   | "totalPrice"
@@ -70,6 +72,11 @@ export function Receipt({ order }: { order: BuyerReceipt }) {
           <dd>{usd(order.totalPrice)}</dd>
         </div>
       </dl>
+      {order.shippingAddress && (
+        <div className="mt-5 border-gray-200 border-t pt-5 dark:border-gray-700">
+          <ShipTo address={order.shippingAddress} />
+        </div>
+      )}
     </section>
   );
 }

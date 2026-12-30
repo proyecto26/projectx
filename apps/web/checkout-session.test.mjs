@@ -1,56 +1,28 @@
 // Build web first, then run node --test apps/web/checkout-session.test.mjs.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { createInterface } from "node:readline";
 import test from "node:test";
 import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
 import { waitForPage } from "./search-browser.mjs";
+import { startWeb } from "./start-web.mjs";
 
 const buyer = { id: 1, email: "buyer@example.test" };
 const secret = randomUUID();
-
-async function startWeb(t, api) {
-  const web = spawn(
-    process.execPath,
-    ["node_modules/@react-router/serve/bin.cjs", "build/server/index.js"],
-    {
-      cwd: import.meta.dirname,
-      stdio: ["ignore", "pipe", "inherit"],
-      env: {
-        HOST: "127.0.0.1",
-        NODE_ENV: "development",
-        ENVIRONMENT: "development",
-        SESSION_SECRET: secret,
-        AUTH_API_URL: api,
-        ORDER_API_URL: api,
-        PRODUCT_API_URL: api,
-        STRIPE_PUBLISHABLE_KEY: "pk_test_disabled",
-      },
-    },
-  );
-  t.after(() => {
-    web.kill();
-  });
-  const lines = createInterface({ input: web.stdout });
-  for await (const line of lines) {
-    const port = line.match(
-      /\[react-router-serve\] http:\/\/localhost:(\d+)/,
-    )?.[1];
-    if (port) {
-      web.stdout.resume();
-      return `http://127.0.0.1:${port}`;
-    }
-  }
-  throw new Error("Could not start the built web app");
-}
+const shippingAddress = {
+  name: "Alex Rivera",
+  address: "17 Market Street",
+  city: "Oakland",
+  region: "CA",
+  postalCode: "94607",
+  country: "United States",
+};
 
 // Exercise the real route, session cookie, cart and workflow client. Only the
 // API responses are fixtures. No Stripe or email calls leave this process.
-test("checkout session recovery", { timeout: 120000 }, async (t) => {
+test("checkout session recovery", { timeout: 180000 }, async (t) => {
   let scenario;
   const server = createServer(async (req, res) => {
     const send = (status, body = {}) => {
@@ -107,11 +79,13 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
       return send(200, {
         id: 17,
         referenceId: ref,
-        status: "Confirmed",
+        status: kind === "payment preview" ? "Pending" : "Confirmed",
         items: [],
         subtotal: 22,
-        shippingCost: 10,
-        totalPrice: 32,
+        shippingAddress:
+          "Alex Rivera\n17 Market Street\nOakland, CA 94607\nUnited States",
+        shippingCost: 6.25,
+        totalPrice: 28.25,
       });
     }
     return send(503);
@@ -123,7 +97,7 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
     server.close();
   });
   const api = `http://127.0.0.1:${server.address().port}`;
-  const origin = await startWeb(t, api);
+  const origin = await startWeb(t, api, { SESSION_SECRET: secret });
   const engine = process.env.CHECKOUT_BROWSER ?? "chromium";
   assert.ok(engine === "chromium" || engine === "webkit");
   const browser = await (engine === "webkit" ? webkit : chromium).launch({
@@ -141,7 +115,7 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
     .split(";")[0]
     .slice("__auth=".length);
 
-  for (const width of [390, 1440]) {
+  for (const width of [390, 768, 1440]) {
     for (const kind of [
       "changed reference",
       "retry existing",
@@ -151,6 +125,7 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
       "start 401",
       "summary 401",
       "missing",
+      "payment preview",
       "empty",
       "lookup 503",
       "summary 503",
@@ -184,6 +159,10 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
             ? route.continue()
             : route.abort(),
         );
+        // Keep Stripe.js pending. The buyer can already review the order
+        // while the payment element loads, without contacting the provider.
+        if (kind === "payment preview")
+          await page.route("https://js.stripe.com/**", () => {});
         if (kind !== "guest")
           await page
             .context()
@@ -278,6 +257,46 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
           await page.goto(`${origin}/checkout/${ref}`, {
             waitUntil: "domcontentloaded",
           });
+        const submitAddress = async () => {
+          const button = page.getByRole("button", {
+            name: "Continue to payment",
+          });
+          await button.waitFor();
+          if (kind === "missing") {
+            await button.click();
+            const invalid = page.locator('input[aria-invalid="true"]');
+            await invalid.first().waitFor();
+            assert.equal(await invalid.count(), 6);
+            assert.equal(scenario.requests.length, 0);
+            assert.equal(
+              await page.evaluate(() => document.activeElement.name),
+              "name",
+            );
+            assert.equal(
+              await page.evaluate(
+                () => document.documentElement.scrollWidth - innerWidth,
+              ),
+              0,
+            );
+          }
+          for (const [field, value] of Object.entries(shippingAddress)) {
+            const input = page.locator(`input[name="${field}"]`);
+            if (kind === "missing") {
+              assert.equal(
+                await page.evaluate(() => document.activeElement.name),
+                field,
+              );
+              await page.keyboard.type(value);
+              if (field !== "country") await page.keyboard.press("Tab");
+            } else {
+              await input.fill(value);
+            }
+          }
+          if (kind === "missing") await page.keyboard.press("Enter");
+          else await button.click();
+        };
+        if (kind.startsWith("retry") || kind === "start 401")
+          await submitAddress();
         if (kind.startsWith("retry")) {
           await page
             .getByRole("heading", { name: "Checkout unavailable" })
@@ -338,6 +357,16 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
           if (hasCart) assert.equal((await cart()).length, 1);
           return;
         }
+        if (!existing && kind !== "retry existing") await submitAddress();
+        if (kind === "payment preview") {
+          await page
+            .getByRole("heading", { name: "Secure checkout" })
+            .waitFor();
+          await page.getByText(/17 Market Street/).waitFor();
+          await page.getByText("$6.25", { exact: true }).waitFor();
+          assert.equal(scenario.created, 1);
+          return;
+        }
         await page.waitForURL(`${origin}/order/17/summary`);
         if (kind.startsWith("retry")) assert.equal(scenario.lookups, 2);
         const receiptReady = async () => {
@@ -355,6 +384,8 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
         await receiptReady();
         await page.reload();
         await receiptReady();
+        await page.getByText(/17 Market Street/).waitFor();
+        await page.getByText("$6.25", { exact: true }).waitFor();
         assert.equal(scenario.created, existing ? 0 : 1);
         assert.equal(
           scenario.requests.length,
@@ -366,6 +397,8 @@ test("checkout session recovery", { timeout: 120000 }, async (t) => {
         );
         for (const body of scenario.requests) {
           assert.equal(body.referenceId, ref);
+          assert.deepEqual(body.shippingAddress, shippingAddress);
+          assert.equal(body.shippingCost, undefined);
           assert.deepEqual(body.items, [{ productId: 117, quantity: 1 }]);
         }
       });

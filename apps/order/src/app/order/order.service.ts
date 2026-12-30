@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import type { OrderWorkflowData } from "@projectx/core";
 import { OrderRepositoryService, PrismaService } from "@projectx/db";
 import { OrderStatus, OrderSummaryDto, PaymentStatus } from "@projectx/models";
@@ -29,6 +30,7 @@ export class OrderService {
     public readonly orderRepositoryService: OrderRepositoryService,
     @Inject(PrismaService)
     private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
   ) {}
 
   async createOrder({ user, order }: OrderWorkflowData, deadline?: number) {
@@ -37,7 +39,7 @@ export class OrderService {
       user.id,
       {
         ...order,
-        shippingCost: 10,
+        shippingCost: this.config.getOrThrow<number>("app.shippingCost"),
         taxAmount: 0,
       },
       deadline,

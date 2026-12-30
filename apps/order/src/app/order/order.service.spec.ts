@@ -1,5 +1,6 @@
 import { createMock } from "@golevelup/ts-jest";
 import { Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { Test, type TestingModule } from "@nestjs/testing";
 import {
   OrderRepositoryService,
@@ -20,6 +21,10 @@ describe("OrderService", () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         OrderService,
+        {
+          provide: ConfigService,
+          useValue: new ConfigService({ app: { shippingCost: 10 } }),
+        },
         {
           provide: OrderRepositoryService,
           useValue: createMock<OrderRepositoryService>(),

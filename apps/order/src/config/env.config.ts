@@ -7,6 +7,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
   Validate,
@@ -46,6 +47,13 @@ export class EnvironmentVariables {
   @Max(65535)
   @IsDefined()
   ORDER_PORT!: number;
+
+  @IsOptional()
+  @Matches(/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/, {
+    message:
+      "ORDER_SHIPPING_USD must be a non-negative amount with up to two decimal places",
+  })
+  ORDER_SHIPPING_USD?: string;
 
   @IsString()
   @IsNotEmpty()

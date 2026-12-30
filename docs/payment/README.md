@@ -72,6 +72,27 @@ sequenceDiagram
     O->>F: Update Order Status
 ```
 
+## Shipping at checkout
+
+A new checkout asks for a shipping address before it starts an order. The authenticated `POST /order` accepts a purchase reference, cart items and a complete address.
+
+```json
+{
+  "referenceId": "2f67fb98-2429-41dc-9c9f-f6456eaac10d",
+  "items": [{ "productId": 117, "quantity": 1 }],
+  "shippingAddress": {
+    "name": "Alex Rivera",
+    "address": "17 Market Street",
+    "city": "Oakland",
+    "region": "CA",
+    "postalCode": "94607",
+    "country": "United States"
+  }
+}
+```
+
+Each address field needs one nonblank line of up to 120 characters. Use a new reference for each purchase and an available product ID from your catalog. Order calculates the total from catalog prices and `ORDER_SHIPPING_USD` (default `10`, or `0` for free shipping). The buyer can check the shipping fee and address before paying. Returning to an existing checkout reuses its saved details.
+
 ## Webhook Events
 
 Order forwards payment intent events to the Temporal workflow for the corresponding checkout.
