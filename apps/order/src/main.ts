@@ -8,9 +8,11 @@ import { AppModule } from "./app/app.module";
 export * from "./app/activities/activities.service";
 
 // Enable raw body parsing for webhook events
-bootstrapApp(AppModule, { rawBody: true, worker: WorkerService }).catch(
-  (err: unknown) => {
-    Logger.error(`⚠️ Application failed to start: ${String(err)}`);
-    process.exit(1);
-  },
-);
+bootstrapApp(AppModule, {
+  rawBody: true,
+  worker: WorkerService,
+  shutdownTimeoutMs: 9_000,
+}).catch((err: unknown) => {
+  Logger.error(`⚠️ Application failed to start: ${String(err)}`);
+  process.exit(1);
+});

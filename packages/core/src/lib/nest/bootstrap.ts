@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import {
   type NestApplicationOptions,
   type Type,
@@ -18,9 +19,26 @@ const TRUSTED_IPS = ["127.0.0.1"];
 interface BootstrapOptions extends NestApplicationOptions {
   /** Only services whose requests require a running worker opt in. */
   worker?: Type<{ getStatus(): string }>;
+  /** Total time from SIGTERM, including the worker and HTTP drain. */
+  shutdownTimeoutMs?: number;
 }
 
 let logger: Logger;
+
+function limitShutdown(server: Server, timeoutMs: number) {
+  const onStop = () => {
+    // Nest stops admitting requests before it drains the worker. Give active
+    // responses the rest of the same budget, even if the worker stopped early.
+    setTimeout(() => server.closeAllConnections(), timeoutMs - 500).unref();
+    // A blocked worker or another lifecycle hook can prevent HTTP disposal.
+    setTimeout(() => {
+      logger.error("Service shutdown timed out");
+      process.exit(1);
+    }, timeoutMs).unref();
+  };
+  process.once("SIGTERM", onStop);
+  server.once("close", () => process.off("SIGTERM", onStop));
+}
 
 // Declare module for HMR support
 declare const module: {
@@ -32,7 +50,7 @@ declare const module: {
 
 export async function bootstrapApp<T extends NestExpressApplication>(
   root: Type<unknown>,
-  { worker, ...options }: BootstrapOptions = {},
+  { worker, shutdownTimeoutMs, ...options }: BootstrapOptions = {},
 ) {
   try {
     const app = await NestFactory.create<T>(root, {
@@ -75,6 +93,8 @@ export async function bootstrapApp<T extends NestExpressApplication>(
 
     // Exit after Nest finishes cleanup, even if the worker also handles SIGTERM.
     app.enableShutdownHooks([], { useProcessExit: true });
+    if (shutdownTimeoutMs)
+      limitShutdown(app.getHttpServer(), shutdownTimeoutMs);
 
     // Register the proxy's IP address (load balancer or reverse proxy)
     app.set("trust proxy", (ip: string) => TRUSTED_IPS.includes(ip));
