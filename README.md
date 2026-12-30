@@ -83,7 +83,7 @@ Set `LOGIN_CODE_SECRET` and `SEARCH_CURSOR_SECRET` in `.env`, each with its own 
 Choose where to run the APIs. The two setups use the same ports.
 
 - **Docker Compose**. Keep the container hostnames from `.env.example`. Start the [backend and its dependencies](docs/architecture/INFRASTRUCTURE.md) with `docker compose up -d`. The builder applies migrations and seeds the database. Run `pnpm dev:web` on the host.
-- **Host development**. Follow the [backend setup](docs/backend/README.md) to configure local addresses, start the dependencies and prepare the database. Then run `pnpm dev` for Auth, Order, Product and Web.
+- **Host development**. Follow the [backend setup](docs/backend/README.md) to configure local addresses, start the dependencies and prepare the database. Then run `pnpm dev` for Auth, Order, Product and Web. If you edit shared code in `packages/*`, rebuild the affected package (for example, `pnpm build:core`) and restart the apps that use it.
 
 Open [the storefront](http://localhost:3000/). Configure [Stripe test webhooks](docs/payment/README.md#testing-webhooks) before testing checkout.
 
@@ -249,13 +249,14 @@ The generators automatically:
    ```bash
    {SERVICE_NAME}_PORT={port}
    ```
-2. Install dependencies:
+2. Install dependencies and build the service and its workspace dependencies.
    ```bash
    pnpm install
+   pnpm turbo run build --filter={serviceName}
    ```
-3. Start the service:
+3. From the repository root, use `dotenv-mono` to load the root `.env` before starting the generated service. Restart the command after editing `.env`.
    ```bash
-   pnpm --filter {serviceName} start:dev
+   pnpm exec dotenv-mono -- pnpm --filter {serviceName} start:dev
    ```
 
 ## ProjectX CLI 🖥️
@@ -324,7 +325,11 @@ pnpm install
 pnpm turbo run build --filter=orders
 ```
 
-Set the generated service port in `.env` and follow the [host setup](docs/backend/README.md) before running `pnpm --filter orders start:dev`.
+Follow the [host setup](docs/backend/README.md). In the root `.env`, set `ORDERS_PORT=8087` and configure `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME` for the email module. Start the service from the repository root.
+
+```bash
+pnpm exec dotenv-mono -- pnpm --filter orders start:dev
+```
 
 ## Development Tools 🔧
 
