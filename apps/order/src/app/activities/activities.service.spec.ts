@@ -1,9 +1,10 @@
+import { createMock } from "@golevelup/ts-jest";
 import { PRODUCT_UNAVAILABLE } from "@projectx/core";
 import { ProductUnavailableError } from "@projectx/models";
 import { ApplicationFailure } from "@temporalio/common";
-
 import type { OrderService } from "../order/order.service";
 import { ActivitiesService } from "./activities.service";
+import type { OrderEmailService } from "./order-email.service";
 
 jest.mock("@temporalio/activity", () => ({
   ...jest.requireActual("@temporalio/activity"),
@@ -14,7 +15,10 @@ jest.mock("@temporalio/activity", () => ({
 }));
 
 const activitiesWith = (createOrder: jest.Mock) =>
-  new ActivitiesService({ createOrder } as unknown as OrderService);
+  new ActivitiesService(
+    { createOrder } as unknown as OrderService,
+    createMock<OrderEmailService>(),
+  );
 
 describe("ActivitiesService.createOrder", () => {
   it("turns unavailable products into a failure that isn't retried", async () => {

@@ -3,14 +3,19 @@ import { type OrderWorkflowData, PRODUCT_UNAVAILABLE } from "@projectx/core";
 import { type OrderStatus, ProductUnavailableError } from "@projectx/models";
 import { activityInfo } from "@temporalio/activity";
 import { ApplicationFailure } from "@temporalio/common";
-
 import { OrderService } from "../order/order.service";
+import { OrderEmailService } from "./order-email.service";
 
 @Injectable()
 export class ActivitiesService {
   constructor(
     @Inject(OrderService) public readonly orderService: OrderService,
+    @Inject(OrderEmailService) private readonly delivery: OrderEmailService,
   ) {}
+
+  async sendOrderEmail(referenceId: string) {
+    await this.delivery.send(referenceId);
+  }
 
   async createOrder(data: OrderWorkflowData) {
     try {

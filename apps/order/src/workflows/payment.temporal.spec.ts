@@ -38,6 +38,9 @@ const makeActivities = () => ({
     clientSecret: "secret",
   })),
   resolveFailedSetup: jest.fn(async () => ({ orderId: 1, status: "Failed" })),
+  sendOrderEmail: jest
+    .fn<Promise<void>, [string]>()
+    .mockResolvedValue(undefined),
   cancelPayment: jest.fn(async () => "cancelled"),
   reportPaymentFailed: jest.fn(async () => undefined),
   reportPaymentConfirmed: jest.fn(async () => undefined),
@@ -179,7 +182,37 @@ async function replayBoth(orderWorkflowId: string) {
   }
 }
 
+const emailFor = (workflowId: string) =>
+  env.client.workflow.getHandle(`order-email-${referenceOf(workflowId)}`);
+
 describe("payments on a Temporal server", () => {
+  it("keeps the charge confirmed when receipt delivery fails", async () => {
+    activities.sendOrderEmail
+      .mockRejectedValueOnce(new Error("Temporary delivery failure"))
+      .mockRejectedValueOnce(
+        ApplicationFailure.nonRetryable("Delivery rejected"),
+      );
+    await withWorker(async () => {
+      const paid = event("payment_intent.succeeded");
+      const handle = await startOrder({ beforeCreating: [paid, paid] });
+      await handle.result();
+      const delivery = emailFor(handle.workflowId);
+      await expect(delivery.result()).rejects.toThrow();
+      expect(activities.sendOrderEmail.mock.calls).toEqual([
+        [referenceOf(handle.workflowId)],
+        [referenceOf(handle.workflowId)],
+      ]);
+      expect((await handle.query(getOrderStateQuery)).status).toBe("Confirmed");
+      expect(activities.reportPaymentConfirmed).toHaveBeenCalledTimes(1);
+      expect(activities.reportPaymentFailed).not.toHaveBeenCalled();
+      await Worker.runReplayHistory(
+        { workflowBundle },
+        await delivery.fetchHistory(),
+      );
+      await replayBoth(handle.workflowId);
+    });
+  }, 60_000);
+
   it("keeps both query and stream pending until a charge is durably recorded", async () => {
     const report = activities.reportPaymentConfirmed;
     for (let i = 0; i < 12; i++)
@@ -201,11 +234,14 @@ describe("payments on a Temporal server", () => {
       expect(report).toHaveBeenCalledWith(1);
       expect((await handle.query(getOrderStateQuery)).status).toBe("Pending");
       expect(await offset()).toBe(pending);
+      expect(activities.sendOrderEmail).not.toHaveBeenCalled();
       await handle.result();
       expect((await env.currentTimeMs()) - start).toBeGreaterThan(180_000);
       expect(report).toHaveBeenCalledTimes(13);
       expect((await handle.query(getOrderStateQuery)).status).toBe("Confirmed");
       expect(await offset()).toBe(pending + 1);
+      await emailFor(handle.workflowId).result();
+      expect(activities.sendOrderEmail).toHaveBeenCalledTimes(1);
       expect(activities.createOrder).toHaveBeenCalledTimes(1);
       expect(activities.cancelPayment).not.toHaveBeenCalled();
       await replayBoth(handle.workflowId);
@@ -222,6 +258,8 @@ describe("payments on a Temporal server", () => {
       await handle.signal(cancelWorkflowSignal);
       await expect(handle.result()).rejects.toThrow();
       expect(activities.reportPaymentFailed).toHaveBeenCalledTimes(13);
+      await emailFor(handle.workflowId).result();
+      expect(activities.sendOrderEmail).toHaveBeenCalledTimes(1);
       expect(activities.cancelPayment).toHaveBeenCalledTimes(1);
       expect((await handle.query(getOrderStateQuery)).status).toBe("Cancelled");
       await replayBoth(handle.workflowId);
@@ -265,6 +303,8 @@ describe("payments on a Temporal server", () => {
         { workflowBundle },
         await handle.fetchHistory(),
       );
+      await emailFor(handle.workflowId).result();
+      expect(activities.sendOrderEmail).toHaveBeenCalledWith(referenceId);
       const retry = await startOrder();
       await retry.signal(
         paymentWebHookEventSignal,
@@ -309,6 +349,8 @@ describe("payments on a Temporal server", () => {
       await expect(handle.result()).rejects.toThrow();
       expect(activities.cancelPayment).toHaveBeenCalledTimes(1);
       expect(activities.reportPaymentFailed).toHaveBeenCalledTimes(1);
+      await emailFor(handle.workflowId).result();
+      expect(activities.sendOrderEmail).toHaveBeenCalledTimes(1);
       expect(await handle.query(getOrderStateQuery)).toMatchObject({
         status: "Failed",
         paymentFailure: { reason: "declined", attempts: 1, retryable: false },
@@ -459,6 +501,7 @@ describe("payments on a Temporal server", () => {
       expect(activities.createOrder).toHaveBeenCalledTimes(1);
       expect((await handle.query(getOrderStateQuery)).status).toBe("Failed");
 
+      expect(activities.sendOrderEmail).not.toHaveBeenCalled();
       const history = await handle.fetchHistory();
       await Worker.runReplayHistory({ workflowBundle }, history);
     });

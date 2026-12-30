@@ -5,10 +5,11 @@ export enum EmailTemplates {
   OrderPending = "order_pending",
   OrderSuccess = "order_success",
   OrderFailed = "order_failed",
+  OrderCancelled = "order_cancelled",
 }
 
 export function getEmailTemplate<T extends EmailTemplates>(
-  templateKey: EmailTemplates,
+  templateKey: T,
   data: EmailTemplateDataMap[T],
 ) {
   return createEmailTemplate(templateKey, data);

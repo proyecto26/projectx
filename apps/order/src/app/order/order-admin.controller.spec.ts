@@ -135,6 +135,8 @@ describe("OrderAdminController", () => {
     // If the setup activity won the race, the admin has to refresh before cancelling.
     await expect(controller.cancelOrder(2)).rejects.toThrow("Order changed");
     expect(app.cancelOrder).not.toHaveBeenCalled();
+    expect(app.notifyCancelledOrder).toHaveBeenCalledTimes(1);
+    expect(app.notifyCancelledOrder).toHaveBeenCalledWith("ref-1");
   });
 
   it("sends cancellation to the workflow of the persisted buyer", async () => {
