@@ -31,6 +31,7 @@ import {
   UpdateOrderStatusDto,
 } from "./dto";
 import { OrderService } from "./order.service";
+import { RefundService } from "./refund.service";
 
 @ApiTags("orders/admin")
 @Controller("orders/admin")
@@ -40,6 +41,7 @@ export class OrderAdminController {
   constructor(
     private readonly orderService: OrderService,
     private readonly appService: AppService,
+    private readonly refunds: RefundService,
   ) {}
 
   @Get("stats")
@@ -106,6 +108,20 @@ export class OrderAdminController {
     @Body() updateStatusDto: UpdateOrderStatusDto,
   ): Promise<AdminOrderDetailDto> {
     return this.orderService.updateOrderStatus(id, updateStatusDto.status);
+  }
+
+  @Post(":id/refund")
+  @HttpCode(200)
+  @ApiOperation({ summary: "Refund an entire paid order before shipment" })
+  async refundOrder(@Param("id", ParseIntPipe) id: number) {
+    return this.refunds.request(id);
+  }
+
+  @Post(":id/refund/check")
+  @HttpCode(200)
+  @ApiOperation({ summary: "Reconcile a previously requested refund" })
+  async checkRefund(@Param("id", ParseIntPipe) id: number) {
+    return this.refunds.request(id, "resume");
   }
 
   @Post(":id/cancel")

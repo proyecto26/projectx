@@ -7,6 +7,7 @@ import type { StripeService } from "@projectx/payment";
 import type { ClientService } from "@proyecto26/temporal-workflows";
 import { WorkflowNotFoundError } from "@temporalio/client";
 import { AppService } from "./app.service";
+import type { RefundService } from "./order/refund.service";
 
 function setup() {
   const signal = jest.fn().mockResolvedValue(undefined);
@@ -20,6 +21,7 @@ function setup() {
     } as unknown as ClientService,
     createMock<StripeService>(),
     createMock<OrderRepositoryService>(),
+    createMock<RefundService>(),
   );
   return {
     cancel: () => service.cancelOrder({ id: 1 }, "ref"),

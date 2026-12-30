@@ -4,6 +4,7 @@ import { PrismaService } from "@projectx/db";
 import { AppService } from "../app.service";
 import { OrderService } from "./order.service";
 import { OrderAdminController } from "./order-admin.controller";
+import { RefundService } from "./refund.service";
 
 describe("OrderAdminController", () => {
   let controller: OrderAdminController;
@@ -16,6 +17,7 @@ describe("OrderAdminController", () => {
       providers: [
         { provide: AppService, useValue: createMock<AppService>() },
         { provide: PrismaService, useValue: createMock<PrismaService>() },
+        { provide: RefundService, useValue: createMock<RefundService>() },
         { provide: OrderService, useValue: createMock<OrderService>() },
       ],
     }).compile();

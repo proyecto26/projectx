@@ -18,7 +18,7 @@ export type BuyerReceipt = Pick<
   | "shippingCost"
   | "taxAmount"
   | "totalPrice"
->;
+> & { refunded?: boolean };
 
 export function Receipt({ order }: { order: BuyerReceipt }) {
   return (
@@ -68,9 +68,15 @@ export function Receipt({ order }: { order: BuyerReceipt }) {
           </div>
         )}
         <div className="flex justify-between pt-2 font-bold text-lg">
-          <dt>Total (USD)</dt>
+          <dt>{order.refunded ? "Original total (USD)" : "Total (USD)"}</dt>
           <dd>{usd(order.totalPrice)}</dd>
         </div>
+        {order.refunded && (
+          <div className="flex justify-between font-semibold text-teal-800 dark:text-teal-300">
+            <dt>Refunded</dt>
+            <dd>{usd(order.totalPrice)}</dd>
+          </div>
+        )}
       </dl>
       {order.shippingAddress && (
         <div className="mt-5 border-gray-200 border-t pt-5 dark:border-gray-700">

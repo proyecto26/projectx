@@ -60,6 +60,12 @@ function OrderDetail({
         : null;
   const cancel =
     detail.status === "Pending" && detail.payment?.status === "Pending";
+  const refundable =
+    detail.status === "Confirmed" &&
+    detail.payment?.status === "Completed" &&
+    detail.payment.provider === "Stripe" &&
+    !!detail.payment.transactionId &&
+    detail.payment.amount === detail.totalPrice;
   const [params] = useSearchParams();
   const back = new URLSearchParams(params);
   back.delete("order");
@@ -80,13 +86,15 @@ function OrderDetail({
           </p>
           <p>{detail.customer.email}</p>
           <ShipTo address={detail.shippingAddress} />
-          <button
-            type="button"
-            className="btn btn-outline min-h-11"
-            onClick={() => printLabel(detail)}
-          >
-            Print label
-          </button>
+          {!detail.refundPending && detail.payment?.status !== "Refunded" && (
+            <button
+              type="button"
+              className="btn btn-outline min-h-11"
+              onClick={() => printLabel(detail)}
+            >
+              Print label
+            </button>
+          )}
           <p>Payment · {detail.payment?.status ?? "Unavailable"}</p>
           <p>
             Order · <strong>{detail.status}</strong>
@@ -133,7 +141,55 @@ function OrderDetail({
             </output>
           )
         ))}
-      {(cancel || (next && detail.payment?.status === "Completed")) && (
+      {refundable && (
+        <Form method="post" preventScrollReset>
+          <input type="hidden" name="csrf" value={csrf} />
+          <input type="hidden" name="order" value={detail.id} />
+          {detail.refundPending ? (
+            <div className="space-y-3 rounded-box bg-base-200 p-4">
+              <p className="font-medium">Refund in progress</p>
+              <p className="text-sm">
+                Shipping is on hold until Stripe confirms the outcome.
+              </p>
+              <button
+                type="submit"
+                className="btn btn-outline min-h-11"
+                disabled={busy}
+                name="intent"
+                value="checkRefund"
+              >
+                {busy ? "Checking…" : "Check refund status"}
+              </button>
+            </div>
+          ) : (
+            <details className="rounded-box border border-base-300">
+              <summary className="min-h-11 cursor-pointer px-4 py-3 font-medium">
+                Refund order
+              </summary>
+              <div className="space-y-3 border-base-300 border-t p-4">
+                <p className="max-w-prose text-sm">
+                  Return <strong>{money(detail.totalPrice)}</strong> to the
+                  original payment method, including shipping and tax. This
+                  cancels the order and can’t be undone.
+                </p>
+                <button
+                  type="submit"
+                  className="btn btn-error min-h-11 w-full sm:w-auto"
+                  disabled={busy}
+                  name="intent"
+                  value="refund"
+                >
+                  {busy ? "Refunding…" : "Confirm full refund"}
+                </button>
+              </div>
+            </details>
+          )}
+        </Form>
+      )}
+      {(cancel ||
+        (next &&
+          detail.payment?.status === "Completed" &&
+          !detail.refundPending)) && (
         <Form method="post" preventScrollReset>
           <input type="hidden" name="csrf" value={csrf} />
           <input type="hidden" name="order" value={detail.id} />

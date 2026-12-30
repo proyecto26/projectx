@@ -40,6 +40,12 @@ export async function adminOrders(request: Request) {
     update: async (id: number, status: "Shipped" | "Delivered") =>
       (await client.patch<AdminOrderDetailDto>(`${id}/status`, { status }))
         .data,
+    refund: async (id: number, intent: "refund" | "checkRefund") =>
+      (
+        await client.post<{ status: "Refunded" | "Pending" }>(
+          `${id}/refund${intent === "checkRefund" ? "/check" : ""}`,
+        )
+      ).data,
     cancel: async (id: number) => {
       await client.post(`${id}/cancel`);
     },

@@ -39,6 +39,9 @@ import {
   WorkflowIdConflictPolicy,
   WorkflowIdReusePolicy,
 } from "@temporalio/common";
+import { RefundService } from "./order/refund.service";
+
+// Temporal entry points for the order lifecycle
 
 import { createOrder } from "../workflows/order.workflow";
 
@@ -86,6 +89,7 @@ export class AppService {
     private readonly clientService: ClientService,
     private readonly stripeService: StripeService,
     private readonly orderRepository: OrderRepositoryService,
+    private readonly refunds: RefundService,
   ) {
     const taskQueue = this.configService.get<string>("temporal.taskQueue");
     if (!taskQueue) {
@@ -288,6 +292,16 @@ export class AppService {
         payload,
         signature,
       );
+
+      if (
+        event.type === "refund.created" ||
+        event.type === "refund.updated" ||
+        event.type === "refund.failed" ||
+        event.type === "charge.refunded"
+      ) {
+        await this.refunds.onEvent(event);
+        return { received: true };
+      }
 
       // Extract payment intent data
       const paymentIntent = this.stripeService.handleWebhookEvent(event);

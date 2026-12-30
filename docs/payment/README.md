@@ -106,6 +106,12 @@ Order forwards payment intent events to the Temporal workflow for the correspond
 
 See the [payment workflow rules](../backend/TEMPORAL.md#payments-in-the-order-workflows) for the retry limit and timeout.
 
+## Full refunds before shipment
+
+Subscribe the signed `/order/webhook` endpoint to `refund.created`, `refund.updated`, `refund.failed` and `charge.refunded` in addition to the payment events above. Give the integration permission to create and read refunds. The [refund](https://docs.stripe.com/api/refunds/object) identifies its PaymentIntent directly. A dashboard refund need not carry the order’s [metadata](https://docs.stripe.com/metadata#copy-metadata-to-another-object).
+
+In **Admin → Orders**, open a confirmed order and choose **Refund order**. Confirm the full USD amount, including shipping and tax. A pending or uncertain response blocks shipment. Use **Check refund status** to recover the existing attempt. The server reuses its [idempotency key](https://docs.stripe.com/api/idempotent_requests) and checks for an existing refund after a lost response. Only a successful full refund marks the order cancelled and its payment refunded. A rejected refund keeps the original payment. Partial refunds and shipped orders need separate handling.
+
 ## Testing Payments
 
 ### Test Cards

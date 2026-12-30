@@ -13,6 +13,7 @@ import request from "supertest";
 import { AppController } from "./app.controller";
 import { AppService } from "./app.service";
 import { OrderService } from "./order/order.service";
+import { RefundService } from "./order/refund.service";
 
 describe("checkout HTTP boundary", () => {
   const origin = "https://qa.example.com";
@@ -47,6 +48,7 @@ describe("checkout HTTP boundary", () => {
           provide: ConfigService,
           useValue: { get: (key: string) => config[key] },
         },
+        { provide: RefundService, useValue: {} },
         { provide: OrderService, useValue: {} },
         { provide: StripeService, useValue: {} },
         {
