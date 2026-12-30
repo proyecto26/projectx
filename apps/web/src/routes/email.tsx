@@ -1,4 +1,8 @@
-import { EmailTemplates, getEmailTemplate } from "@projectx/email";
+import {
+  EmailTemplates,
+  getEmailTemplate,
+  storeSettings,
+} from "@projectx/email";
 import { data } from "react-router";
 import type { Route } from "./+types/email";
 
@@ -18,7 +22,7 @@ export const loader = ({ params, request }: Route.LoaderArgs) => {
 function preview(template: string, url: string) {
   const order = {
     orderId: 123,
-    orderUrl: new URL("/order/123/summary", url).href,
+    orderUrl: new URL("/order/123/summary", storeSettings.origin ?? url).href,
   };
   switch (template) {
     case EmailTemplates.AuthLogin:

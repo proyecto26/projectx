@@ -124,7 +124,7 @@ If you need a public endpoint, set `NGROK_AUTHTOKEN` locally and run `docker com
 
 ## Order email
 
-Set `ORDER_EMAIL_ORIGIN` on the Order service to the public HTTPS origin of your storefront, without a path. For local development, `http://localhost:3000` also works. Configure the [transactional sender](../architecture/README.md#transactional-email-rollout) and restart Order. Leave the origin empty to disable order email independently of login codes.
+Set `ORDER_EMAIL_ORIGIN` on the Order service to the public HTTPS origin of your storefront, without a path. If you set [`STORE_ORIGIN`](../architecture/README.md#storefront), both origins must match. Setting the storefront origin alone keeps order email disabled. For local development, `http://localhost:3000` also works. Configure the [transactional sender](../architecture/README.md#transactional-email-rollout) and restart Order. Leave the origin empty to disable order email independently of login codes.
 
 Open the local [confirmation](http://localhost:3000/email/order_success), [failed payment](http://localhost:3000/email/order_failed) and [cancellation](http://localhost:3000/email/order_cancelled) previews to check the layout with sample data. Previews never send mail. See the [browser captures and delivery checks](../qa/order-email/README.md).
 

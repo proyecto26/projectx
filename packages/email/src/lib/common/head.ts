@@ -1,5 +1,6 @@
 import {
   COLORS,
+  escapeHtml,
   FONT_SIZES,
   FONT_URLS,
   FONT_WEIGHTS,
@@ -10,8 +11,8 @@ import {
 
 export const getHeadTemplate = (title?: string, preview?: string) => `
   <mj-head>
-    <mj-title>${[PROJECT_NAME, title].filter(Boolean).join(" - ")}</mj-title>
-    ${preview ? `<mj-preview>${preview}</mj-preview>` : ""}
+    <mj-title>${escapeHtml([PROJECT_NAME, title].filter(Boolean).join(" - "))}</mj-title>
+    ${preview ? `<mj-preview>${escapeHtml(preview)}</mj-preview>` : ""}
     <mj-attributes>
       <mj-all font-family="${FONTS.primary}"></mj-all>
       <mj-text font-weight="${FONT_WEIGHTS.normal}" font-size="${

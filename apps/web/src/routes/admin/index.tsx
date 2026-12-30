@@ -1,8 +1,9 @@
+import { storeMeta } from "@/config/store";
 import { AdminDashboardPage } from "@/pages/admin/Dashboard";
 import { adminOrders } from "@/services/admin-orders.server";
 import type { Route } from "./+types/index";
 
-export const meta = () => [{ title: "ProjectX - Admin Dashboard" }];
+export const meta = storeMeta("Admin Dashboard");
 
 export async function loader({ request }: Route.LoaderArgs) {
   const api = await adminOrders(request);

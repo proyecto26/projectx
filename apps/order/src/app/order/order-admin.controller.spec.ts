@@ -1,6 +1,9 @@
 import { createMock } from "@golevelup/ts-jest";
+import type { ExecutionContext } from "@nestjs/common";
 import { Test, type TestingModule } from "@nestjs/testing";
+import { JwtAuthGuard } from "@projectx/core";
 import { PrismaService } from "@projectx/db";
+import request from "supertest";
 import { AppService } from "../app.service";
 import { OrderService } from "./order.service";
 import { OrderAdminController } from "./order-admin.controller";
@@ -28,6 +31,43 @@ describe("OrderAdminController", () => {
   it("should be defined", () => {
     expect(controller).toBeDefined();
     expect(service).toBeDefined();
+  });
+
+  it("checks current membership before showing the admin link", async () => {
+    const lookup = jest
+      .fn()
+      .mockResolvedValueOnce({ userId: 1 })
+      .mockResolvedValueOnce(null);
+    const module = await Test.createTestingModule({
+      controllers: [OrderAdminController],
+      providers: [
+        { provide: AppService, useValue: {} },
+        { provide: OrderService, useValue: {} },
+        {
+          provide: PrismaService,
+          useValue: { userRole: { findFirst: lookup } },
+        },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate(ctx: ExecutionContext) {
+          ctx.switchToHttp().getRequest().user = { id: 1 };
+          return true;
+        },
+      })
+      .compile();
+    const server = module.createNestApplication();
+    await server.init();
+    try {
+      const access = () =>
+        request(server.getHttpServer()).head("/orders/admin/access");
+      await access().expect("Cache-Control", "private, no-store").expect(204);
+      await access().expect(403);
+      expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.close();
+    }
   });
 
   describe("getStats", () => {

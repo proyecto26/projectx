@@ -1,5 +1,7 @@
 import mjml from "mjml";
-import { PROJECT_NAME } from "../common/constants";
+import { escapeHtml } from "../common/constants";
+import { getFooterTemplate } from "../common/footer";
+import { getHeaderTemplate } from "../common/header";
 
 export type OrderEmailData = {
   orderId: number;
@@ -17,14 +19,6 @@ const usd = new Intl.NumberFormat("en-US", {
   currency: "USD",
   style: "currency",
 });
-
-const escapeHtml = (text: string) =>
-  text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 
 function totals(receipt: OrderReceipt) {
   const row = (label: string, amount: number, total = false) =>
@@ -57,11 +51,7 @@ export function renderOrderEmail(
       </mj-attributes>
     </mj-head>
     <mj-body width="560px" background-color="#f3f5f4">
-      <mj-section padding="24px 0 12px">
-        <mj-column>
-          <mj-text font-size="20px" font-weight="700" color="#0f766e">${PROJECT_NAME}</mj-text>
-        </mj-column>
-      </mj-section>
+      ${getHeaderTemplate()}
       <mj-section padding="18px 0" background-color="#ffffff" border-radius="14px">
         <mj-column>
           <mj-text font-size="14px" color="#535c5b" padding-bottom="0">Order #${data.orderId}</mj-text>
@@ -78,6 +68,7 @@ export function renderOrderEmail(
           <mj-text font-size="14px" color="#535c5b">Sign in with the email address you used at checkout.</mj-text>
         </mj-column>
       </mj-section>
+      ${getFooterTemplate(null)}
     </mj-body>
   </mjml>`);
   if (errors.length) throw new Error("Could not render order email");

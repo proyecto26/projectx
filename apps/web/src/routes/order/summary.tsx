@@ -1,11 +1,12 @@
 import type { OrderSummaryDto } from "@projectx/models";
 import { Link, redirect } from "react-router";
 import { orderAPIUrl } from "@/config/app.config.server";
+import { storeMeta } from "@/config/store";
 import OrderSummary from "@/pages/OrderSummary";
 import { authRequest } from "@/services/http.server";
 import type { Route } from "./+types/summary";
 
-export const meta = () => [{ title: "ProjectX - Order summary" }];
+export const meta = storeMeta("Order summary");
 
 export async function loader({ request, params }: Route.LoaderArgs) {
   const { orderId } = params;

@@ -198,6 +198,17 @@ Each service requires specific environment variables:
 - `PRODUCT_PORT`: Service port (default: 8083)
 - `JWT_SECRET`: Same secret as Auth service
 
+### Storefront
+
+Set the public `STORE_*` values in the [root environment file](../../.env.example) and pass the same values to Web, Auth and Order at runtime. Restart all three after editing them. The root loader exposes only the storefront fields to the browser.
+
+- `STORE_NAME` defaults to ProjectX. Quote it in your environment file if it includes spaces. Set the sender display name separately with `EMAIL_FROM_NAME`.
+- `STORE_ORIGIN` is the public HTTPS origin, without a path. Local development also accepts `http://localhost:3000`. Email links to the storefront and legal pages need this value. Delivery of [order emails](../payment/README.md#order-email) stays opt-in.
+- `STORE_LOGO_PATH` is an optional public file such as `/brand.png`. Put the file under `apps/web/public` before building Web. Emails include the image when the origin is set. An empty path keeps the current header icon and uses the store name in email.
+- `STORE_SUPPORT_EMAIL` and the HTTPS profiles `STORE_FACEBOOK_URL`, `STORE_INSTAGRAM_URL`, `STORE_GITHUB_URL` are optional. Empty values hide the links. Set your support address and review the sample legal pages before going live.
+
+Open [the login preview](http://localhost:3000/email/auth_login) and [the receipt preview](http://localhost:3000/email/order_success) to check the shared branding without sending mail.
+
 ## Transactional email rollout
 
 1. [Verify the sender domain in Resend](https://resend.com/domains) and create a sending key. Set `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME` for auth, order and any generated service with email enabled. Use a simple display name such as `Demo Shop` without commas or address delimiters. Supply the key through deployment secrets. Set `LOGIN_CODE_SECRET` in auth only.

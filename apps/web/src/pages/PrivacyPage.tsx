@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { ChevronRight } from "lucide-react";
 import { NavLink } from "react-router";
+import { useStore } from "@/config/store";
 
 interface Section {
   number: number;
@@ -43,17 +44,12 @@ const sections: Section[] = [
     number: 6,
     title: "Your Rights",
     content:
-      "You have the right to access, correct, or delete your personal data. You may also request data portability or restrict processing. To exercise these rights, contact us at privacy@projectx.com. We will respond to your request within 30 days.",
-  },
-  {
-    number: 7,
-    title: "Contact Us",
-    content:
-      "For privacy-related questions or concerns, contact our Data Protection Officer at privacy@projectx.com or through the Help Center in your account settings.",
+      "You have the right to access, correct, or delete your personal data. You may also request data portability or restrict processing.",
   },
 ];
 
 export function PrivacyPage() {
+  const { name, supportEmail } = useStore();
   return (
     <motion.div
       className="min-h-screen bg-gray-50 dark:bg-gray-900"
@@ -61,7 +57,7 @@ export function PrivacyPage() {
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4 }}
     >
-      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-8 lg:px-[120px]">
+      <div className="wrap-anywhere mx-auto max-w-4xl px-4 py-8 sm:px-8 lg:px-[120px]">
         {/* Breadcrumb */}
         <nav className="mb-6 flex items-center gap-1.5 text-gray-500 text-sm dark:text-gray-400">
           <NavLink
@@ -97,7 +93,7 @@ export function PrivacyPage() {
           className="mb-10 text-slate-900 leading-[1.7] dark:text-slate-100"
           style={{ fontSize: "15px" }}
         >
-          At ProjectX, we take your privacy seriously. This Privacy Policy
+          At {name}, we take your privacy seriously. This Privacy Policy
           explains how we collect, use, disclose, and safeguard your information
           when you use our marketplace platform.
         </p>
@@ -127,16 +123,21 @@ export function PrivacyPage() {
           ))}
         </div>
 
-        {/* Footer */}
-        <div className="mt-16">
-          <hr className="border-gray-200 dark:border-gray-700" />
-          <p
-            className="mt-6 text-center text-slate-500 dark:text-slate-400"
-            style={{ fontSize: "14px" }}
-          >
-            &copy; {new Date().getFullYear()} ProjectX. All rights reserved.
-          </p>
-        </div>
+        {supportEmail && (
+          <div className="wrap-anywhere mt-10">
+            <h2 className="mb-3 font-semibold text-xl">7. Contact us</h2>
+            <p>
+              For privacy questions, email{" "}
+              <a
+                className="underline underline-offset-4"
+                href={`mailto:${supportEmail}`}
+              >
+                {supportEmail}
+              </a>
+              .
+            </p>
+          </div>
+        )}
       </div>
     </motion.div>
   );

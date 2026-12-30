@@ -10,6 +10,7 @@ import {
 } from "react-router";
 import { saveCookie } from "../../utils";
 import { ShoppingCartDrawer } from "../drawers";
+import { accountLinks } from "../navigation/store";
 import { MobileSearch } from "./MobileSearch";
 import {
   isPageLink,
@@ -17,7 +18,17 @@ import {
   PhotoSearchButton,
 } from "./PhotoSearchButton";
 
-export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
+export function BuyerHeader({
+  signedIn,
+  isAdmin,
+  title = "ProjectX",
+  logoImgSrc,
+}: {
+  signedIn?: boolean;
+  isAdmin?: boolean;
+  title?: string;
+  logoImgSrc?: string;
+}) {
   const { pathname } = useLocation();
   const compact = useMatch("/profile");
 
@@ -42,16 +53,26 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
       <div className="mx-auto flex max-w-[1280px] flex-wrap items-center gap-1 px-4 py-2 md:gap-4 md:py-4">
         <Link
           to="/marketplace"
-          className={`mr-auto flex min-h-11 items-center gap-1 font-extrabold text-xl tracking-tight ${compact ? "" : "md:mr-6"}`}
+          className={`mr-auto flex min-h-11 min-w-0 max-w-[calc(100%_-_9rem)] items-center gap-1 font-extrabold text-xl tracking-tight md:max-w-56 ${compact ? "max-md:max-w-[calc(100%_-_12rem)]" : "md:mr-6"}`}
         >
-          <Layers
-            className={
-              compact
-                ? "hidden text-(--primary) min-[360px]:block"
-                : "text-(--primary)"
-            }
-          />
-          ProjectX
+          {logoImgSrc ? (
+            <img
+              src={logoImgSrc}
+              alt=""
+              width="24"
+              height="24"
+              className="size-6 shrink-0 object-contain"
+            />
+          ) : (
+            <Layers
+              className={
+                compact
+                  ? "hidden shrink-0 text-(--primary) min-[360px]:block"
+                  : "shrink-0 text-(--primary)"
+              }
+            />
+          )}
+          <span className="truncate">{title}</span>
         </Link>
         {!compact && (
           <Form
@@ -137,13 +158,12 @@ export function BuyerHeader({ signedIn }: { signedIn?: boolean }) {
             </MenuButton>
             <MenuItems className="absolute right-0 z-30 grid w-48 rounded-lg border border-(--border) bg-(--background) p-2 shadow-lg">
               {[
-                ["/profile", "Your profile"],
-                ["/admin", "Admin dashboard"],
-                ["/logout", "Sign out"],
-              ].map(([to, label]) => (
-                <MenuItem key={to}>
-                  <Link className="p-3 data-focus:bg-(--accent)" to={to ?? "/"}>
-                    {label}
+                ...accountLinks(isAdmin),
+                { href: "/logout", title: "Sign out" },
+              ].map(({ href, title }) => (
+                <MenuItem key={href}>
+                  <Link className="p-3 data-focus:bg-(--accent)" to={href}>
+                    {title}
                   </Link>
                 </MenuItem>
               ))}

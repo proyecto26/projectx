@@ -4,7 +4,6 @@ import {
   data,
   Form,
   isRouteErrorResponse,
-  type MetaFunction,
   redirectDocument,
   useLocation,
   useRouteError,
@@ -12,6 +11,7 @@ import {
 import { useCart } from "react-use-cart";
 import { useAuthenticityToken } from "remix-utils/csrf/react";
 import invariant from "tiny-invariant";
+import { storeMeta } from "@/config/store";
 import { getAuthSession } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
 import { CheckoutPage, CheckoutUnavailable } from "../pages/CheckoutPage";
@@ -20,15 +20,7 @@ import expiredCheckoutStyles from "../pages/expired-checkout.css?url";
 import { type OrderWorkflowInput, useOrderWorkflow } from "../providers";
 import type { Route } from "./+types/checkout";
 
-export const meta: MetaFunction = () => {
-  return [
-    { title: "ProjectX - Checkout" },
-    {
-      name: "description",
-      content: "Complete your purchase securely.",
-    },
-  ];
-};
+export const meta = storeMeta("Checkout", "Complete your purchase securely.");
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

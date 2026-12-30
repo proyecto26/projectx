@@ -1,12 +1,14 @@
 import { Layout, type LayoutProps } from "@projectx/ui";
 import { createContext, useContext } from "react";
-
+import { useRouteLoaderData } from "react-router";
 import { useAuth } from "@/providers";
+import type { loader } from "@/root";
 
 const InsidePageLayout = createContext(false);
 
 export function PageLayout({ children, ...props }: Omit<LayoutProps, "buyer">) {
   const { user, isAuthenticated } = useAuth();
+  const root = useRouteLoaderData<typeof loader>("root");
   // A page rendered inside a route layout already has navigation and a footer.
   if (useContext(InsidePageLayout)) return <>{children}</>;
 
@@ -14,6 +16,11 @@ export function PageLayout({ children, ...props }: Omit<LayoutProps, "buyer">) {
     <InsidePageLayout value={true}>
       <Layout
         buyer
+        title={root?.store.name}
+        logoImgSrc={root?.store.logoPath}
+        supportEmail={root?.store.supportEmail}
+        social={root?.store.social}
+        isAdmin={root?.isAdmin}
         isAuthenticated={isAuthenticated}
         email={user?.email}
         {...props}
