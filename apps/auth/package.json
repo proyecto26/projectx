@@ -17,7 +17,7 @@
     "test:watch": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --watch",
     "test:cov": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --coverage",
     "test:debug": "node --experimental-vm-modules --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/jest/bin/jest.js --runInBand",
-    "test:e2e": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config ./test/jest-e2e.json"
+    "dev": "nest start --watch --exec \"node -r dotenv-mono/load\""
   },
   "dependencies": {
     "@nestjs/common": "12.3.3",
@@ -52,6 +52,7 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^25.0.9",
     "@types/supertest": "^6.0.3",
+    "dotenv-mono": "^1.5.1",
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.7",

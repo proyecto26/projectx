@@ -306,6 +306,9 @@ importers:
       '@types/supertest':
         specifier: ^6.0.3
         version: 6.0.3
+      dotenv-mono:
+        specifier: ^1.5.1
+        version: 1.5.1
       eslint:
         specifier: ^9.39.2
         version: 9.39.2(jiti@2.7.0)(supports-color@8.1.1)
@@ -545,6 +548,9 @@ importers:
       '@types/supertest':
         specifier: ^6.0.3
         version: 6.0.3
+      dotenv-mono:
+        specifier: ^1.5.1
+        version: 1.5.1
       eslint:
         specifier: ^9.39.2
         version: 9.39.2(jiti@2.7.0)(supports-color@8.1.1)
@@ -669,6 +675,9 @@ importers:
       '@types/supertest':
         specifier: ^6.0.3
         version: 6.0.3
+      dotenv-mono:
+        specifier: ^1.5.1
+        version: 1.5.1
       eslint:
         specifier: ^9.39.2
         version: 9.39.2(jiti@2.7.0)(supports-color@8.1.1)

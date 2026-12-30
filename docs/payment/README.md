@@ -74,17 +74,16 @@ sequenceDiagram
 
 ## Webhook Events
 
-The system handles the following Stripe webhook events:
+Order forwards payment intent events to the Temporal workflow for the corresponding checkout.
 
-1. `payment_intent.succeeded`
-   - Payment was successful
-   - Order is marked as paid
-   - Confirmation email is sent
+| Stripe event | Workflow behavior |
+| --- | --- |
+| `payment_intent.created`, `payment_intent.processing` | Track the pending payment |
+| `payment_intent.succeeded` | Confirm the order and record the completed payment |
+| `payment_intent.payment_failed` | Evaluate the decline and offer another attempt when allowed |
+| `payment_intent.canceled` | Finish the unpaid order according to the cancellation reason |
 
-2. `payment_intent.payment_failed`
-   - Payment failed
-   - Order is marked as failed
-   - User is notified of failure
+See the [payment workflow rules](../backend/TEMPORAL.md#payments-in-the-order-workflows) for the retry limit and timeout.
 
 ## Testing Payments
 
@@ -98,24 +97,16 @@ Use these test card numbers for development:
 
 ### Testing Webhooks
 
-1. Using Stripe CLI:
-```bash
-# Listen for webhooks
-stripe listen --forward-to localhost:8082/webhook
+Use Stripe test mode. Set `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY` to the corresponding test keys in your local environment. Start the Stripe CLI listener and leave it running.
 
-# Trigger test events
-stripe trigger payment_intent.succeeded
-stripe trigger payment_intent.payment_failed
+```sh
+stripe login
+stripe listen --forward-to localhost:8082/order/webhook
 ```
 
-2. Using ngrok:
-```bash
-# Start ngrok tunnel
-docker-compose up ngrok-order
+Set `STRIPE_WEBHOOK_SECRET` to the listener's signing secret in the local environment and restart Order. Create a checkout through the storefront so the payment intent carries the order reference and user ID. Check the [test scenarios](qa/README.md). Generic CLI triggers lack the metadata needed to update a ProjectX order.
 
-# Get the public URL from ngrok UI
-open http://localhost:4040
-```
+If you need a public endpoint, set `NGROK_AUTHTOKEN` locally and run `docker compose --profile ngrok up -d ngrok-order`. Find the public URL in the [local inspector](http://localhost:4040/), append `/order/webhook` and use the signing secret for that test endpoint.
 
 ## Security Considerations
 

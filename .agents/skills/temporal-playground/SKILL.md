@@ -27,12 +27,21 @@ A visual, node-based workflow designer built with React 19, React Flow 12, and Z
   public/          # Vite build output (served by MCP server)
 ```
 
-**Scripts:**
-- `pnpm playground:dev` -- starts Vite dev server (:4344) with hot reload (proxies API to :4343)
-- `pnpm playground` -- production mode, serves built UI from `public/` on :4343 (standalone, no Claude Code)
-- `pnpm playground:build` -- builds both server and UI for production
+## First run
 
-**Important:** Claude Code auto-starts the MCP server (HTTP :4343 + stdio) via `.mcp.json`. The `playground:dev` script only starts Vite — it does NOT start the API server, since Claude Code already manages it. The Vite proxy forwards `/events`, `/prompt`, `/respond`, `/api/*` to :4343.
+Use Node.js 24 with its bundled npm. Run these commands from the repository root.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm playground:build
+pnpm playground
+```
+
+Open [the workflow builder](http://localhost:4343/). The build runs `npm ci`
+for the server and UI using their own lockfiles, then builds both packages.
+Run `pnpm playground:build` again after changing the server or bundled UI.
+If Claude Code already runs the built MCP server via `.mcp.json`, skip
+`pnpm playground` to avoid a second listener on port 4343.
 
 ## When to use this skill
 
@@ -52,15 +61,12 @@ The UI also auto-discovers workflows on mount via `GET /api/workflows` (backed b
 
 ### 2. Start the UI and watch for prompts
 
-The MCP server starts automatically when Claude Code launches (configured in `.mcp.json`). You only need to start the Vite UI:
+For hot reload, keep the server running on port 4343 and start the Vite UI
+from the repository root in another terminal. Vite proxies API requests to
+the existing server.
 
 ```bash
 pnpm playground:dev   # Vite dev server with hot reload at http://localhost:4344/
-```
-
-For standalone/production mode (no Claude Code, serves built UI directly):
-```bash
-pnpm playground       # API + static UI at http://localhost:4343/
 ```
 
 After the UI is open, call the `temporal_watch` MCP tool to wait for prompts. When a prompt arrives, check the `[CHAT]` or `[APPLY CHANGES]` label:
@@ -138,16 +144,6 @@ Implementation Notes:
 ```
 
 When `mode` is `"modify"`, `source` contains `{ path, utilsPath, service }` pointing to the existing files.
-
-## Building
-
-```bash
-# Install UI deps (use npm, not pnpm -- isolated from monorepo)
-cd .agents/skills/temporal-playground/ui && npm install
-
-# Build everything (server + UI) for production
-pnpm playground:build
-```
 
 ## Common mistakes to avoid
 

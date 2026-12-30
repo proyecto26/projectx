@@ -6,9 +6,9 @@ Run the [mobile buyer and PWA checks](MOBILE_QA.md) before recording device resu
 
 - Install: `pnpm install`
 - Build all: `pnpm build` (runs `turbo run build`)
-- Dev web: `pnpm --filter web dev`
-- Storybook: `pnpm --filter storybook dev`
-- Lint/format: `pnpm check` (Biome)
+- Dev web: `pnpm dev:web`
+- Storybook: `pnpm storybook`
+- Run `pnpm lint` to check the workspace and `pnpm lint:fix` to apply Biome fixes.
 
 ## UI package
 
@@ -38,7 +38,7 @@ for engine in chromium webkit; do
 done
 ```
 
-On branches containing the checkout recovery suite, run it against the same build.
+Run checkout recovery against the same build.
 
 ```sh
 for engine in chromium webkit; do
