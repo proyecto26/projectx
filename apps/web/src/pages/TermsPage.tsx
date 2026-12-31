@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { ChevronRight } from "lucide-react";
 import { NavLink } from "react-router";
+import { useStore } from "@/config/store";
 
 interface Section {
   number: number;
@@ -8,12 +9,11 @@ interface Section {
   content: string;
 }
 
-const sections: Section[] = [
+const terms = (name: string): Section[] => [
   {
     number: 1,
     title: "Acceptance of Terms",
-    content:
-      "By creating an account or using ProjectX, you acknowledge that you have read, understood, and agree to be bound by these Terms. If you do not agree, you must not use our platform. We reserve the right to modify these Terms at any time, and your continued use constitutes acceptance of any changes.",
+    content: `By creating an account or using ${name}, you acknowledge that you have read, understood, and agree to be bound by these Terms. If you do not agree, you must not use our platform. We reserve the right to modify these Terms at any time, and your continued use constitutes acceptance of any changes.`,
   },
   {
     number: 2,
@@ -24,8 +24,7 @@ const sections: Section[] = [
   {
     number: 3,
     title: "Marketplace Conduct",
-    content:
-      "Users agree not to engage in fraudulent activities, sell prohibited items, manipulate reviews or ratings, harass other users, or violate any applicable laws. ProjectX reserves the right to suspend or terminate accounts that violate these guidelines.",
+    content: `Users agree not to engage in fraudulent activities, sell prohibited items, manipulate reviews or ratings, harass other users, or violate any applicable laws. ${name} reserves the right to suspend or terminate accounts that violate these guidelines.`,
   },
   {
     number: 4,
@@ -36,24 +35,17 @@ const sections: Section[] = [
   {
     number: 5,
     title: "Intellectual Property",
-    content:
-      "All content on ProjectX, including logos, designs, text, and software, is the property of ProjectX or its licensors. Sellers retain ownership of their product listings but grant ProjectX a license to display and promote their content on the platform.",
+    content: `All content on ${name}, including logos, designs, text, and software, is the property of ${name} or its licensors. Sellers retain ownership of their product listings but grant ${name} a license to display and promote their content on the platform.`,
   },
   {
     number: 6,
     title: "Limitation of Liability",
-    content:
-      "ProjectX provides the platform 'as is' and makes no warranties regarding the quality of products sold by third-party sellers. To the maximum extent permitted by law, ProjectX shall not be liable for indirect, incidental, or consequential damages arising from the use of our services.",
-  },
-  {
-    number: 7,
-    title: "Contact Information",
-    content:
-      "If you have questions about these Terms, please contact us at legal@projectx.com or through our Help Center.",
+    content: `${name} provides the platform 'as is' and makes no warranties regarding the quality of products sold by third-party sellers. To the maximum extent permitted by law, ${name} shall not be liable for indirect, incidental, or consequential damages arising from the use of our services.`,
   },
 ];
 
 export function TermsPage() {
+  const { name, supportEmail } = useStore();
   return (
     <motion.div
       className="min-h-screen bg-white dark:bg-gray-950"
@@ -61,7 +53,7 @@ export function TermsPage() {
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4 }}
     >
-      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-8 lg:px-[120px]">
+      <div className="wrap-anywhere mx-auto max-w-4xl px-4 py-12 sm:px-8 lg:px-[120px]">
         {/* Breadcrumb */}
         <nav className="mb-8 flex items-center gap-1.5 text-slate-500 text-sm dark:text-slate-400">
           <NavLink
@@ -103,14 +95,14 @@ export function TermsPage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, delay: 0.1 }}
         >
-          Welcome to ProjectX. By accessing or using our marketplace platform,
-          you agree to be bound by these Terms of Use. Please read them
-          carefully before using our services.
+          Welcome to {name}. By accessing or using our marketplace platform, you
+          agree to be bound by these Terms of Use. Please read them carefully
+          before using our services.
         </motion.p>
 
         {/* Sections */}
         <div className="space-y-8">
-          {sections.map((section, index) => (
+          {terms(name).map((section, index) => (
             <motion.section
               key={section.number}
               initial={{ opacity: 0, y: 12 }}
@@ -133,16 +125,21 @@ export function TermsPage() {
           ))}
         </div>
 
-        {/* Footer */}
-        <div className="mt-12">
-          <hr className="border-slate-200 dark:border-slate-800" />
-          <p
-            className="mt-6 text-slate-500 dark:text-slate-400"
-            style={{ fontSize: "14px" }}
-          >
-            &copy; {new Date().getFullYear()} ProjectX. All rights reserved.
-          </p>
-        </div>
+        {supportEmail && (
+          <div className="wrap-anywhere mt-10">
+            <h2 className="mb-3 font-semibold text-xl">7. Contact us</h2>
+            <p>
+              For terms of use questions, email{" "}
+              <a
+                className="underline underline-offset-4"
+                href={`mailto:${supportEmail}`}
+              >
+                {supportEmail}
+              </a>
+              .
+            </p>
+          </div>
+        )}
       </div>
     </motion.div>
   );

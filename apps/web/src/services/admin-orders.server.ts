@@ -13,6 +13,22 @@ import type {
 } from "../types/admin-orders";
 import { visitorHeaders } from "./visitor.server";
 
+/** Menu visibility only. Every admin request still goes through both guards. */
+export async function canOpenDashboard(request: Request, token: string) {
+  if (!token) return false;
+  try {
+    const response = await fetch(`${orderAPIUrl}/order/orders/admin/access`, {
+      method: "HEAD",
+      headers: { ...visitorHeaders(request), Authorization: `Bearer ${token}` },
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(1200)]),
+      redirect: "error",
+    });
+    return response.status === 204;
+  } catch {
+    return false;
+  }
+}
+
 export async function adminOrders(request: Request) {
   const token = await getAccessTokenOrRedirect(request);
   const client = axios.create({

@@ -1,14 +1,13 @@
+import { storeSettings } from "@projectx/email";
 import { SEARCH_IMAGE_MAX_BYTES, type UserDto } from "@projectx/models";
 import type React from "react";
 import { useEffect, useEffectEvent } from "react";
-
 import {
   data,
   isRouteErrorResponse,
   Links,
   type LinksFunction,
   Meta,
-  type MetaFunction,
   Outlet,
   Scripts,
   ScrollRestoration,
@@ -19,6 +18,7 @@ import {
 } from "react-router";
 import { ToastContainer } from "react-toastify";
 import { AuthenticityTokenProvider } from "remix-utils/csrf/react";
+import { canOpenDashboard } from "@/services/admin-orders.server";
 import type { Route } from "./+types/root";
 import { pageSearch, semanticSearch } from "./config/app.config.server";
 import { getEnv } from "./config/env.server";
@@ -34,9 +34,9 @@ import {
 } from "./providers";
 import "./styles.css"; // Import global styles here
 
-export const meta: MetaFunction = () => [
+export const meta: Route.MetaFunction = ({ loaderData }) => [
   {
-    title: "ProjectX App",
+    title: loaderData?.store.name ?? "Store",
   },
 ];
 
@@ -78,6 +78,8 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   return data(
     {
       user,
+      store: storeSettings,
+      isAdmin: await canOpenDashboard(request, accessToken),
       theme,
       csrfToken,
       accessToken,

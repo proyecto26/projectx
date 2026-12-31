@@ -73,11 +73,11 @@ export function CreditsPage() {
           Credits
         </h1>
         <p className="mt-4 text-[15px] text-slate-600 leading-7 dark:text-slate-300">
-          Every product in the ProjectX demo catalog is a 3D model published
-          under an open license. Each product page names its source and license.
-          Prices are for demo print orders: checkout runs in Stripe test mode
-          and nothing is made or shipped. The model files are free to download
-          under their license.
+          Every product in the demo catalog is a 3D model published under an
+          open license. Each product page names its source and license. Prices
+          are for demo print orders: checkout runs in Stripe test mode and
+          nothing is made or shipped. The model files are free to download under
+          their license.
         </p>
 
         <div className="mt-10 space-y-10">

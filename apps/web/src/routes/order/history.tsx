@@ -1,10 +1,11 @@
 import { Link } from "react-router";
 import { orderAPIUrl } from "@/config/app.config.server";
+import { storeMeta } from "@/config/store";
 import { type BuyerHistory, OrderHistory } from "@/pages/OrderHistory";
 import { authRequest } from "@/services/http.server";
 import type { Route } from "./+types/history";
 
-export const meta = () => [{ title: "ProjectX - Order history" }];
+export const meta = storeMeta("Order history");
 export async function loader({ request }: Route.LoaderArgs) {
   const before = new URL(request.url).searchParams.get("before");
   if (

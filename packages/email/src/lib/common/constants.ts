@@ -1,3 +1,5 @@
+import { storeSettings } from "../../config/store";
+
 export const COLORS = {
   primary: "#4CAF50",
   secondary: "#2196F3",
@@ -39,11 +41,6 @@ export const SPACING = {
   xl: "48px",
 };
 
-export const IMAGES = {
-  LOGO: "https://via.placeholder.com/150x50.png?text=MarketPlace+Logo",
-  HERO: "http://191n.mj.am/img/191n/1t/h0.jpg",
-};
-
 export const FONT_URLS = {
   ROBOTO:
     "https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap",
@@ -51,8 +48,12 @@ export const FONT_URLS = {
     "https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap",
 };
 
-export const PROJECT_NAME = "ProjectX";
+export const PROJECT_NAME = storeSettings.name;
 
-export const PROJECT_LINKS = {
-  CONTACT_US: "mailto:support@projectx.com",
-};
+export const escapeHtml = (text: string) =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");

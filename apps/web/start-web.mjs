@@ -28,7 +28,9 @@ export async function startWeb(t, api, env = {}) {
         ORDER_API_URL: api,
         PRODUCT_API_URL: api,
         STRIPE_PUBLISHABLE_KEY: "pk_test_disabled",
-        ...env,
+        ...(typeof env === "function"
+          ? env(`http://127.0.0.1:${testPort}`)
+          : env),
       },
     },
   );

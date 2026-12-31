@@ -7,6 +7,7 @@ import {
   EmailTemplates,
   EmailValidationError,
   getEmailTemplate,
+  storeSettings,
 } from "@projectx/email";
 import { OrderStatus, PaymentStatus } from "@projectx/models/enums";
 import { ApplicationFailure } from "@temporalio/common";
@@ -17,6 +18,7 @@ function storefront(value: string) {
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if (
       (url.protocol === "https:" || (local && url.protocol === "http:")) &&
+      (!storeSettings.origin || storeSettings.origin === url.origin) &&
       (value === url.origin || value === `${url.origin}/`)
     )
       return url.origin;

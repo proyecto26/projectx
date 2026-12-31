@@ -1,7 +1,7 @@
 import { data } from "react-router";
 import { z } from "zod";
-
 import { authAPIUrl } from "@/config/app.config.server";
+import { storeMeta } from "@/config/store";
 import {
   expiredSession,
   getAccessTokenOrRedirect,
@@ -12,7 +12,7 @@ import { ProfilePage } from "@/pages/Profile";
 import { visitorHeaders } from "@/services/visitor.server";
 import type { Route } from "./+types/profile";
 
-export const meta = () => [{ title: "Your profile · ProjectX" }];
+export const meta = storeMeta("Your profile");
 export const headers = () => ({ "Cache-Control": "private, no-store" });
 
 const text = z.string().trim().max(100);

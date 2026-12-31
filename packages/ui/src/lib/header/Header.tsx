@@ -11,6 +11,7 @@ import { ShoppingCartDrawer } from "../drawers";
 import { Search } from "../inputs/search/Search";
 import { MobileNavigation } from "../navigation/MobileNavigation";
 import type { NavigationSection } from "../navigation/Navigation";
+import { accountLinks } from "../navigation/store";
 import { MobileSearch } from "./MobileSearch";
 
 export interface HeaderProps {
@@ -21,6 +22,7 @@ export interface HeaderProps {
   className?: string;
   searchPlaceholder?: string;
   isAuthenticated?: boolean;
+  isAdmin?: boolean;
   email?: string;
 }
 
@@ -34,6 +36,7 @@ export function Header({
   desktopLinks,
   className,
   isAuthenticated,
+  isAdmin,
   email,
 }: HeaderProps) {
   const { isScrolled } = useScroll();
@@ -171,16 +174,15 @@ export function Header({
                     className="absolute right-0 z-20 mt-2 w-48 origin-top-right rounded-xl bg-(--card) py-1 shadow-xl ring-1 ring-black/5 transition focus:outline-none data-[closed]:scale-95 data-[closed]:opacity-0 data-[enter]:duration-100 data-[leave]:duration-75 data-[enter]:ease-out data-[leave]:ease-in"
                   >
                     {[
-                      { to: "/profile", label: "Your Profile" },
-                      { to: "/admin", label: "Admin Dashboard" },
-                      { to: "/logout", label: "Sign out" },
+                      ...accountLinks(isAdmin),
+                      { href: "/logout", title: "Sign out" },
                     ].map((item) => (
-                      <MenuItem key={item.to}>
+                      <MenuItem key={item.href}>
                         <Link
-                          to={item.to}
+                          to={item.href}
                           className="block px-4 py-2 text-(--foreground) text-sm data-[focus]:bg-(--muted)"
                         >
-                          {item.label}
+                          {item.title}
                         </Link>
                       </MenuItem>
                     ))}

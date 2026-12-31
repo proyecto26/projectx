@@ -1,17 +1,10 @@
-import type { MetaFunction } from "react-router";
-
+import { storeMeta } from "@/config/store";
 import { CreditsPage } from "@/pages/CreditsPage";
 
-export const meta: MetaFunction = () => {
-  return [
-    { title: "ProjectX - Credits" },
-    {
-      name: "description",
-      content:
-        "Sources and licenses of the 3D models in the ProjectX demo catalog.",
-    },
-  ];
-};
+export const meta = storeMeta(
+  "Credits",
+  "Sources and licenses of the 3D models in the demo catalog.",
+);
 
 export default function Credits() {
   return <CreditsPage />;

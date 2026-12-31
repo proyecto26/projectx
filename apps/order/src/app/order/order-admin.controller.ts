@@ -3,6 +3,8 @@ import {
   Body,
   Controller,
   Get,
+  Head,
+  Header,
   HttpCode,
   Param,
   ParseIntPipe,
@@ -41,6 +43,15 @@ export class OrderAdminController {
     private readonly orderService: OrderService,
     private readonly appService: AppService,
   ) {}
+
+  @Head("access")
+  @HttpCode(204)
+  @Header("Cache-Control", "private, no-store")
+  @ApiOperation({
+    summary: "Check whether the current user can open the dashboard",
+  })
+  @ApiResponse({ status: 204, description: "Admin access granted" })
+  checkAccess(): void {}
 
   @Get("stats")
   @ApiOperation({ summary: "Get dashboard statistics for admin" })

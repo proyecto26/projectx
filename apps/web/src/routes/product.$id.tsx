@@ -5,10 +5,10 @@ import { productAPIUrl } from "@/config/app.config.server";
 import { ProductDetailPage } from "@/pages/ProductDetailPage";
 import type { Route } from "./+types/product.$id";
 
-export const meta: Route.MetaFunction = ({ loaderData }) => {
+export const meta: Route.MetaFunction = ({ loaderData, matches }) => {
   const title = loaderData?.product?.name ?? "Product Detail";
   return [
-    { title: `ProjectX - ${title}` },
+    { title: `${matches[0]?.loaderData?.store.name ?? "Store"} - ${title}` },
     { name: "description", content: `View details for ${title}` },
   ];
 };

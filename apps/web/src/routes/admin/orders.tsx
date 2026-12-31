@@ -1,11 +1,12 @@
 import { data } from "react-router";
 import { z } from "zod";
+import { storeMeta } from "@/config/store";
 import { csrf } from "@/cookies/session.server";
 import { AdminOrdersPage } from "@/pages/admin/Orders";
 import { adminOrders } from "@/services/admin-orders.server";
 import type { Route } from "./+types/orders";
 
-export const meta = () => [{ title: "ProjectX - Orders" }];
+export const meta = storeMeta("Orders");
 const id = z.coerce.number().int().positive().max(2147483647);
 const querySchema = z.object({
   page: id.max(1000000).default(1),

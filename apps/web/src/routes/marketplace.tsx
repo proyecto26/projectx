@@ -1,8 +1,9 @@
 import type { ProductDto } from "@projectx/models";
 import axios from "axios";
-import type { MetaFunction, ShouldRevalidateFunctionArgs } from "react-router";
+import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { useNavigation, useRevalidator } from "react-router";
 import { productAPIUrl } from "@/config/app.config.server";
+import { storeMeta } from "@/config/store";
 import { statusOf, useProductSearch } from "@/hooks/useProductSearch";
 import { useProducts } from "@/hooks/useProducts";
 import { useSemanticSearch } from "@/hooks/useSemanticSearch";
@@ -19,16 +20,10 @@ import {
 import type { CatalogPage, SearchPage } from "@/types/catalog";
 import type { Route } from "./+types/marketplace";
 
-export const meta: MetaFunction = () => {
-  return [
-    { title: "ProjectX - Marketplace" },
-    {
-      name: "description",
-      content:
-        "Browse our wide selection of products in our online marketplace.",
-    },
-  ];
-};
+export const meta = storeMeta(
+  "Marketplace",
+  "Browse our wide selection of products in our online marketplace.",
+);
 
 /** `page` is null when the first page couldn't be loaded */
 type LoaderData = { categories: string[]; category?: string } & (

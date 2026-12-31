@@ -1,17 +1,10 @@
-import type { MetaFunction } from "react-router";
-
+import { storeMeta } from "@/config/store";
 import { PrivacyPage } from "@/pages/PrivacyPage";
 
-export const meta: MetaFunction = () => {
-  return [
-    { title: "ProjectX - Privacy Policy" },
-    {
-      name: "description",
-      content:
-        "Learn how ProjectX collects, uses, and protects your personal information.",
-    },
-  ];
-};
+export const meta = storeMeta(
+  "Privacy Policy",
+  "Learn how we collect, use, and protect your personal information.",
+);
 
 export default function Privacy() {
   return <PrivacyPage />;
