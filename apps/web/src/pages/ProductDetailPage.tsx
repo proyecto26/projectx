@@ -64,7 +64,7 @@ function Details({ product, relatedProducts }: ProductDetailPageProps) {
           aria-label="Zoom product image"
           disabled={!product.imageUrl}
           type="button"
-          className="relative mx-auto flex aspect-square w-full max-w-[min(100%,42dvh)] rounded-2xl bg-(--media) p-3 md:max-w-none"
+          className="relative mx-auto flex aspect-square w-full max-w-[min(100%,42dvh)] rounded-2xl bg-(--media) md:max-w-none [&>img]:p-3"
           onClick={() => zoom.current?.showModal()}
         >
           <ProductImage product={product} />
