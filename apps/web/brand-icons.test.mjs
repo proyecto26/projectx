@@ -16,6 +16,15 @@ function checkPng(bytes, size) {
   );
 }
 
+test("the header ships a self-contained, transparent rendition", () => {
+  const svg = asset("logo.svg").toString();
+  const embedded = /href="data:image\/png;base64,([^"]+)"/.exec(svg);
+  assert.ok(embedded);
+  const png = Buffer.from(embedded[1], "base64");
+  checkPng(png, 128);
+  assert.equal(png[25], 6, "Expected an RGBA header image");
+});
+
 test("the installed storefront keeps its identity and maskable icons", () => {
   const manifest = JSON.parse(asset("manifest.webmanifest").toString());
   assert.equal(manifest.id, "/marketplace");

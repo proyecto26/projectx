@@ -64,7 +64,7 @@ test("mobile search", { timeout: 90000 }, async (t) => {
   const cookie = (await storage.commitSession(session))
     .split(";")[0]
     .slice("__auth=".length);
-  for (const width of [390, 1440]) {
+  for (const width of [390, 768, 1440]) {
     await t.test(`shared storefront header at ${width}px`, async () => {
       const page = await browser.newPage({
         viewport: { width, height: 820 },
@@ -84,7 +84,16 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         const mark = brand.locator('img[alt=""]');
         assert.equal(await mark.getAttribute("src"), "/logo.svg");
         assert.ok(await mark.isVisible(), path);
-        assert.ok(await mark.evaluate((img) => img.naturalWidth > 0), path);
+        const side = width < 768 ? 36 : 40;
+        assert.deepEqual(
+          await mark.evaluate((img) => [
+            img.naturalWidth,
+            img.width,
+            img.height,
+          ]),
+          [128, side, side],
+          path,
+        );
         return header.evaluate((el) => ({
           height: el.offsetHeight,
           controls: Array.from(el.querySelectorAll("a,button,input"))
@@ -97,6 +106,16 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         }));
       };
       const home = await readHeader("/marketplace");
+      for (const [rel, href] of [
+        ["icon", "/favicon.ico"],
+        ["apple-touch-icon", "/buyer-180.png"],
+        ["manifest", "/manifest.webmanifest"],
+      ]) {
+        assert.equal(
+          await page.locator(`link[rel="${rel}"]`).getAttribute("href"),
+          href,
+        );
+      }
       assert.deepEqual(await readHeader("/login"), home);
       if (process.env.HEADER_CAPTURE)
         await page.screenshot({

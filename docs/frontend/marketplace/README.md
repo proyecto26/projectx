@@ -10,9 +10,11 @@ Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 110 to
 
 ## Storefront identity
 
-Use the [original ProjectX illustration](../../../apps/web/public/projectx.jpeg) for the README and install icons. Keep the X centered when previewing a circular Android mask. Use the [compact mark](../../../apps/web/public/logo.svg) for the favicon and the 24 px symbol beside ProjectX in the buyer header. On Profile below 360 px, keep the name and hide the symbol to leave room for search. The name labels the link, so the adjacent image has empty alt text.
+The [Constellations master](../../../apps/web/artwork/projectx.png) places the X against a circular sky. Keep the cloud tips and three suspended containers outside the circle. The [header mark](../../../apps/web/public/logo.svg) embeds a transparent 128 px PNG at the existing URL. Render it at 36 px on phones and 40 px from 768 px. On Profile below 360 px, show the name alone to keep search on the first row. The link gets its accessible name from the wordmark.
 
-To rebrand a fork, replace both square sources and run `node apps/web/build-icons.mjs` from the repository root with Playwright Chromium available. Commit the generated Apple touch icon, install icons and favicon with the sources. Check the files with `node --test apps/web/brand-icons.test.mjs`. The app ID, launch path and icon URLs stay stable.
+The favicon contains transparent 16, 32 and 48 px frames. Apple uses a 180 px opaque tile with the artwork at 88% of its width. The 192 and 512 px install tiles use 74% to keep the illustration within the safe circle. [Compare the two themes and mask previews](../../qa/storefront-brand/identity.png).
+
+To rebrand a fork, replace the square master and run `node apps/web/build-icons.mjs` at the root with Playwright Chromium available. Commit the source and generated files together. Run `node --test apps/web/brand-icons.test.mjs` and inspect the mask previews after replacing the source. The manifest ID, launch path and public icon URLs stay stable.
 
 ## Canvas map
 

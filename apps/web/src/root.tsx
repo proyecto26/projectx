@@ -44,6 +44,7 @@ export const links: LinksFunction = () => [
     href: "/manifest.webmanifest",
     crossOrigin: "use-credentials",
   },
+  { rel: "icon", href: "/favicon.ico", sizes: "16x16 32x32 48x48" },
   { rel: "apple-touch-icon", href: "/buyer-180.png" },
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
   {
