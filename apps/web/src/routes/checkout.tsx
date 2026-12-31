@@ -15,9 +15,10 @@ import invariant from "tiny-invariant";
 import { getAuthSession } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
 import { CheckoutPage, CheckoutUnavailable } from "../pages/CheckoutPage";
+import { ShippingForm } from "../pages/checkout/ShippingForm";
 import expiredCheckoutStyles from "../pages/expired-checkout.css?url";
 
-import { type OrderWorkflowInput, useOrderWorkflow } from "../providers";
+import { useOrderWorkflow } from "../providers";
 import type { Route } from "./+types/checkout";
 
 export const meta: MetaFunction = () => {
@@ -138,29 +139,6 @@ function CheckoutAttempt({ referenceId }: { referenceId: string }) {
     find().then(setLookup, setLookupError);
   }, [workflow.isHydrated]);
 
-  // Trigger the creation of the order workflow
-  useEffect(() => {
-    if (
-      lookup === "missing" &&
-      !workflowInitiatedRef.current &&
-      !hasOrder &&
-      workflow.status === "idle" &&
-      items.length > 0
-    ) {
-      workflowInitiatedRef.current = true;
-      void workflow.start({
-        referenceId,
-        billingAddress: "",
-        paymentMethod: "",
-        shippingAddress: "",
-        items: items.map((item) => ({
-          productId: Number(item.id),
-          quantity: item.quantity ?? 1,
-        })),
-      } as OrderWorkflowInput);
-    }
-  }, [lookup, workflow.status, workflow.start, hasOrder, items, referenceId]);
-
   // Clear the cart once the order exists, so a failure doesn't lose it
   const isOrderCreated = workflowInitiatedRef.current && !!workflow.result;
   useEffect(() => {
@@ -176,6 +154,31 @@ function CheckoutAttempt({ referenceId }: { referenceId: string }) {
     return <ExpiredCheckout />;
   }
 
+  if (
+    !error &&
+    !hasOrder &&
+    lookup === "missing" &&
+    workflow.status === "idle" &&
+    items.length > 0
+  ) {
+    return (
+      <ShippingForm
+        onContinue={(shippingAddress) => {
+          if (workflowInitiatedRef.current) return;
+          workflowInitiatedRef.current = true;
+          void workflow.start({
+            referenceId,
+            shippingAddress,
+            items: items.map((item) => ({
+              productId: Number(item.id),
+              quantity: item.quantity ?? 1,
+            })),
+          });
+        }}
+      />
+    );
+  }
+
   return (
     <CheckoutPage
       error={error}
@@ -185,7 +188,7 @@ function CheckoutAttempt({ referenceId }: { referenceId: string }) {
         (!hasOrder &&
           !lookupError &&
           workflow.status === "idle" &&
-          (lookup === "pending" || items.length > 0))
+          lookup === "pending")
       }
       currentCheckoutWorkflow={workflow}
       cancelOrder={workflow.cancelOrder}

@@ -29,7 +29,7 @@ import {
 } from "@nestjs/swagger";
 import { AuthenticatedUser, type AuthUser, JwtAuthGuard } from "@projectx/core";
 import {
-  CreateOrderDto,
+  CheckoutOrderDto,
   OrderDto,
   OrderStatusResponseDto,
 } from "@projectx/models";
@@ -67,9 +67,22 @@ export class AppController {
   @Post()
   async createOrder(
     @AuthenticatedUser() userDto: AuthUser,
-    @Body() orderDto: CreateOrderDto,
+    @Body() orderDto: CheckoutOrderDto,
   ) {
-    return this.appService.createOrder(userDto, orderDto);
+    const { name, address, city, region, postalCode, country } =
+      orderDto.shippingAddress;
+    return this.appService.createOrder(userDto, {
+      referenceId: orderDto.referenceId,
+      items: orderDto.items,
+      shippingAddress: [
+        name,
+        address,
+        `${city}, ${region} ${postalCode}`,
+        country,
+      ].join("\n"),
+      // Stripe collects billing details separately during payment.
+      billingAddress: "",
+    });
   }
 
   @ApiBearerAuth()

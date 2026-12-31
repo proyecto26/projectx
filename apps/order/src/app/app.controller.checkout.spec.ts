@@ -20,9 +20,14 @@ describe("checkout HTTP boundary", () => {
   const order = {
     referenceId,
     items: [{ productId: 117, quantity: 1 }],
-    billingAddress: "",
-    shippingAddress: "",
-    paymentMethod: "",
+    shippingAddress: {
+      name: "Alex Rivera",
+      address: "17 Market Street",
+      city: "Oakland",
+      region: "CA",
+      postalCode: "94607",
+      country: "United States",
+    },
   };
   const update = jest.fn();
   const catalog = jest.fn();
@@ -106,13 +111,40 @@ describe("checkout HTTP boundary", () => {
       .expect("Access-Control-Allow-Origin", origin);
     await server
       .post("/")
-      .set("Origin", origin + ".invalid")
+      .set("Origin", `${origin}.invalid`)
       .send(order)
       .expect(403);
     expect(catalog).not.toHaveBeenCalled();
     await post().send(order).expect(201);
     expect(update).toHaveBeenCalledTimes(1);
   });
+  it.each(
+    Object.keys(order.shippingAddress),
+  )("requires %s before checkout", async (field) => {
+    for (const value of [undefined, "  ", 123, "x".repeat(121), "a\nb"]) {
+      await post()
+        .send({
+          ...order,
+          shippingAddress: { ...order.shippingAddress, [field]: value },
+        })
+        .expect(400);
+    }
+    expect(catalog).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("requires a complete address and keeps the shipping fee on the server", async () => {
+    for (const shippingAddress of [undefined, "", [], {}]) {
+      await post()
+        .send({ ...order, shippingAddress })
+        .expect(400);
+    }
+    await post()
+      .send({ ...order, shippingCost: 0 })
+      .expect(400);
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed input before checking inventory", async () => {
     await post()
       .send({ ...order, items: [{ quantity: 1 }] })
