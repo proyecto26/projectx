@@ -40,7 +40,9 @@ import {
   WorkflowIdReusePolicy,
 } from "@temporalio/common";
 
+import { orderEmailOptions } from "../order-email-options";
 import { createOrder } from "../workflows/order.workflow";
+import { deliverOrderEmail } from "../workflows/order-email.workflow";
 
 const orderServerActions = defineServerActions(orderActions, {
   cancel: signalAction(cancelWorkflowSignal),
@@ -260,6 +262,18 @@ export class AppService {
     const handle = await this.getOwnedWorkflowHandle(user, referenceId);
     // No action takes an input yet. Validate it here when one does
     return orderServerActions.handle({ handle, name: action, actionId });
+  }
+
+  async notifyCancelledOrder(referenceId: string) {
+    try {
+      await this.getWorkflowClient().start(deliverOrderEmail, {
+        ...orderEmailOptions(referenceId),
+        taskQueue: this.taskQueue,
+      });
+    } catch (error) {
+      if (!(error instanceof WorkflowExecutionAlreadyStartedError))
+        this.logger.warn("Order email was not started");
+    }
   }
 
   async cancelOrder(user: Pick<AuthUser, "id">, referenceId: string) {

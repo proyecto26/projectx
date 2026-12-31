@@ -1,18 +1,10 @@
-import { getEmailHtml } from "../common/mjml";
+import { type OrderReceipt, renderOrderEmail } from "./receipt";
 
-export type OrderSuccessEmailData = {
-  orderId: string;
-};
-
-export function getOrderSuccessEmailHtml<T extends OrderSuccessEmailData>(
-  data: T,
-): string {
-  const body = `
-    <mj-section>
-      <mj-column>
-        <mj-text>Your order ${data.orderId} was successful!</mj-text>
-      </mj-column>
-    </mj-section>
-  `;
-  return getEmailHtml(body);
+export function getOrderSuccessEmailHtml(data: OrderReceipt) {
+  return renderOrderEmail(
+    data,
+    "Order confirmed",
+    "Thanks for your purchase. We received your payment.",
+    data,
+  );
 }

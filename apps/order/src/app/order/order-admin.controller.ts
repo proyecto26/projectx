@@ -139,6 +139,7 @@ export class OrderAdminController {
       );
       if (!closed)
         throw new BadRequestException("Order changed, please refresh");
+      await this.appService.notifyCancelledOrder(order.referenceId);
       return { message: "Order cancelled" };
     }
     // The payment workflow resolves races with Stripe before persisting a final state.

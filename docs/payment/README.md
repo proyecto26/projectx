@@ -143,6 +143,16 @@ If you need a public endpoint, set `NGROK_AUTHTOKEN` locally and run `docker com
    - Payment errors are logged and monitored
    - Users receive appropriate error messages
 
+## Order email
+
+Set `ORDER_EMAIL_ORIGIN` on the Order service to the public HTTPS origin of your storefront, without a path. For local development, `http://localhost:3000` also works. Configure the [transactional sender](../architecture/README.md#transactional-email-rollout) and restart Order. Leave the origin empty to disable order email independently of login codes.
+
+Open the local [confirmation](http://localhost:3000/email/order_success), [failed payment](http://localhost:3000/email/order_failed) and [cancellation](http://localhost:3000/email/order_cancelled) previews to check the layout with sample data. Previews never send mail. See the [browser captures and delivery checks](../qa/order-email/README.md).
+
+After settlement, a separate Temporal workflow reads the buyer, purchased quantities, recorded prices and totals from the order. The receipt links to the signed-in buyer’s order summary. A retryable decline leaves the order pending and sends nothing. The final failed or cancelled notice explains that the customer was not charged. Refunds do not trigger a cancellation notice.
+
+Delivery uses one workflow ID and one provider key per order reference. The activity retries transient errors up to six times within ten minutes. A permanent rejection or exhausted retries leave the payment and order unchanged. Check the `deliverOrderEmail` workflow in Temporal to diagnose delivery.
+
 ## Monitoring and Debugging
 
 1. **Logging**

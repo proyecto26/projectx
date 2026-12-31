@@ -9,6 +9,7 @@ import { WorkflowNotFoundError } from "@temporalio/client";
 import { AppService } from "./app.service";
 
 function setup() {
+  const start = jest.fn();
   const signal = jest.fn().mockResolvedValue(undefined);
   const describe = jest
     .fn()
@@ -16,12 +17,14 @@ function setup() {
   const service = new AppService(
     new ConfigService({ temporal: { taskQueue: "orders" } }),
     {
-      client: { workflow: { getHandle: () => ({ describe, signal }) } },
+      client: { workflow: { start, getHandle: () => ({ describe, signal }) } },
     } as unknown as ClientService,
     createMock<StripeService>(),
     createMock<OrderRepositoryService>(),
   );
   return {
+    start,
+    notify: () => service.notifyCancelledOrder("ref"),
     cancel: () => service.cancelOrder({ id: 1 }, "ref"),
     describe,
     signal,
@@ -29,6 +32,18 @@ function setup() {
 }
 
 describe("AppService.cancelOrder", () => {
+  it("keeps an admin cancellation final if notification scheduling fails", async () => {
+    const { start, notify } = setup();
+    start.mockRejectedValueOnce(new Error("Unavailable"));
+    await expect(notify()).resolves.toBeUndefined();
+    expect(start).toHaveBeenCalledWith(expect.any(Function), {
+      args: ["ref"],
+      taskQueue: "orders",
+      workflowId: "order-email-ref",
+      workflowIdReusePolicy: "REJECT_DUPLICATE",
+    });
+  });
+
   it("returns 400 if the workflow closes after the ownership check", async () => {
     const { cancel, signal } = setup();
     signal.mockRejectedValueOnce(

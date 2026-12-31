@@ -29,6 +29,8 @@ import {
 } from "@temporalio/workflow";
 import { WorkflowStream } from "@temporalio/workflow-streams/workflow";
 import type { ActivitiesService } from "../main";
+import { orderEmailOptions } from "../order-email-options";
+import { deliverOrderEmail } from "./order-email.workflow";
 import { processPayment } from "./process-payment.workflow";
 
 const legacyActivities = proxyActivities<ActivitiesService>({
@@ -54,6 +56,19 @@ const settlement = proxyActivities<ActivitiesService>({
   startToCloseTimeout: "30s",
   retry: { initialInterval: "2s", maximumInterval: "1m" },
 });
+
+async function notifyBuyer(referenceId: string) {
+  if (!patched("order-email-v1")) return;
+  try {
+    // Wait for Temporal to accept the child, never for the mail provider.
+    await startChild(deliverOrderEmail, {
+      ...orderEmailOptions(referenceId),
+      parentClosePolicy: "ABANDON",
+    });
+  } catch {
+    log.warn("Order email was not started");
+  }
+}
 
 const initialState: Partial<OrderStatusResponseDto> = {
   status: OrderStatus.Pending,
@@ -212,6 +227,7 @@ export async function createOrder(
     publishState();
     stream.detachPollers();
     await condition(allHandlersFinished);
+    if (outcome.orderId) await notifyBuyer(data.order.referenceId);
     if (state.status === OrderStatus.Confirmed) return;
     throw ApplicationFailure.nonRetryable(
       "Checkout unavailable",
@@ -259,6 +275,7 @@ export async function createOrder(
         await reporting.reportPaymentFailed(state.orderId, endStatus);
         state.status = endStatus;
         publishState();
+        await notifyBuyer(data.order.referenceId);
         throw ApplicationFailure.nonRetryable(
           UnkownException.name,
           "Payment failed",
@@ -268,6 +285,7 @@ export async function createOrder(
       state.paymentFailure = undefined;
       state.status = OrderStatus.Confirmed;
       publishState();
+      await notifyBuyer(data.order.referenceId);
     }
 
     // TODO: Second step - Ship the order

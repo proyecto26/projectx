@@ -1,27 +1,26 @@
 import { getLoginEmailHtml, type LoginEmailData } from "./auth/login";
 import {
+  getOrderCancelledEmailHtml,
   getOrderFailedEmailHtml,
-  type OrderFailedEmailData,
 } from "./order/orderFailed";
 import {
   getOrderPendingEmailHtml,
   type OrderPendingEmailData,
 } from "./order/orderPending";
-import {
-  getOrderSuccessEmailHtml,
-  type OrderSuccessEmailData,
-} from "./order/orderSuccess";
+import { getOrderSuccessEmailHtml } from "./order/orderSuccess";
+import type { OrderEmailData, OrderReceipt } from "./order/receipt";
 import { EmailTemplates } from "./template";
 
 export type EmailTemplateDataMap = {
   [EmailTemplates.AuthLogin]: LoginEmailData;
   [EmailTemplates.OrderPending]: OrderPendingEmailData;
-  [EmailTemplates.OrderSuccess]: OrderSuccessEmailData;
-  [EmailTemplates.OrderFailed]: OrderFailedEmailData;
+  [EmailTemplates.OrderSuccess]: OrderReceipt;
+  [EmailTemplates.OrderFailed]: OrderEmailData;
+  [EmailTemplates.OrderCancelled]: OrderEmailData;
 };
 
 export function createEmailTemplate<T extends EmailTemplates>(
-  templateKey: EmailTemplates,
+  templateKey: T,
   data: EmailTemplateDataMap[T],
 ) {
   switch (templateKey) {
@@ -30,9 +29,11 @@ export function createEmailTemplate<T extends EmailTemplates>(
     case EmailTemplates.OrderPending:
       return getOrderPendingEmailHtml(data as OrderPendingEmailData);
     case EmailTemplates.OrderSuccess:
-      return getOrderSuccessEmailHtml(data as OrderSuccessEmailData);
+      return getOrderSuccessEmailHtml(data as OrderReceipt);
     case EmailTemplates.OrderFailed:
-      return getOrderFailedEmailHtml(data as OrderFailedEmailData);
+      return getOrderFailedEmailHtml(data as OrderEmailData);
+    case EmailTemplates.OrderCancelled:
+      return getOrderCancelledEmailHtml(data as OrderEmailData);
     default:
       return null;
   }
