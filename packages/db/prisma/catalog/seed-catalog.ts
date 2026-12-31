@@ -68,17 +68,25 @@ export async function seedCatalog(
       where: { sku: entry.sku },
       select: { id: true },
     });
+    if (existing) {
+      const { count } = await client.product.updateMany({
+        where: { id: existing.id, managedByStore: false },
+        data,
+      });
+      updated += count;
+      continue;
+    }
     await client.product.upsert({
       where: { sku: entry.sku },
-      update: data,
+      update: {},
       create: { ...data, user: { connect: { id: ownerId } } },
     });
-    if (existing) updated++;
-    else created++;
+    created++;
   }
   const { count: discontinued } = await client.product.updateMany({
     where: {
       status: { not: ProductStatus.Discontinued },
+      managedByStore: false,
       OR: [
         { sku: { in: LEGACY_SKUS } },
         {

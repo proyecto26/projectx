@@ -79,6 +79,7 @@ model Product {
   tags           String[]
   category       String?       @db.VarChar(100)
   status         ProductStatus
+  managedByStore Boolean       @default(false) @map("managed_by_store")
   /// SPDX license identifier of the model files, e.g. CC0-1.0 or CC-BY-4.0
   license        String?       @db.VarChar(32)
   /// Attribution line shown with the product, required by CC BY licenses
