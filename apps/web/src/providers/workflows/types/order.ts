@@ -1,5 +1,5 @@
 import type {
-  CreateOrderDto,
+  CheckoutOrderDto,
   OrderCreateResponseDto,
   OrderStatusResponseDto,
 } from "@projectx/models";
@@ -26,7 +26,7 @@ export const OrderFailureStatus: string[] = [
 ];
 
 export type OrderWorkflowState = OrderStatusResponseDto;
-export type OrderWorkflowInput = CreateOrderDto;
+export type OrderWorkflowInput = CheckoutOrderDto;
 export type OrderWorkflowResult = OrderCreateResponseDto;
 export type OrderWorkflow = WorkflowSessionSnapshot<
   OrderWorkflowState,

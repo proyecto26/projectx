@@ -1,5 +1,5 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
-import { ArrowRight, Layers, Moon, Search, Sun, UserRound } from "lucide-react";
+import { ArrowRight, Moon, Search, Sun, UserRound } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
 import {
   Form,
@@ -55,23 +55,13 @@ export function BuyerHeader({
           to="/marketplace"
           className={`mr-auto flex min-h-11 min-w-0 max-w-[calc(100%_-_9rem)] items-center gap-1 font-extrabold text-xl tracking-tight md:max-w-56 ${compact ? "max-md:max-w-[calc(100%_-_12rem)]" : "md:mr-6"}`}
         >
-          {logoImgSrc ? (
-            <img
-              src={logoImgSrc}
-              alt=""
-              width="24"
-              height="24"
-              className="size-6 shrink-0 object-contain"
-            />
-          ) : (
-            <Layers
-              className={
-                compact
-                  ? "hidden shrink-0 text-(--primary) min-[360px]:block"
-                  : "shrink-0 text-(--primary)"
-              }
-            />
-          )}
+          <img
+            src={logoImgSrc ?? "/logo.svg"}
+            alt=""
+            width={36}
+            height={36}
+            className={`size-9 shrink-0 object-contain md:size-10 ${compact ? "hidden min-[360px]:block" : ""}`}
+          />
           <span className="truncate">{title}</span>
         </Link>
         {!compact && (

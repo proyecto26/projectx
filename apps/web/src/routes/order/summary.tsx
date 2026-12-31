@@ -33,13 +33,14 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     },
   );
   if (!order) throw new Response("Order unavailable", { status: 404 });
-  // Leave payment details and addresses on the server.
+  // Keep billing and payment details on the server.
   const {
     id,
     status,
     referenceId,
     items,
     subtotal,
+    shippingAddress,
     shippingCost,
     taxAmount,
     totalPrice,
@@ -51,6 +52,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       referenceId,
       items,
       subtotal,
+      shippingAddress,
       shippingCost,
       taxAmount,
       totalPrice,

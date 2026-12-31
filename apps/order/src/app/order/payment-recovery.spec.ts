@@ -1,3 +1,4 @@
+import { ConfigService } from "@nestjs/config";
 import type { OrderWorkflowData } from "@projectx/core";
 import type { OrderRepositoryService, PrismaService } from "@projectx/db";
 import { OrderStatus } from "@projectx/models";
@@ -47,11 +48,22 @@ function arrange() {
     stripe as unknown as StripeService,
     orders as unknown as OrderRepositoryService,
     prisma as unknown as PrismaService,
+    new ConfigService({ app: { shippingCost: 6.25 } }),
   );
   return { service, tx, stripe, orders, prisma };
 }
 
 describe("payment recovery", () => {
+  it("applies the configured shipping fee before the repository calculates the total", async () => {
+    const { service, orders } = arrange();
+    await service.createOrder(data);
+    expect(orders.createOrder).toHaveBeenCalledWith(
+      5,
+      expect.objectContaining({ shippingCost: 6.25 }),
+      undefined,
+    );
+  });
+
   it.each([
     ["Confirmed", "Completed"],
     ["Failed", "Failed"],

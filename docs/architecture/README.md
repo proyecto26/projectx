@@ -189,6 +189,7 @@ Each service requires specific environment variables:
 
 ### Order Service
 - `ORDER_PORT`: Service port (default: 8082)
+- `ORDER_SHIPPING_USD`: Flat shipping per order in USD, with up to two decimal places. Defaults to `10`. Use `0` for free shipping. Restart Order after changing it. Existing orders keep their recorded cost.
 - `JWT_SECRET`: Same secret as Auth service
 - `STRIPE_SECRET_KEY`: Stripe API key
 - `STRIPE_WEBHOOK_SECRET`: Stripe webhook signing secret
