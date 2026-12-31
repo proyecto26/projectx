@@ -13,9 +13,9 @@ import type { Route } from "./+types/catalog-search";
 export async function loader({ request, url }: Route.LoaderArgs) {
   const { signal } = request;
   const cursor = url.searchParams.get("cursor");
-  if (cursor) return Response.json(await searchNextPage(cursor, signal));
-
   const filters = readCatalogFilters(url);
+  if (cursor)
+    return Response.json(await searchNextPage(cursor, signal, filters.sort));
   const similar = readSimilar(url);
   if (similar)
     return Response.json(
@@ -25,7 +25,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
   if (!filters.search) throw new Response(null, { status: 400 });
   try {
     return Response.json(
-      page > 1
+      page > 1 || url.searchParams.has("fallback")
         ? await searchFallback(filters, page, signal)
         : await searchProducts(
             filters,

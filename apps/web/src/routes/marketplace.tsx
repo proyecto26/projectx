@@ -17,7 +17,7 @@ import {
   searchProducts,
   similarProducts,
 } from "@/services/catalog.server";
-import type { CatalogPage, SearchPage } from "@/types/catalog";
+import type { CatalogPage, PriceOrder, SearchPage } from "@/types/catalog";
 import type { Route } from "./+types/marketplace";
 
 export const meta = storeMeta(
@@ -27,7 +27,7 @@ export const meta = storeMeta(
 
 /** `page` is null when the first page couldn't be loaded */
 type LoaderData = { categories: string[]; category?: string } & (
-  | { kind: "browse"; page: CatalogPage | null }
+  | { kind: "browse"; page: CatalogPage | null; sort?: PriceOrder }
   | { kind: "text"; search: string; page: SearchPage | null }
   | {
       kind: "similar";
@@ -47,7 +47,7 @@ export const loader = async ({
   url,
 }: Route.LoaderArgs): Promise<LoaderData> => {
   const { signal } = request;
-  const { category, search } = readCatalogFilters(url);
+  const { category, search, sort } = readCatalogFilters(url);
   const similar = readSimilar(url);
   const photo = url.searchParams.get("photo");
   // Only the filter list needs them, so products are shown without them
@@ -110,10 +110,10 @@ export const loader = async ({
       return { kind: "text", page, categories, category, search };
     }
     const [page, categories] = await Promise.all([
-      browseProducts({ category }, 1, signal),
+      browseProducts({ category, sort }, 1, signal),
       categoriesRequest,
     ]);
-    return { kind: "browse", page, categories, category };
+    return { kind: "browse", page, categories, category, sort };
   } catch (error) {
     console.error(
       "Marketplace loader error:",
@@ -122,20 +122,23 @@ export const loader = async ({
     const failed = { page: null, categories: [], category };
     return search
       ? { kind: "text", ...failed, search }
-      : { kind: "browse", ...failed };
+      : { kind: "browse", ...failed, sort };
   }
 };
 
-/** The sort only reorders what is loaded, so it doesn't search again */
+/** Browsing needs a fresh first page. Searches reuse the original session. */
 export function shouldRevalidate({
   currentUrl,
   nextUrl,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs) {
+  const searching = ["search", "photo", "similar"].some((key) =>
+    currentUrl.searchParams.get(key)?.trim(),
+  );
   const sorted = ["search", "similar", "photo", "category"].every(
     (key) => currentUrl.searchParams.get(key) === nextUrl.searchParams.get(key),
   );
-  return sorted && currentUrl.search !== nextUrl.search
+  return searching && sorted && currentUrl.search !== nextUrl.search
     ? false
     : defaultShouldRevalidate;
 }
@@ -407,7 +410,7 @@ function PhotoResults({
   );
 }
 
-function Catalog({ page, categories, category }: LoaderDataOf<"browse">) {
+function Catalog({ page, categories, category, sort }: LoaderDataOf<"browse">) {
   const revalidator = useRevalidator();
   const {
     data: productsData,
@@ -420,6 +423,7 @@ function Catalog({ page, categories, category }: LoaderDataOf<"browse">) {
     isFetchingNextPage,
   } = useProducts({
     total: page?.total,
+    sort,
     enabled: !!page,
     initialData: page?.products.map((product: ProductDto) => ({
       ...product,

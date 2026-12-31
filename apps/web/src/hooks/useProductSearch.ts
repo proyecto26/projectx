@@ -5,7 +5,12 @@ import {
 } from "@tanstack/react-query";
 import axios, { isAxiosError } from "axios";
 import { useEffect, useRef } from "react";
-import type { SearchPage, SearchPageParam } from "@/types/catalog";
+import { useSearchParams } from "react-router";
+import {
+  priceOrder,
+  type SearchPage,
+  type SearchPageParam,
+} from "@/types/catalog";
 
 /** The ID of the photo comes next, so its lists can be removed with it */
 export const PRODUCT_SEARCH_QUERY_KEY = "product-search";
@@ -89,19 +94,108 @@ export const useProductSearch = ({
     };
   }, [queryClient, firstPage, photo, shown]);
 
+  const [url] = useSearchParams();
+  const sort = priceOrder(url);
+  const source = query.data?.pages[0]?.next;
+  const complete = query.data?.pages.at(-1)?.next === null;
+  // A view has its own pages, leaving the recommended order (and the photo)
+  // intact. A complete list can be sorted without another request.
+  const active = !!sort && !!source && !complete;
+  const ordered = useInfiniteQuery({
+    queryKey: [
+      PRODUCT_SEARCH_QUERY_KEY,
+      photo,
+      shown,
+      sort,
+      query.dataUpdatedAt,
+    ],
+    enabled: active && !!(firstPage || upload),
+    queryFn: async ({ pageParam, signal }) => {
+      const { data } = await axios.get<SearchPage>("/catalog-search", {
+        signal,
+        params:
+          "cursor" in pageParam
+            ? { cursor: pageParam.cursor }
+            : source && "cursor" in source
+              ? { cursor: source.cursor, sort }
+              : { ...params, sort, fallback: 1, ...pageParam },
+      });
+      return data;
+    },
+    initialPageParam: {} as SearchPageParam | Record<string, never>,
+    getNextPageParam: (last) => last.next,
+    staleTime: 30000,
+    refetchOnWindowFocus: false,
+    retry: (count, error) => count < 1 && !isExpired(error),
+  });
+
+  const selected = active ? ordered : query;
   const current = useRef(shown);
   useEffect(() => {
     current.current = shown;
   }, [shown]);
 
-  /** An expired search runs again, so every page comes from one ranking */
+  // Expiring the source while requesting a new price order requires a fresh
+  // ranking. Bound that recovery to one attempt until a price page succeeds.
+  const recovered = useRef<string | null>(null);
+  const identity = JSON.stringify([shown, sort]);
+  useEffect(() => {
+    if (!active || ordered.isSuccess) recovered.current = null;
+    if (
+      !active ||
+      !isExpired(ordered.error) ||
+      recovered.current === identity ||
+      query.isFetching ||
+      query.isError
+    )
+      return;
+    recovered.current = identity;
+    void query.refetch();
+  }, [
+    active,
+    identity,
+    ordered.isSuccess,
+    ordered.error,
+    query.isFetching,
+    query.isError,
+    query.refetch,
+  ]);
+
   const loadMore = async () => {
-    const { error } = await query.fetchNextPage();
-    if (!isExpired(error) || current.current !== shown) return;
+    const { error } = await selected.fetchNextPage();
+    if (active || !isExpired(error) || current.current !== shown) return;
     const { isSuccess } = await query.refetch();
     // By now the shopper may be looking at another search
     if (isSuccess && current.current === shown) await query.fetchNextPage();
   };
 
-  return { ...query, loadMore };
+  const data =
+    sort && complete && query.data
+      ? {
+          ...query.data,
+          pages: [
+            {
+              ...query.data.pages[0],
+              next: null,
+              products: query.data.pages
+                .flatMap((page) => page.products)
+                .sort(
+                  (a, b) =>
+                    (a.estimatedPrice - b.estimatedPrice) *
+                      (sort === "asc" ? 1 : -1) || a.id - b.id,
+                ),
+            },
+          ],
+        }
+      : selected.data;
+  return {
+    ...selected,
+    data,
+    loadMore,
+    isFetching: selected.isFetching || query.isFetching,
+    refetch:
+      active && ordered.isError && !isExpired(ordered.error)
+        ? ordered.refetch
+        : query.refetch,
+  };
 };

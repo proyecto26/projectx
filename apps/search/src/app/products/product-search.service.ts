@@ -284,6 +284,8 @@ export class ProductSearchService {
 
   private async textSearch(request: SearchProductsDto, signal: AbortSignal) {
     const { q, suggest } = request;
+    if (request.reorder)
+      throw searchError(400, "INVALID_SEARCH", "reorder requires a cursor");
     if (!q) throw searchError(400, "INVALID_SEARCH", "q or cursor is required");
     const filters = filtersOf(request);
     if (suggest && (request.limit ?? 0) > SEARCH_SUGGESTIONS_MAX)
@@ -359,19 +361,33 @@ export class ProductSearchService {
       throw searchError(
         400,
         "INVALID_SEARCH",
-        "A cursor already names its search: send only cursor and limit",
+        "A cursor already names its search: send only cursor, limit and optional reorder",
       );
-    const position = decodeCursor(this.cursorSecret, cursor);
+    let position = decodeCursor(this.cursorSecret, cursor);
     if (!position)
       throw searchError(400, "INVALID_CURSOR", "The cursor is not valid");
 
     const started = performance.now();
-    const session = await this.sessions.find(position.sessionId);
+    let session = await this.sessions.find(position.sessionId);
     checkClient(signal);
     // Turning semantic search off also ends the lists it ranked
     if (!session || (session.mode !== "lexical" && !this.embedder))
       throw searchError(410, "SEARCH_EXPIRED", "The search has expired");
     const limit = request.limit ?? PAGE_SIZE;
+    if (request.reorder) {
+      // Keep the recommended view usable, including its original cursor.
+      const results = await this.sessions.byPrice(
+        session.results,
+        request.reorder,
+      );
+      checkClient(signal);
+      session = { ...session, results };
+      const sessionId =
+        results.length > limit
+          ? await this.sessions.create(session)
+          : position.sessionId;
+      position = { sessionId, offset: 0 };
+    }
     const page = await this.page(session, position.offset, limit);
     const offset = position.offset + limit;
     return {

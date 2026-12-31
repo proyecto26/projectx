@@ -113,6 +113,7 @@ export class ProductRepositoryService {
     search?: string;
     minPrice?: number;
     maxPrice?: number;
+    sort?: "asc" | "desc";
     page?: number;
     limit?: number;
   }): Promise<ProductListResponseDto> {
@@ -147,7 +148,9 @@ export class ProductRepositoryService {
         where,
         skip: (page - 1) * limit,
         take: limit,
-        orderBy: { createdAt: "desc" },
+        orderBy: params.sort
+          ? [{ estimatedPrice: params.sort }, { id: "asc" }]
+          : [{ createdAt: "desc" }, { id: "desc" }],
       }),
       this.prisma.product.count({ where }),
     ]);
