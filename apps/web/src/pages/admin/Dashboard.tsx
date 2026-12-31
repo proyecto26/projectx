@@ -92,9 +92,14 @@ export function AdminDashboardPage({
     <div className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-bold text-3xl tracking-tight">Dashboard</h1>
-        <Link to="/admin/orders" className="btn btn-primary min-h-11">
-          Manage orders
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/admin/products" className="btn min-h-11">
+            Manage products
+          </Link>
+          <Link to="/admin/orders" className="btn btn-primary min-h-11">
+            Manage orders
+          </Link>
+        </div>
       </div>
       <Metrics
         values={{
