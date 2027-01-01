@@ -42,12 +42,15 @@ function imageUrl(value: string) {
     const bucket = process.env.S3_PUBLIC_URL;
     const publicOrigin =
       bucket && URL.canParse(bucket) ? new URL(bucket).origin : undefined;
+    // Local development serves the store bucket over HTTP.
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if (
-      url.protocol === "https:" &&
       !url.username &&
       !url.password &&
-      (url.origin === publicOrigin ||
-        (!url.port &&
+      ((url.origin === publicOrigin &&
+        (url.protocol === "https:" || (local && url.protocol === "http:"))) ||
+        (url.protocol === "https:" &&
+          !url.port &&
           (url.hostname === "huggingface.co" ||
             url.hostname.endsWith(".hf.co") ||
             url.hostname.endsWith(".unsplash.com") ||
