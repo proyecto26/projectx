@@ -244,6 +244,27 @@ describe("fallback transport", () => {
     expect(onFallback).toHaveBeenCalledTimes(1);
   });
 
+  it("starts and cancels through a transport written as a class", async () => {
+    class ApiTransport implements WorkflowTransport<number, string, string> {
+      cancelled: string[] = [];
+      base = "/orders";
+      async start({ id }: { id: string }) {
+        return `${this.base}/${id}`;
+      }
+      async cancel({ id }: { id: string }) {
+        this.cancelled.push(id);
+      }
+      async *subscribe(): AsyncGenerator<WorkflowEvent<number>> {}
+    }
+    const primary = new ApiTransport();
+    const transport = createFallbackTransport(primary, new ApiTransport());
+    await expect(
+      transport.start({ id: "a", input: "x", signal: signal() }),
+    ).resolves.toBe("/orders/a");
+    await transport.cancel({ id: "a" });
+    expect(primary.cancelled).toEqual(["a"]);
+  });
+
   it("leaves later failures and aborts to the session", async () => {
     const transport = createFallbackTransport(
       from(async function* () {

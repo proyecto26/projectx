@@ -181,8 +181,8 @@ export function createFallbackTransport<
   }
 
   return {
-    start: primary.start,
-    cancel: primary.cancel,
+    start: (startOptions) => primary.start(startOptions),
+    cancel: (cancelOptions) => primary.cancel(cancelOptions),
     send: primary.send?.bind(primary),
     async *subscribe(subscribeOptions): AsyncGenerator<WorkflowEvent<TState>> {
       let received = false;
