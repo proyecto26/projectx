@@ -203,7 +203,7 @@ Each service requires specific environment variables:
 
 Set the public `STORE_*` values in the [root environment file](../../.env.example) and pass the same values to Web, Auth and Order at runtime. Restart all three after editing them. The root loader exposes only the storefront fields to the browser.
 
-- `STORE_NAME` defaults to ProjectX. Quote it in your environment file if it includes spaces. Set the sender display name separately with `EMAIL_FROM_NAME`.
+- `STORE_NAME` defaults to ProjectX. It also names the installed app. Quote it in your environment file if it includes spaces. Set the sender display name separately with `EMAIL_FROM_NAME`.
 - `STORE_ORIGIN` is the public HTTPS origin, without a path. Local development also accepts `http://localhost:3000`. Email links to the storefront and legal pages need this value. Delivery of [order emails](../payment/README.md#order-email) stays opt-in.
 - `STORE_LOGO_PATH` is an optional public file such as `/brand.png`. Put the file under `apps/web/public` before building Web. Emails include the image when the origin is set. An empty path keeps the current header icon and uses the store name in email.
 - `STORE_SUPPORT_EMAIL` and the HTTPS profiles `STORE_FACEBOOK_URL`, `STORE_INSTAGRAM_URL`, `STORE_GITHUB_URL` are optional. Empty values hide the links. Set your support address and review the sample legal pages before going live.

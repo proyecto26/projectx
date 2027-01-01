@@ -30,7 +30,7 @@ test("manage products from the dashboard", async (t) => {
     const products = current ? [current] : [];
     return json(res, { total: products.length, limit: 20, products });
   });
-  const root = await startWeb(t, api);
+  const root = await startWeb(t, api, { STORE_NAME: "Oak & Elm" });
   const browser = await launchSearchBrowser(t);
   const store = createCookieSessionStorage({
     cookie: { name: "__auth", secrets: ["test-secret"] },
@@ -52,6 +52,7 @@ test("manage products from the dashboard", async (t) => {
       }
       await role("editor");
       await page.goto(`${root}/admin/products`);
+      assert.equal(await page.title(), "Oak & Elm - Manage products");
       await page.getByRole("link", { name: "Add product" }).press("Enter");
       await page.getByLabel("Name", { exact: true }).fill("Ceramic planter");
       await page.getByLabel("Category", { exact: true }).fill("Garden");

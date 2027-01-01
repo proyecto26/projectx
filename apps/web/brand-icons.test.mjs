@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { webManifest } from "./src/config/manifest.ts";
 
 const asset = (name) =>
   readFileSync(new URL(`./public/${name}`, import.meta.url));
@@ -26,12 +27,13 @@ test("the header ships a self-contained, transparent rendition", () => {
 });
 
 test("the installed storefront keeps its identity and maskable icons", () => {
-  const manifest = JSON.parse(asset("manifest.webmanifest").toString());
+  const manifest = webManifest("Oak & Elm");
   assert.equal(manifest.id, "/marketplace");
   assert.equal(manifest.start_url, manifest.id);
   assert.equal(manifest.scope, "/");
   assert.equal(manifest.display, "standalone");
-  assert.ok(manifest.name.trim() && manifest.short_name.trim());
+  assert.equal(manifest.name, "Oak & Elm");
+  assert.equal(manifest.short_name, manifest.name);
 
   checkPng(asset("buyer-180.png"), 180);
   for (const size of [192, 512]) {

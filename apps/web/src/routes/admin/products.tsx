@@ -6,12 +6,13 @@ import {
   useRouteError,
 } from "react-router";
 import { z } from "zod";
+import { storeMeta } from "@/config/store";
 import { csrf } from "@/cookies/session.server";
 import { ProductEditor, ProductList } from "@/pages/admin/Products";
 import { adminProducts } from "@/services/admin-products.server";
 import type { Route } from "./+types/products";
 
-export const meta = () => [{ title: "ProjectX - Manage products" }];
+export const meta = storeMeta("Manage products");
 
 const status = z.enum(["Available", "Unavailable", "Discontinued"]);
 const id = z.coerce.number().int().positive().max(2147483647);
