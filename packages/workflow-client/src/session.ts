@@ -113,6 +113,7 @@ export class WorkflowSession<
   #controller?: AbortController;
   #startPromise?: Promise<void>;
   #startOutcome: Promise<boolean> | undefined;
+  #stops = 0;
 
   constructor(
     options: WorkflowSessionOptions<TState, TInput, TResult, TActions>,
@@ -227,16 +228,21 @@ export class WorkflowSession<
     void this.#follow(controller);
   };
 
-  /** Requests the cancellation and keeps following until the workflow ends. */
+  /**
+   * Requests the cancellation and keeps following until the workflow ends, unless
+   * it's stopped while the backend answers.
+   */
   cancel = async () => {
     if (this.#snapshot.status === "finished" || this.#snapshot.isCancelling) {
       return;
     }
     this.#update({ isCancelling: true });
+    const stops = this.#stops;
     try {
       await this.#startPromise;
       await this.#options.transport.cancel({ id: this.id });
-      this.resume();
+      // Stopped or removed while waiting, so nobody wants to follow it
+      if (stops === this.#stops) this.resume();
     } catch (error) {
       this.#update({ isCancelling: false });
       if (!isAbortError(error)) {
@@ -272,6 +278,7 @@ export class WorkflowSession<
 
   /** Stops listening. The workflow keeps running in the backend. */
   stop = () => {
+    this.#stops++;
     this.#controller?.abort();
     this.#controller = undefined;
     const { status } = this.#snapshot;
