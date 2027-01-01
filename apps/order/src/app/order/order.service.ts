@@ -214,7 +214,8 @@ export class OrderService {
         if (
           status === OrderStatus.Confirmed &&
           current?.status === OrderStatus.Cancelled &&
-          current.payment?.status === PaymentStatus.Refunded
+          (current.payment?.status === PaymentStatus.Refunded ||
+            current.payment?.status === PaymentStatus.RefundFailed)
         )
           return;
         const fulfilled =
@@ -226,7 +227,8 @@ export class OrderService {
         }
         if (
           current.payment?.status === paymentStatus ||
-          current.payment?.status === PaymentStatus.Refunded
+          current.payment?.status === PaymentStatus.Refunded ||
+          current.payment?.status === PaymentStatus.RefundFailed
         )
           return;
       }
@@ -289,7 +291,11 @@ export class OrderService {
     let taxes = Number(order.taxAmount || 0);
 
     const payment = order.payment;
-    if (payment?.transactionId && payment.status !== PaymentStatus.Refunded) {
+    if (
+      payment?.transactionId &&
+      payment.status !== PaymentStatus.Refunded &&
+      payment.status !== PaymentStatus.RefundFailed
+    ) {
       try {
         const paymentIntent = await this.stripeService.getPaymentIntent(
           payment.transactionId,

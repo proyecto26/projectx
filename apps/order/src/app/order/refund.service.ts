@@ -146,8 +146,18 @@ export class RefundService {
         !payment.amount.equals(order.totalPrice)
       )
         throw new Error("Refund does not match payment");
-      if (order.status === "Cancelled" && payment.status === "Refunded")
+      if (order.status === "Cancelled" && payment.status === "Refunded") {
+        // The bank can return a previously successful refund. Keep its ID
+        // and the cancellation so retries cannot ship or initiate a new payout.
+        if (refund.status === "failed" && order.refundId === refund.id) {
+          await tx.order.update({
+            where: { id },
+            data: { payment: { update: { status: "RefundFailed" } } },
+          });
+          return "Failed";
+        }
         return "Refunded";
+      }
       // Ask Stripe to redeliver if the payment workflow is still settling.
       if (order.status === "Pending") throw new Error("Payment not settled");
       if (order.status !== "Confirmed" || payment.status !== "Completed")

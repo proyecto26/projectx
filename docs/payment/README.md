@@ -112,6 +112,8 @@ Subscribe the signed `/order/webhook` endpoint to `refund.created`, `refund.upda
 
 In **Admin → Orders**, open a confirmed order and choose **Refund order**. Confirm the full USD amount, including shipping and tax. A pending or uncertain response blocks shipment. Use **Check refund status** to recover the existing attempt. The server reuses its [idempotency key](https://docs.stripe.com/api/idempotent_requests) and checks for an existing refund after a lost response. Only a successful full refund marks the order cancelled and its payment refunded. A rejected refund keeps the original payment. Partial refunds and shipped orders need separate handling.
 
+If the bank [returns a previously successful refund](https://docs.stripe.com/refunds#failed-refunds), the webhook verifies the current Stripe status and matches the original refund ID. The order stays cancelled and the payment changes to `RefundFailed`. Verify the returned funds in Stripe before arranging repayment with the customer. The store does not send a second refund automatically.
+
 ## Testing Payments
 
 ### Test Cards

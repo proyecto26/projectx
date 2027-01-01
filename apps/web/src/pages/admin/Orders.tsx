@@ -86,16 +86,28 @@ function OrderDetail({
           </p>
           <p>{detail.customer.email}</p>
           <ShipTo address={detail.shippingAddress} />
-          {!detail.refundPending && detail.payment?.status !== "Refunded" && (
-            <button
-              type="button"
-              className="btn btn-outline min-h-11"
-              onClick={() => printLabel(detail)}
-            >
-              Print label
-            </button>
+          {!detail.refundPending &&
+            detail.status !== "Cancelled" &&
+            detail.payment?.status !== "Refunded" && (
+              <button
+                type="button"
+                className="btn btn-outline min-h-11"
+                onClick={() => printLabel(detail)}
+              >
+                Print label
+              </button>
+            )}
+          {detail.payment?.status === "RefundFailed" ? (
+            <div className="rounded-box border border-error p-3">
+              <p className="font-semibold">Refund failed</p>
+              <p>
+                Verify the refund in Stripe and contact the customer to arrange
+                repayment. Keep this order cancelled.
+              </p>
+            </div>
+          ) : (
+            <p>Payment · {detail.payment?.status ?? "Unavailable"}</p>
           )}
-          <p>Payment · {detail.payment?.status ?? "Unavailable"}</p>
           <p>
             Order · <strong>{detail.status}</strong>
           </p>
@@ -130,7 +142,8 @@ function OrderDetail({
             {result.error}
           </p>
         ) : (
-          detail.id === result.order && (
+          detail.id === result.order &&
+          detail.payment?.status !== "RefundFailed" && (
             <output>
               {result.message}{" "}
               {cancel && (

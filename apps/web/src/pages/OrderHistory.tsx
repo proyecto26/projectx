@@ -35,6 +35,11 @@ export function OrderHistory({ orders, next }: BuyerHistory) {
               </div>
               <span>
                 {order.status}
+                {order.paymentStatus === "RefundFailed" && (
+                  <span className="block text-red-800 text-sm dark:text-red-300">
+                    Refund failed
+                  </span>
+                )}
                 {order.paymentStatus === "Refunded" && (
                   <span className="block text-sm text-teal-800 dark:text-teal-300">
                     Refunded

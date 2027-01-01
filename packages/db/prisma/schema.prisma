@@ -199,6 +199,7 @@ enum PaymentStatus {
   Completed
   Failed
   Refunded
+  RefundFailed
 }
 
 // VISUAL SEARCH (docs/ai/search/VISUAL_SEARCH.md)

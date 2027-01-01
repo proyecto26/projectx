@@ -73,6 +73,30 @@ const event = (object: object = refund, type = "refund.updated") =>
   ({ type, data: { object } }) as StripeRefundEvent;
 
 describe("Full refunds", () => {
+  it("records a late failure for the settled refund without reopening the order", async () => {
+    const { service, stripe, payment, order, update } = fixture();
+    await service.request(8);
+    expect(payment.status).toBe("Refunded");
+    const failed = { ...refund, status: "failed" };
+    const unrelated = { ...failed, id: "re_other" };
+    stripe.getRefund.mockResolvedValueOnce(unrelated);
+    await service.onEvent(event(unrelated, "refund.failed"));
+    expect(payment.status).toBe("Refunded");
+
+    stripe.getRefund.mockResolvedValue(failed);
+    await service.onEvent(event(failed, "refund.failed"));
+    expect(payment.status).toBe("RefundFailed");
+    const writes = update.mock.calls.length;
+    await service.onEvent(event(failed, "refund.failed"));
+    stripe.getRefund.mockResolvedValue(refund);
+    await service.onEvent(event());
+    expect(update).toHaveBeenCalledTimes(writes);
+    expect(payment.status).toBe("RefundFailed");
+    expect(order).toMatchObject({ status: "Cancelled", refundId: refund.id });
+    await expect(service.request(8)).rejects.toThrow(BadRequestException);
+    expect(stripe.refundPaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
   it("cancels once and makes repeat submissions a read", async () => {
     const { service, stripe, order, payment } = fixture();
     for (let i = 0; i < 2; i++)

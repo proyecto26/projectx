@@ -46,7 +46,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   } = order;
   return {
     order: {
-      refunded: order.payment?.status === "Refunded",
+      paymentStatus: order.payment?.status,
       id,
       status,
       referenceId,

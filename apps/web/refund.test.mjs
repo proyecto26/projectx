@@ -29,6 +29,7 @@ async function authCookie(origin) {
 test("confirm a full refund and reopen both receipts", async (t) => {
   const browser = await launchSearchBrowser(t);
   let calls = 0;
+  let returned = false;
   const api = await listen(t, (req, res) => {
     const { pathname } = new URL(req.url, "http://localhost");
     if (pathname === "/auth/user") return json(res, user);
@@ -49,7 +50,7 @@ test("confirm a full refund and reopen both receipts", async (t) => {
           {
             id: 8,
             status: "Cancelled",
-            paymentStatus: "Refunded",
+            paymentStatus: returned ? "RefundFailed" : "Refunded",
             totalPrice: 32,
             createdAt: "2026-12-29T12:00:00Z",
           },
@@ -74,7 +75,11 @@ test("confirm a full refund and reopen both receipts", async (t) => {
           provider: "Stripe",
           transactionId: "pi_mock",
           amount: 32,
-          status: calls === 3 ? "Refunded" : "Completed",
+          status: returned
+            ? "RefundFailed"
+            : calls === 3
+              ? "Refunded"
+              : "Completed",
         },
         items: [
           {
@@ -98,6 +103,7 @@ test("confirm a full refund and reopen both receipts", async (t) => {
   const origin = await startWeb(t, api);
   for (const width of [390, 768, 1440]) {
     calls = 0;
+    returned = false;
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     page.setDefaultTimeout(6000);
     await page.route(
@@ -112,7 +118,7 @@ test("confirm a full refund and reopen both receipts", async (t) => {
         ),
         `${step} at ${width}px`,
       );
-      if (step !== "history") {
+      if (!step.startsWith("history")) {
         const address = page.getByText(shippingAddress, { exact: true });
         await address.waitFor();
         assert.equal(await address.textContent(), shippingAddress);
@@ -165,6 +171,30 @@ test("confirm a full refund and reopen both receipts", async (t) => {
     await page.goto(`${origin}/orders`, { waitUntil: "networkidle" });
     await page.getByText("Refunded", { exact: true }).waitFor();
     await check("history");
+    returned = true;
+    await page.reload();
+    await page.getByText("Refund failed", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Refunded", { exact: true }).count(), 0);
+    await check("history-failed");
+    await page.goto(`${origin}/order/8/summary`, { waitUntil: "networkidle" });
+    await page.getByText(/Your refund failed/).waitFor();
+    await page.getByRole("heading", { name: "Order cancelled" }).waitFor();
+    assert.equal(await page.getByText(/refunded/i).count(), 0);
+    await check("buyer-failed");
+    await page.goto(`${origin}/admin/orders?order=8`, {
+      waitUntil: "networkidle",
+    });
+    await page.getByText("Refund failed", { exact: true }).waitFor();
+    await page.getByText(/Verify the refund in Stripe/).waitFor();
+    assert.equal(await open.count(), 0);
+    assert.equal(await refresh.count(), 0);
+    assert.equal(
+      await page.getByRole("button", { name: "Print label" }).count(),
+      0,
+    );
+    assert.equal(await page.locator("button[value=Shipped]").count(), 0);
+    assert.equal(calls, 3);
+    await check("admin-failed");
     await page.close();
   }
 });
