@@ -328,6 +328,46 @@ describe("Full refunds", () => {
     expect(payment.status).toBe("Completed");
   });
 
+  it.each([
+    "succeeded",
+    "failed",
+  ])("holds the shipment for a pending part of the payment until it %s", async (status) => {
+    const { service, stripe, order, payment } = fixture();
+    const pending = { ...last, status: "pending" };
+    stripe.listRefunds.mockResolvedValue([pending]);
+    await service.onEvent(event(pending, "refund.created"));
+    expect(order).toMatchObject({ status: "Confirmed", refundId: last.id });
+    await expect(service.request(8, "resume")).resolves.toEqual({
+      status: "Pending",
+    });
+    expect(order.refundId).toBe(last.id);
+
+    const settled = { ...last, status };
+    stripe.listRefunds.mockResolvedValue([settled]);
+    await service.onEvent(event(settled));
+    await service.onEvent(event(settled));
+    expect(order).toMatchObject({
+      status: "Confirmed",
+      refundId: null,
+      refundRequestId: null,
+    });
+    expect(payment.status).toBe("Completed");
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("holds the shipment when the administrator finds a pending part", async () => {
+    const { service, stripe, order } = fixture();
+    stripe.listRefunds.mockResolvedValue([{ ...last, status: "pending" }]);
+    await expect(service.request(8)).resolves.toEqual({ status: "Pending" });
+    expect(order.refundId).toBe(last.id);
+    stripe.listRefunds.mockResolvedValue([last]);
+    await expect(service.request(8, "resume")).rejects.toThrow(
+      ConflictException,
+    );
+    expect(order).toMatchObject({ refundId: null, refundRequestId: null });
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
   it("records a part that fails later and ignores older lists", async () => {
     const { service, stripe, order, payment } = fixture();
     stripe.listRefunds.mockResolvedValue([last, first]);
