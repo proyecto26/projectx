@@ -2,136 +2,20 @@ import { motion, useReducedMotion } from "framer-motion";
 import type React from "react";
 import type { PropsWithChildren } from "react";
 import { classnames } from "../../utils";
-import Footer, { type FooterSection } from "../footer/Footer";
+import Footer from "../footer/Footer";
 import { BuyerHeader } from "../header/BuyerHeader";
 import Header from "../header/Header";
 import FacebookIcon from "../icons/Facebook";
 import GitHubIcon from "../icons/GitHub";
 import InstagramIcon from "../icons/Instagram";
 import type { NavigationSection } from "../navigation";
+import { storeSections } from "../navigation/store";
 
-const sections: NavigationSection[] = [
-  {
-    title: "Shop",
-    links: [
-      {
-        title: "Home",
-        href: "/",
-      },
-      {
-        title: "Marketplace",
-        href: "/marketplace",
-      },
-      {
-        title: "Categories",
-        href: "/marketplace?tab=categories",
-      },
-      {
-        title: "Deals",
-        href: "/marketplace?tab=deals",
-      },
-      {
-        title: "New Arrivals",
-        href: "/marketplace?tab=new",
-      },
-    ],
-  },
-  {
-    title: "Account",
-    links: [
-      {
-        title: "Profile",
-        href: "/profile",
-      },
-      {
-        title: "Admin Dashboard",
-        href: "/admin",
-      },
-      {
-        title: "Admin Orders",
-        href: "/admin/orders",
-      },
-    ],
-  },
-  {
-    title: "Legal",
-    links: [
-      {
-        title: "Terms of Use",
-        href: "/terms",
-      },
-      {
-        title: "Privacy Policy",
-        href: "/privacy",
-      },
-    ],
-  },
-];
-
-const desktopLinks: NavigationSection["links"] = [
-  {
-    title: "Marketplace",
-    href: "/marketplace",
-  },
-  {
-    title: "Categories",
-    href: "/marketplace?tab=categories",
-  },
-  {
-    title: "Deals",
-    href: "/marketplace?tab=deals",
-  },
-  {
-    title: "New Arrivals",
-    href: "/marketplace?tab=new",
-  },
-];
-
-const socialLinks: NavigationSection["links"] = [
-  {
-    title: "ProjectX on Facebook",
-    href: "https://www.facebook.com/proyecto26",
-    icon: FacebookIcon,
-  },
-  {
-    title: "ProjectX on Instagram",
-    href: "https://www.instagram.com/proyecto26",
-    icon: InstagramIcon,
-  },
-  {
-    title: "ConcertX on GitHub",
-    href: "https://www.github.com/proyecto26",
-    icon: GitHubIcon,
-  },
-];
-
-const footerSections: FooterSection[] = [
-  {
-    title: "Shop",
-    links: [
-      { title: "Marketplace", href: "/marketplace" },
-      { title: "Categories", href: "/marketplace?tab=categories" },
-      { title: "Today's Deals", href: "/marketplace?tab=deals" },
-      { title: "New Arrivals", href: "/marketplace?tab=new" },
-    ],
-  },
-  {
-    title: "Account",
-    links: [
-      { title: "Your Profile", href: "/profile" },
-      { title: "Admin Dashboard", href: "/admin" },
-      { title: "Login", href: "/login" },
-    ],
-  },
-  {
-    title: "Legal",
-    links: [
-      { title: "Privacy Policy", href: "/privacy" },
-      { title: "Terms of Service", href: "/terms" },
-      { title: "Credits", href: "/credits" },
-    ],
-  },
-];
+const icons = {
+  Facebook: FacebookIcon,
+  Instagram: InstagramIcon,
+  GitHub: GitHubIcon,
+};
 
 export type LayoutProps = PropsWithChildren<{
   buyer?: boolean;
@@ -140,18 +24,37 @@ export type LayoutProps = PropsWithChildren<{
   containerClassName?: string;
   isAuthenticated?: boolean;
   email?: string;
+  isAdmin?: boolean;
+  logoImgSrc?: string;
+  supportEmail?: string;
+  social?: Partial<Record<keyof typeof icons, string>>;
 }>;
 
 export const Layout: React.FC<LayoutProps> = ({
   buyer,
   children,
-  title,
+  title = "ProjectX",
+  isAdmin,
+  logoImgSrc,
+  supportEmail,
+  social,
   className,
   containerClassName,
   isAuthenticated,
   email,
 }) => {
   const reduce = useReducedMotion();
+  const sections = storeSections(isAuthenticated, isAdmin);
+  const socialLinks: NavigationSection["links"] = [];
+  for (const platform of Object.keys(icons) as (keyof typeof icons)[]) {
+    const href = social?.[platform];
+    if (href)
+      socialLinks.push({
+        href,
+        title: `${title} on ${platform}`,
+        icon: icons[platform],
+      });
+  }
   return (
     <motion.section
       className={classnames(
@@ -164,13 +67,19 @@ export const Layout: React.FC<LayoutProps> = ({
       transition={{ duration: 0.5 }}
     >
       {buyer ? (
-        <BuyerHeader signedIn={isAuthenticated} />
+        <BuyerHeader
+          signedIn={isAuthenticated}
+          isAdmin={isAdmin}
+          title={title}
+          logoImgSrc={logoImgSrc}
+        />
       ) : (
         <Header
           title={title}
           sections={sections}
-          desktopLinks={desktopLinks}
-          logoImgSrc="/logo.svg"
+          desktopLinks={sections[0]?.links}
+          isAdmin={isAdmin}
+          logoImgSrc={logoImgSrc ?? "/logo.svg"}
           isAuthenticated={isAuthenticated}
           email={email}
         />
@@ -185,7 +94,12 @@ export const Layout: React.FC<LayoutProps> = ({
       >
         {children}
       </main>
-      <Footer socialLinks={socialLinks} footerSections={footerSections} />
+      <Footer
+        title={title}
+        supportEmail={supportEmail}
+        socialLinks={socialLinks}
+        footerSections={sections}
+      />
     </motion.section>
   );
 };

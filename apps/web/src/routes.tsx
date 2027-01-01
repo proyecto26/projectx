@@ -7,8 +7,10 @@ import {
 } from "@react-router/dev/routes";
 
 export default [
+  route("admin-access", "./routes/admin-access.ts"),
   route("catalog-page", "./routes/catalog-page.ts"),
   route("catalog-search", "./routes/catalog-search.ts"),
+  route("manifest.webmanifest", "./routes/manifest.ts"),
   route("photo-search", "./routes/photo-search.ts"),
   layout("./routes/layouts/auth-layout.tsx", [
     route("login", "./routes/login.tsx"),
@@ -52,6 +54,7 @@ export default [
     ...prefix("admin", [
       route("/", "./routes/admin/index.tsx"),
       route("orders", "./routes/admin/orders.tsx"),
+      route("products", "./routes/admin/products.tsx"),
     ]),
   ]),
 ] satisfies RouteConfig;

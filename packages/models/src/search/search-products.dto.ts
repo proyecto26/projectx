@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -103,6 +104,15 @@ export class SearchProductsDto extends SearchQueryDto {
   @IsNotEmpty()
   @MaxLength(200)
   cursor?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Start a price-ordered view of the entire result set identified by cursor",
+    enum: ["asc", "desc"],
+  })
+  @IsOptional()
+  @IsIn(["asc", "desc"])
+  reorder?: "asc" | "desc";
 
   @ApiPropertyOptional({
     description: "Search as you type: a few products and never a cursor",

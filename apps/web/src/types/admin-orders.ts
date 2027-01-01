@@ -46,6 +46,7 @@ export interface AdminOrderCountsDto {
 }
 
 export interface AdminOrderDetailDto {
+  refundPending?: boolean;
   id: number;
   referenceId: string;
   status:

@@ -52,7 +52,7 @@ export const CATALOG_SKU_PREFIXES = ["SI-", "AT-", "NV-"];
  * Creates or updates every catalog product, so running the seed again applies
  * changes to catalog.json. Legacy demo products, and catalog products that were
  * removed from catalog.json (e.g. a withdrawn source), are discontinued, not
- * deleted, because order items and manufacturer prices still point to them.
+ * deleted, because order items can still point to them.
  * Adding a SKU back makes it available again.
  */
 export async function seedCatalog(
@@ -68,17 +68,25 @@ export async function seedCatalog(
       where: { sku: entry.sku },
       select: { id: true },
     });
+    if (existing) {
+      const { count } = await client.product.updateMany({
+        where: { id: existing.id, managedByStore: false },
+        data,
+      });
+      updated += count;
+      continue;
+    }
     await client.product.upsert({
       where: { sku: entry.sku },
-      update: data,
+      update: {},
       create: { ...data, user: { connect: { id: ownerId } } },
     });
-    if (existing) updated++;
-    else created++;
+    created++;
   }
   const { count: discontinued } = await client.product.updateMany({
     where: {
       status: { not: ProductStatus.Discontinued },
+      managedByStore: false,
       OR: [
         { sku: { in: LEGACY_SKUS } },
         {

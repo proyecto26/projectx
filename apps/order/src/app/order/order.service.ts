@@ -5,12 +5,9 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import type { OrderWorkflowData } from "@projectx/core";
-import {
-  OrderRepositoryService,
-  PaymentRepositoryService,
-  PrismaService,
-} from "@projectx/db";
+import { OrderRepositoryService, PrismaService } from "@projectx/db";
 import { OrderStatus, OrderSummaryDto, PaymentStatus } from "@projectx/models";
 import { StripeService } from "@projectx/payment";
 import type {
@@ -21,6 +18,9 @@ import type {
   AdminStatsDto,
 } from "./dto";
 
+// Fit two idempotent attempts inside the workflow's five-second setup budget.
+const setupRequest = { timeout: 2_000, maxNetworkRetries: 0 };
+
 @Injectable()
 export class OrderService {
   readonly logger = new Logger(OrderService.name);
@@ -28,47 +28,46 @@ export class OrderService {
     @Inject(StripeService) public readonly stripeService: StripeService,
     @Inject(OrderRepositoryService)
     public readonly orderRepositoryService: OrderRepositoryService,
-    @Inject(PaymentRepositoryService)
-    public readonly paymentRepositoryService: PaymentRepositoryService,
     @Inject(PrismaService)
     private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
   ) {}
 
-  async createOrder({ user, order }: OrderWorkflowData) {
-    this.logger.log(`createOrder(${user.id})`, order);
-
-    // Idempotency check: Return existing order if already created (handles retries)
-    const existingOrder =
-      await this.orderRepositoryService.getOrderByReferenceId(
-        order.referenceId,
-      );
-
-    if (existingOrder?.payment?.transactionId) {
-      this.logger.warn(
-        `Order with referenceId ${order.referenceId} already exists. Returning existing data.`,
-      );
-      // Retrieve existing payment intent to get client secret
-      const existingPaymentIntent = await this.stripeService.getPaymentIntent(
-        existingOrder.payment.transactionId,
-      );
-      return {
-        order: existingOrder,
-        clientSecret: existingPaymentIntent.client_secret,
-      };
+  async createOrder({ user, order }: OrderWorkflowData, deadline?: number) {
+    // The repository returns the existing row on an activity retry.
+    const newOrder = await this.orderRepositoryService.createOrder(
+      user.id,
+      {
+        ...order,
+        shippingCost: this.config.getOrThrow<number>("app.shippingCost"),
+        taxAmount: 0,
+      },
+      deadline,
+    );
+    if (
+      newOrder.userId !== user.id ||
+      newOrder.status !== OrderStatus.Pending
+    ) {
+      throw new BadRequestException("Order is not available for checkout");
     }
-
-    // Calculate initial breakdown (business logic)
-    // In a real app, these might come from a pricing service
-    const shippingCost = 10.0;
-    const taxAmount = 0; // Let Stripe calculate or use a default
-
-    // Create order in database with referenceId and breakdown
-    const newOrder = await this.orderRepositoryService.createOrder(user.id, {
-      ...order,
-      referenceId: order.referenceId,
-      shippingCost,
-      taxAmount,
-    });
+    // The deadline can also expire during the commit. Never start a new
+    // intent after that point or overwrite an admin cancellation.
+    if (deadline !== undefined && Date.now() >= deadline) {
+      await this.closeUnattachedOrder(
+        user.id,
+        order.referenceId,
+        OrderStatus.Failed,
+      );
+      throw new Error("Payment setup expired");
+    }
+    if (newOrder.payment?.transactionId) {
+      const intent = await this.stripeService.getPaymentIntent(
+        newOrder.payment.transactionId,
+        setupRequest,
+      );
+      if (!intent.client_secret) throw new Error("Payment setup incomplete");
+      return { order: newOrder, clientSecret: intent.client_secret };
+    }
 
     // Create payment intent with Stripe
     const amountInCents = Math.round(Number(newOrder.totalPrice) * 100);
@@ -87,16 +86,27 @@ export class OrderService {
         currency: "usd",
       },
       order.referenceId,
+      setupRequest,
     );
+    if (!paymentIntent.client_secret)
+      throw new Error("Payment setup incomplete");
 
-    // Create pending payment record
-    await this.paymentRepositoryService.createPayment(user.id, {
-      orderId: newOrder.id,
-      amount: newOrder.totalPrice,
-      provider: "Stripe",
-      status: PaymentStatus.Pending,
-      transactionId: paymentIntent.id,
-      paymentMethod: undefined, // Wait for confirmation
+    // A timed-out activity may still finish. Attach only while pending, under
+    // the same row lock as cleanup, before ever releasing the client secret.
+    await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: number }[]>`
+        SELECT id FROM "order" WHERE id = ${newOrder.id} AND status = 'Pending'
+        FOR UPDATE`;
+      if (!locked.length) throw new Error("Checkout closed");
+      await tx.payment.create({
+        data: {
+          orderId: newOrder.id,
+          amount: newOrder.totalPrice,
+          provider: "Stripe",
+          status: PaymentStatus.Pending,
+          transactionId: paymentIntent.id,
+        },
+      });
     });
 
     return {
@@ -138,56 +148,99 @@ export class OrderService {
     }
   }
 
-  /** Records an order that ended unpaid, as cancelled or failed */
+  async closeUnattachedOrder(
+    userId: number,
+    referenceId: string,
+    status: OrderStatus.Failed | OrderStatus.Cancelled,
+  ) {
+    return this.orderRepositoryService.closeUnattachedOrder(
+      userId,
+      referenceId,
+      status,
+    );
+  }
+
+  async resolveFailedSetup(userId: number, referenceId: string) {
+    await this.closeUnattachedOrder(userId, referenceId, OrderStatus.Failed);
+    const order =
+      await this.orderRepositoryService.getOrderByReferenceId(referenceId);
+    if (!order || order.userId !== userId) {
+      return { status: OrderStatus.Failed };
+    }
+    const orderId = order.id;
+    if (order.status !== OrderStatus.Pending) {
+      return { orderId, status: order.status };
+    }
+    // Setup may have committed before the activity timed out. Reconcile that
+    // intent instead of abandoning a usable payment or overwriting a charge.
+    const outcome = await this.cancelPayment(referenceId);
+    if (outcome === "processing") throw new Error("Payment still processing");
+    if (outcome === "paid") {
+      await this.reportPaymentConfirmed(orderId);
+      return { orderId, status: OrderStatus.Confirmed };
+    }
+    await this.reportPaymentFailed(orderId);
+    return { orderId, status: OrderStatus.Failed };
+  }
+
   async reportPaymentFailed(
     orderId: number,
     status: OrderStatus.Failed | OrderStatus.Cancelled = OrderStatus.Failed,
   ) {
-    this.logger.log(`reportPaymentFailed(${orderId}) - ${status}`);
-    const updatedOrder = await this.orderRepositoryService.updateOrderStatus(
-      orderId,
-      status,
-    );
-
-    // Update payment record
-    try {
-      await this.paymentRepositoryService.updatePaymentStatusByOrderId(
-        orderId,
-        PaymentStatus.Failed,
-      );
-    } catch (error) {
-      this.logger.error(
-        `Error updating payment status for order ${orderId}`,
-        error,
-      );
-    }
-
-    // TODO: Send email notification to user about payment failure
-    return updatedOrder;
+    return this.settle(orderId, status, PaymentStatus.Failed);
   }
 
   async reportPaymentConfirmed(orderId: number) {
-    this.logger.log(`reportPaymentConfirmed(${orderId})`);
-    const updatedOrder = await this.orderRepositoryService.updateOrderStatus(
-      orderId,
-      OrderStatus.Confirmed,
-    );
+    return this.settle(orderId, OrderStatus.Confirmed, PaymentStatus.Completed);
+  }
 
-    // Update payment record
-    try {
-      await this.paymentRepositoryService.updatePaymentStatusByOrderId(
-        orderId,
-        PaymentStatus.Completed,
-      );
-    } catch (error) {
-      this.logger.error(
-        `Error updating payment status for order ${orderId}`,
-        error,
-      );
-    }
-
-    // TODO: Send email notification to user about payment confirmation
-    return updatedOrder;
+  private async settle(
+    orderId: number,
+    status: OrderStatus,
+    paymentStatus: PaymentStatus,
+  ) {
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.order.updateMany({
+        where: { id: orderId, status: OrderStatus.Pending },
+        data: { status },
+      });
+      if (!count) {
+        // The commit may have succeeded but the activity acknowledgement was
+        // lost. A retry must never undo subsequent fulfillment or a refund.
+        const current = await tx.order.findUnique({
+          where: { id: orderId },
+          select: { status: true, payment: { select: { status: true } } },
+        });
+        if (
+          status === OrderStatus.Confirmed &&
+          current?.status === OrderStatus.Cancelled &&
+          (current.payment?.status === PaymentStatus.Refunded ||
+            current.payment?.status === PaymentStatus.RefundFailed)
+        )
+          return;
+        const fulfilled =
+          status === OrderStatus.Confirmed &&
+          (current?.status === OrderStatus.Shipped ||
+            current?.status === OrderStatus.Delivered);
+        if (!current || (current.status !== status && !fulfilled)) {
+          throw new Error("Conflicting order status");
+        }
+        if (
+          current.payment?.status === paymentStatus ||
+          current.payment?.status === PaymentStatus.Refunded ||
+          current.payment?.status === PaymentStatus.RefundFailed
+        )
+          return;
+      }
+      // A missing payment or write error rolls back the order and retries both.
+      await tx.payment.update({
+        where: {
+          orderId,
+          status: { in: [PaymentStatus.Pending, paymentStatus] },
+        },
+        data: { status: paymentStatus },
+      });
+    });
   }
 
   async getBuyerHistory(userId: number, before?: number) {
@@ -195,12 +248,20 @@ export class OrderService {
       where: { userId, ...(before ? { id: { lt: before } } : {}) },
       orderBy: { id: "desc" },
       take: 21,
-      select: { id: true, status: true, totalPrice: true, createdAt: true },
+      select: {
+        id: true,
+        status: true,
+        totalPrice: true,
+        createdAt: true,
+        payment: { select: { status: true } },
+      },
     });
     return {
-      orders: rows
-        .slice(0, 20)
-        .map((row) => ({ ...row, totalPrice: Number(row.totalPrice) })),
+      orders: rows.slice(0, 20).map(({ payment, ...row }) => ({
+        ...row,
+        totalPrice: Number(row.totalPrice),
+        paymentStatus: payment?.status,
+      })),
       next: rows.length > 20 ? rows[19]?.id : undefined,
     };
   }
@@ -230,7 +291,11 @@ export class OrderService {
     let taxes = Number(order.taxAmount || 0);
 
     const payment = order.payment;
-    if (payment?.transactionId) {
+    if (
+      payment?.transactionId &&
+      payment.status !== PaymentStatus.Refunded &&
+      payment.status !== PaymentStatus.RefundFailed
+    ) {
       try {
         const paymentIntent = await this.stripeService.getPaymentIntent(
           payment.transactionId,
@@ -524,6 +589,9 @@ export class OrderService {
     return {
       id: order.id,
       referenceId: order.referenceId,
+      refundPending:
+        order.status === OrderStatus.Confirmed &&
+        !!(order.refundRequestId || order.refundId),
       status: order.status as OrderStatus,
       totalPrice: Number(order.totalPrice),
       subtotal,
@@ -556,6 +624,8 @@ export class OrderService {
       where: {
         id,
         status: previous,
+        refundRequestId: null,
+        refundId: null,
         payment: { status: PaymentStatus.Completed },
       },
       data: { status },
@@ -586,7 +656,7 @@ export class OrderService {
     if (!order) throw new NotFoundException("Order not found");
     if (
       order.status !== OrderStatus.Pending ||
-      order.payment?.status !== PaymentStatus.Pending
+      (order.payment && order.payment.status !== PaymentStatus.Pending)
     )
       throw new BadRequestException("Only pending orders can be cancelled");
     return order;

@@ -11,6 +11,7 @@ jest.mock("@temporalio/workflow", () => ({
   defineQuery: (name: string) => ({ type: "query", name }),
   defineUpdate: (name: string) => ({ type: "update", name }),
   allHandlersFinished: () => true,
+  patched: () => true,
   log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   proxyActivities: () => ({
     createOrder: async () => {
@@ -31,14 +32,16 @@ jest.mock("@temporalio/workflow", () => ({
     while (!predicate()) await new Promise(setImmediate);
     return true;
   },
-  startChild: () =>
-    new Promise((resolve) => {
-      finishStart = () =>
-        resolve({
-          signal: childSignal,
-          result: async () => ({ status: "Cancelled" }),
-        });
-    }),
+  startChild: (workflow: { name: string }) =>
+    workflow.name === "deliverOrderEmail"
+      ? Promise.resolve({})
+      : new Promise((resolve) => {
+          finishStart = () =>
+            resolve({
+              signal: childSignal,
+              result: async () => ({ status: "Cancelled" }),
+            });
+        }),
 }));
 jest.mock("@temporalio/workflow-streams/workflow", () => ({
   WorkflowStream: class {

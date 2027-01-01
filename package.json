@@ -15,7 +15,7 @@
     "build:ui": "turbo run build --filter=@projectx/ui",
     "build:web": "turbo run build --filter=web",
     "cli": "pnpm --filter @projectx/cli start",
-    "dev": "turbo run dev --parallel",
+    "dev": "turbo run dev --filter=auth --filter=order --filter=product --filter=web",
     "dev:auth": "turbo run dev --filter=auth",
     "dev:embed-text": "EMBED_ROLE=text pnpm --filter @projectx/embeddings-app start:dev",
     "dev:embed-image": "EMBED_ROLE=image pnpm --filter @projectx/embeddings-app start:dev",
@@ -44,8 +44,8 @@
     "version-packages": "changeset version && pnpm install --lockfile-only",
     "release": "changeset publish",
     "playground": "node .agents/skills/temporal-playground/server/dist/cli.js",
-    "playground:build": "cd .agents/skills/temporal-playground/server && npx tsup && cd ../ui && npx vite build",
-    "playground:dev": "cd .agents/skills/temporal-playground/ui && npx vite"
+    "playground:build": "node .agents/skills/temporal-playground/build.mjs",
+    "playground:dev": "npm --prefix .agents/skills/temporal-playground/ui run dev"
   },
   "dependencies": {
     "@types/express": "5.0.6"

@@ -16,8 +16,8 @@ graph TB
         Product[Product Service]
         Temporal[Temporal Server]
         DB[(PostgreSQL)]
-        Email[Email Service]
-        Payment[Payment Service]
+        Email[Email package]
+        Payment[Payment package]
     end
 
     Web --> Auth
@@ -28,7 +28,7 @@ graph TB
     Product --> DB
     Order --> Temporal
     Order --> Payment
-    Order --> Email
+    Auth --> Temporal
     Auth --> Email
     Payment --> Stripe[Stripe API]
     Email --> Resend[Resend API]
@@ -43,10 +43,10 @@ sequenceDiagram
     participant E as Email Service
     participant O as Order Service
 
-    C->>A: POST /login (email)
+    C->>A: POST /auth/login (email)
     A->>E: Send verification code
     E-->>C: Email with code
-    C->>A: POST /verify-code
+    C->>A: POST /auth/verify-code
     A-->>C: JWT Token
     C->>O: Request with JWT
     Note over O: Validate JWT
@@ -61,51 +61,58 @@ sequenceDiagram
     participant O as Order Service
     participant T as Temporal
     participant S as Stripe
-    participant E as Email Service
 
-    C->>O: Create Order
+    C->>O: POST /order
     O->>T: Start Payment Workflow
     T->>S: Create Payment Intent
     S-->>T: Payment Intent Created
-    T->>C: Return Client Secret
+    T-->>O: Return Client Secret
+    O-->>C: Return Checkout Details
     C->>S: Complete Payment
-    S->>O: Webhook: Payment Success
+    S->>O: POST /order/webhook
     O->>T: Signal Payment Status
-    T->>E: Send Confirmation Email
-    E-->>C: Email Sent
+    T->>O: Record payment and order status
 ```
 
 ## Service Architecture
 
 ### Auth Service (Port 8081)
-- JWT-based authentication
-- User management
-- Session handling
-- Public endpoints:
-  - `/login`: Email-based login
-  - `/verify-code`: Verify login code
-  - `/health`: Service health check
+
+Auth manages user accounts and signs JWTs after a successful code check.
+
+| Public request | Result |
+| --- | --- |
+| `POST /auth/login` | Start email verification |
+| `POST /auth/verify-code` | Verify the login code |
+| `GET /health` | Service health |
 
 ### Order Service (Port 8082)
-- Order management
-- Payment processing
-- Webhook handling
-- Temporal workflow orchestration
-- Public endpoints:
-  - `/health`: Service health check
-- Protected endpoints (require JWT):
-  - `/order`: Create and manage orders
-  - `/order/:referenceId`: Get order status
+
+Order coordinates checkout and payments through Temporal. It accepts signed Stripe events at `POST /order/webhook` and serves a public health check at `GET /health`. Buyer requests require a JWT.
+
+| Buyer request | Result |
+| --- | --- |
+| `POST /order` | Start checkout |
+| `GET /order/history` | Order history |
+| `GET /order/summary/:orderId` | Order summary |
+| `GET /order/status/:referenceId` | Order status |
+| `GET /order/stream/:referenceId` | Order updates |
+| `DELETE /order/:referenceId` | Request cancellation |
 
 ### Product Service (Port 8083)
-- Product catalog management
-- Inventory tracking
-- Product search and filtering
-- Public endpoints:
-  - `/health`: Service health check
-- Protected endpoints (require JWT):
-  - `/products`: List and manage products
-  - `/products/:id`: Get product details
+
+The product service exposes a read-only catalog. Its public endpoints support the following requests.
+
+| Request | Result |
+| --- | --- |
+| `GET /product` | Product listings with search, category filters and pagination |
+| `GET /product/categories` | Catalog categories |
+| `GET /product/:id` | Product details |
+| `GET /health` | Service health |
+
+Customers can buy a product only when its status is `Available`. The order service checks each product before starting the order workflow and again when it creates the order.
+
+The template does not track stock counts. If your store needs them, add stock tracking to your catalog and checkout.
 
 ### Shared Libraries
 - `@projectx/core`: Core utilities and configurations
@@ -115,7 +122,7 @@ sequenceDiagram
 - `@projectx/db`: Database access and models
 - `@projectx/email`: Email service integration
 - `@projectx/payment`: Payment provider integration
-- `@proyecto26/temporal-workflows`: Temporal workflow definitions
+- `@proyecto26/temporal-workflows` provides the NestJS client and worker integration.
 
 ## Data Flow
 
@@ -124,7 +131,7 @@ flowchart LR
     subgraph User Flow
         Login --> CreateOrder
         CreateOrder --> ProcessPayment
-        ProcessPayment --> SendEmail
+        ProcessPayment --> UpdateOrder
     end
 
     subgraph System Flow
@@ -132,8 +139,9 @@ flowchart LR
         O[Order Service] --> D
         P[Product Service] --> D
         O --> T[Temporal]
-        T --> P[Payment Service]
-        T --> E[Email Service]
+        T --> Stripe[Stripe payment activities]
+        A --> T
+        T --> E[Login email activities]
     end
 ```
 
@@ -181,6 +189,7 @@ Each service requires specific environment variables:
 
 ### Order Service
 - `ORDER_PORT`: Service port (default: 8082)
+- `ORDER_SHIPPING_USD`: Flat shipping per order in USD, with up to two decimal places. Defaults to `10`. Use `0` for free shipping. Restart Order after changing it. Existing orders keep their recorded cost.
 - `JWT_SECRET`: Same secret as Auth service
 - `STRIPE_SECRET_KEY`: Stripe API key
 - `STRIPE_WEBHOOK_SECRET`: Stripe webhook signing secret
@@ -189,6 +198,17 @@ Each service requires specific environment variables:
 ### Product Service
 - `PRODUCT_PORT`: Service port (default: 8083)
 - `JWT_SECRET`: Same secret as Auth service
+
+### Storefront
+
+Set the public `STORE_*` values in the [root environment file](../../.env.example) and pass the same values to Web, Auth and Order at runtime. Restart all three after editing them. The root loader exposes only the storefront fields to the browser.
+
+- `STORE_NAME` defaults to ProjectX. It also names the installed app. Quote it in your environment file if it includes spaces. Set the sender display name separately with `EMAIL_FROM_NAME`.
+- `STORE_ORIGIN` is the public HTTPS origin, without a path. Local development also accepts `http://localhost:3000`. Email links to the storefront and legal pages need this value. Delivery of [order emails](../payment/README.md#order-email) stays opt-in.
+- `STORE_LOGO_PATH` is an optional public file such as `/brand.png`. Put the file under `apps/web/public` before building Web. Emails include the image when the origin is set. An empty path keeps the current header icon and uses the store name in email.
+- `STORE_SUPPORT_EMAIL` and the HTTPS profiles `STORE_FACEBOOK_URL`, `STORE_INSTAGRAM_URL`, `STORE_GITHUB_URL` are optional. Empty values hide the links. Set your support address and review the sample legal pages before going live.
+
+Open [the login preview](http://localhost:3000/email/auth_login) and [the receipt preview](http://localhost:3000/email/order_success) to check the shared branding without sending mail.
 
 ## Transactional email rollout
 
@@ -200,7 +220,4 @@ Each service requires specific environment variables:
 The auth activity derives the code from the login secret, recipient and Temporal run and activity IDs. Its [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys) uses the same run and activity IDs across attempts. The footer year comes from the initial schedule time to keep the request stable through a year boundary. Rotate the login secret only after pending sends finish.
 
 ## Health Monitoring
-Both services implement health checks that monitor:
-- Database connectivity
-- Memory usage (heap and RSS)
-- External service dependencies 
+Auth, Order and Product expose `GET /health` outside their API prefixes. The shared checks cover PostgreSQL connectivity and process memory. Check [Compose service status](INFRASTRUCTURE.md#commands) separately.

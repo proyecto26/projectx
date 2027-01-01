@@ -1,98 +1,44 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Product service
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+This NestJS service serves the public, read-only catalog over HTTP and MCP. It uses PostgreSQL through `@projectx/db`. The [availability rules](../../docs/architecture/README.md#product-service-port-8083) explain which products customers can buy.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Run locally
 
-## Description
+Follow the [backend setup](../../docs/backend/README.md) through the database seed step. From the repository root, run `pnpm dev:product` and leave it running. `PRODUCT_PORT` defaults to 8083.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+Use a second terminal to check the service and browse the catalog.
 
-## Project setup
-
-```bash
-$ pnpm install
+```sh
+curl --fail http://localhost:8083/health
+curl --fail 'http://localhost:8083/product?page=1&limit=5'
+curl --fail http://localhost:8083/product/categories
 ```
 
-## Compile and run the project
+Use an ID from the listing with `GET /product/:id`. Filter the listing by `search`, `category`, `minPrice` or `maxPrice`. Choose `sort=asc` or `sort=desc` to order every matching product by price before paging. Equal prices use ascending product ID. Without `sort`, the newest products come first.
 
-```bash
-# development
-$ pnpm run start
+`page` defaults to 1 and accepts integers from 1 to 100000. `limit` defaults to 12 and accepts integers from 1 to 48. Invalid values return HTTP 400.
 
-# watch mode
-$ pnpm run start:dev
+The [MCP setup](../../README.md#product-catalog-mcp-server-) covers Streamable HTTP at `/mcp` and the standalone stdio process.
 
-# production mode
-$ pnpm run start:prod
+## Build and test
+
+```sh
+pnpm build:product
+pnpm --filter product test --runInBand
 ```
 
-## Run tests
+## Manage the catalog
 
-```bash
-# unit tests
-$ pnpm run test
+Sign in as a store administrator. The endpoints under `/product/admin/products` require a bearer token. The API checks membership on every request.
 
-# e2e tests
-$ pnpm run test:e2e
+| Method and suffix | Result |
+| --- | --- |
+| GET | Search names, SKUs and categories with `search`. Filter by `status`. Pages start at 1 and contain up to 20 entries. |
+| GET `/:id` | Load a product, including hidden entries. |
+| POST | Create a product. The service assigns the SKU and creator. |
+| PUT `/:id` | Replace the editable fields while preserving attribution, files and the SKU. |
+| PATCH `/:id/status` | Change only `status`. |
 
-# test coverage
-$ pnpm run test:cov
-```
+POST and PUT accept `name`, `description`, `category`, `estimatedPrice` (USD with up to two decimal places), `status` and `imageUrl`. Set `imageUrl` to an empty string for no photo, or use a hosted HTTPS image on the configured `S3_PUBLIC_URL` origin, Hugging Face, Unsplash or GitHub's content host. HTTP works only when `S3_PUBLIC_URL` points to this computer, as in `.env.example`. Configure the same public bucket on Product and Web. The editor stores a URL. Image ingestion runs separately and still requires the source to be allowed by the search worker.
 
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+Only `Available` products appear in the public catalog. Use `Unavailable` to pause sales or `Discontinued` to retire a listing. Both preserve order history and the price paid. An edit marks the product as store-managed so refreshing the sample catalog leaves that product alone.

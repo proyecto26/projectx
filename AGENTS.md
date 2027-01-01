@@ -80,10 +80,10 @@ Skills are defined in `.agents/skills/` and symlinked to each AI assistant's con
 | `react-router-v7` | React Router v7 with SSR |
 | `temporal` | Temporal workflow orchestration |
 | `turborepo` | Monorepo management |
-| `temporal-playground` | Visual workflow builder with LiteGraph.js + temporal-docs MCP |
+| `temporal-playground` | Visual workflow builder with React Flow 12 and temporal-docs MCP |
 
 ### Interactive Playgrounds
-- **Temporal Workflow Builder**: `pnpm playground` then open `http://localhost:4343/` — Visual node-based workflow designer with LiteGraph.js and Claude chat integration via temporal-playground MCP
+- After `pnpm install --frozen-lockfile`, build the **Temporal Workflow Builder** once with `pnpm playground:build`. Run `pnpm playground` and open `http://localhost:4343/`.
 
 ### MCP Servers
 - `temporal-docs` - Temporal documentation access

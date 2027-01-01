@@ -24,6 +24,7 @@ import {
   createDatabaseAdapter,
   type PrismaService,
 } from "../src/lib/prisma.service";
+import { ProductRepositoryService } from "../src/lib/product/product-repository.service";
 import {
   clampInt,
   EMBEDDING_DIMS,
@@ -2773,6 +2774,50 @@ describe("search sessions", () => {
     sessions = new SearchSessionService(client as unknown as PrismaService);
   });
 
+  it("orders the full filtered set by price, breaking ties by product ID before paging", async () => {
+    const category = "Price checks";
+    const ids = [];
+    for (const price of [40, 10, 10, 30, 5]) {
+      const id = await product("Blue lamp", { category });
+      await sql("UPDATE product SET estimated_price=$1 WHERE id=$2", [
+        price,
+        id,
+      ]);
+      ids.push(id);
+    }
+    await product("Blue lamp", { category: "Other" });
+    await product("Red lamp", { category });
+    await product("Blue lamp", { category, status: "Discontinued" });
+    const catalog = new ProductRepositoryService(
+      client as unknown as PrismaService,
+    );
+    const ranked = await repo.searchProducts({
+      categories: [category],
+      text: "blue",
+    });
+    for (const sort of ["asc", "desc"] as const) {
+      const expected = (sort === "asc" ? [4, 1, 2, 3, 0] : [0, 3, 1, 2, 4]).map(
+        (i) => ids[i],
+      );
+      const pages = [];
+      for (const page of [1, 2, 3]) {
+        const result = await catalog.findProductsFiltered({
+          category,
+          search: "blue",
+          page,
+          limit: 2,
+          sort,
+        });
+        expect(result.total).toBe(5);
+        pages.push(...result.products.map((p) => p.id));
+      }
+      expect(pages).toEqual(expected);
+      expect(
+        (await sessions.byPrice(ranked, sort)).map((hit) => hit.productId),
+      ).toEqual(expected);
+    }
+  });
+
   it("returns the stored ranking until it expires, in UTC", async () => {
     await product("Sextant", { category: "Sessions" });
     const results = await repo.searchProducts({
@@ -2782,8 +2827,7 @@ describe("search sessions", () => {
     expect(results).toHaveLength(1);
     const id = await sessions.create({ ...session, results });
     expect(await sessions.find(id)).toEqual({
-      mode: "lexical",
-      partial: false,
+      ...session,
       results,
     });
     const [ttl] = await sql<{ minutes: number }>(

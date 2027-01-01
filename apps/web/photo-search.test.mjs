@@ -1,11 +1,13 @@
 // Build web first, then run node --test apps/web/photo-search.test.mjs.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
+import { launchSearchBrowser, waitForPage } from "./search-browser.mjs";
 import { down, json, listen, range, startStack } from "./search-stack.mjs";
 import { startWeb } from "./start-web.mjs";
 
@@ -176,6 +178,29 @@ test("product link web route", { timeout: 30000 }, async (t) => {
   );
 
   await t.test(
+    "forwards a weak link result without exposing its score",
+    async () => {
+      control.answer = (_body, res) => {
+        json(res, {
+          products: range(1, 1),
+          scores: [{ productId: 1, similarity: 0.75 }],
+          cursor: null,
+          totalEstimate: 1,
+          totalIsCapped: false,
+          mode: "vector",
+          degraded: false,
+          suggestionsOnly: true,
+        });
+        return true;
+      };
+      const page = await (await send()).json();
+      assert.equal(page.suggestionsOnly, true);
+      assert.equal(page.degraded, false);
+      assert.ok(!("scores" in page));
+    },
+  );
+
+  await t.test(
     "shares upload slots with photos and releases them afterwards",
     async () => {
       const { asked, answer, release } = hold();
@@ -229,23 +254,40 @@ test("product link web route", { timeout: 30000 }, async (t) => {
 });
 
 test("product link browser flow", { timeout: 120000 }, async (t) => {
-  const { origin, calls, control } = await startStack(t, links);
+  const { origin: app, calls, control } = await startStack(t, links);
+  // A controlled page can bypass Playwright routing after reload. Answer the
+  // authentication probe at the HTTP boundary and record every attempt.
+  let attempts;
+  const origin = await listen(t, (req, res) => {
+    if (attempts && new URL(req.url, app).pathname === "/photo-search") {
+      attempts.push(req.method);
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<h1>Log in</h1>");
+      return;
+    }
+    const upstream = request(
+      app,
+      { method: req.method, path: req.url, headers: req.headers },
+      (response) => {
+        res.writeHead(response.statusCode, response.headers);
+        response.pipe(res);
+      },
+    );
+    upstream.on("error", () => res.destroy());
+    req.pipe(upstream);
+  });
   const path = `${origin}/marketplace?category=Sports`;
   const guest = await fetch(path);
   assert.equal(guest.status, 200);
   assert.doesNotMatch(await guest.text(), /placeholder="Search or paste a/);
-  const engine = process.env.SEARCH_BROWSER === "webkit" ? webkit : chromium;
-  const browser = await engine.launch({
-    executablePath:
-      process.env[`PLAYWRIGHT_${engine.name().toUpperCase()}_EXECUTABLE_PATH`],
-  });
-  t.after(() => browser.close());
+  const browser = await launchSearchBrowser(t);
   for (const width of [390, 1440]) {
     await t.test(
-      `${engine.name()} ${width}px keeps the link out of suggestions and history`,
+      `${browser.browserType().name()} ${width}px keeps the link out of suggestions and history`,
       async (t) => {
         calls.search.length = 0;
         control.answer = null;
+        attempts = undefined;
         const page = await browser.newPage({
           viewport: { width, height: 844 },
           hasTouch: width < 768,
@@ -279,12 +321,17 @@ test("product link browser flow", { timeout: 120000 }, async (t) => {
         async function open() {
           if (width < 768) {
             await button("Open search").tap();
-            await page.waitForFunction(() => {
-              const main = document.querySelector("main");
-              return (
-                main.inert && getComputedStyle(main).filter.includes("blur")
-              );
-            });
+            await waitForPage(
+              page,
+              () => {
+                const main = document.querySelector("main");
+                return (
+                  main.inert && getComputedStyle(main).filter.includes("blur")
+                );
+              },
+              undefined,
+              10000,
+            );
           }
           assert.match(
             await field.getAttribute("placeholder"),
@@ -314,7 +361,21 @@ test("product link browser flow", { timeout: 120000 }, async (t) => {
           await page.getByLabel("Refine your photo search").count(),
           0,
         );
-        await button("Show more products").click();
+        // WebKit reports an aborted route discovery as a page error on reload.
+        const [discovery] = await Promise.all([
+          page.waitForResponse((response) => {
+            const route = new URL(response.url());
+            return (
+              route.pathname === "/__manifest" &&
+              route.searchParams
+                .get("paths")
+                ?.split(",")
+                .includes("/product/24")
+            );
+          }),
+          button("Show more products").click(),
+        ]);
+        await discovery.finished();
         await page.getByText("Showing the best 24 matches").waitFor();
         assert.deepEqual(calls.search[1], { cursor: "12" });
         assert.equal(
@@ -329,6 +390,16 @@ test("product link browser flow", { timeout: 120000 }, async (t) => {
           false,
         );
         await page.reload({ waitUntil: "networkidle" });
+        if (
+          existsSync(new URL("./build/client/buyer-sw.js", import.meta.url))
+        ) {
+          assert.equal(
+            await page.evaluate(
+              () => navigator.serviceWorker.controller?.state,
+            ),
+            "activated",
+          );
+        }
         await page
           .getByText("This link is no longer in this tab", { exact: false })
           .waitFor();
@@ -343,14 +414,7 @@ test("product link browser flow", { timeout: 120000 }, async (t) => {
         await button("Remove link").click();
         await page.waitForURL(path);
         await open();
-        const attempts = [];
-        await page.route("**/photo-search?*", (route) => {
-          attempts.push(route.request().method());
-          return route.fulfill({
-            contentType: "text/html",
-            body: "<h1>Log in</h1>",
-          });
-        });
+        attempts = [];
         await field.fill(url);
         await field.press("Enter");
         await page
@@ -616,10 +680,7 @@ test("photo upload slots by account", { timeout: 15000 }, async (t) => {
 
 test("photo search pages", { timeout: 120000 }, async (t) => {
   const { origin, calls, control } = await startStack(t, semantic);
-  const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-  });
-  t.after(() => browser.close());
+  const browser = await launchSearchBrowser(t);
 
   async function visit(url, width = 1440, signedIn = true) {
     calls.search.length = calls.product.length = 0;
@@ -652,18 +713,46 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
         await (await chooser).setFiles(file);
       },
       results: (count) =>
-        page.waitForFunction(
+        waitForPage(
+          page,
           (n) => document.querySelectorAll("article").length === n,
           count,
         ),
       focused: (text) =>
-        page.waitForFunction(
+        waitForPage(
+          page,
           (expected) => document.activeElement?.textContent === expected,
           text,
         ),
     };
   }
   const images = () => calls.search.filter(({ image }) => image);
+
+  await t.test(
+    "labels weak visual suggestions separately from search errors",
+    async () => {
+      const { page, pick, results } = await visit("/marketplace");
+      control.answer = (_body, res) => {
+        json(res, {
+          products: range(1, 2),
+          cursor: null,
+          totalEstimate: 2,
+          totalIsCapped: false,
+          degraded: false,
+          mode: "vector",
+          suggestionsOnly: true,
+        });
+        return true;
+      };
+      await pick();
+      await results(2);
+      await page
+        .getByText("No close match. These products look similar.")
+        .waitFor();
+      assert.equal(await page.getByText("Try again").count(), 0);
+      await page.close();
+    },
+  );
 
   await t.test("searches with the keyboard and shows the photo", async () => {
     const view = await visit("/marketplace?category=Sports");
@@ -836,8 +925,11 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
     await button("Show more products").click();
     await results(24);
     assert.equal(images().length, 2, "the photo is sent again");
-    await page.getByLabel("Sort loaded products").selectOption("asc");
+    await page.getByLabel("Sort products").selectOption("asc");
     await page.waitForURL(/sort=asc/);
+    await page
+      .getByRole("heading", { name: "Result 30", exact: true })
+      .waitFor();
     assert.equal(images().length, 2, "sorting must not search again");
     await page.close();
   });
@@ -997,7 +1089,7 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
         const url = route.request().url().replace(origin, off.origin);
         await route.fulfill({ response: await route.fetch({ url }) });
       });
-      await page.getByLabel("Sort loaded products").selectOption("asc");
+      await page.getByLabel("Sort products").selectOption("asc");
       await page.getByText("Image search is unavailable right now.").waitFor();
       assert.equal(await page.locator("article").count(), 0);
       assert.equal(await preview.count(), 0);
@@ -1192,10 +1284,7 @@ test("photo search pages", { timeout: 120000 }, async (t) => {
 });
 
 test("without semantic search", { timeout: 60000 }, async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-  });
-  t.after(() => browser.close());
+  const browser = await launchSearchBrowser(t);
 
   async function hidden(origin) {
     const page = await browser.newPage();

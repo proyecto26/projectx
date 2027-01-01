@@ -72,19 +72,47 @@ sequenceDiagram
     O->>F: Update Order Status
 ```
 
+## Shipping at checkout
+
+A new checkout asks for a shipping address before it starts an order. The authenticated `POST /order` accepts a purchase reference, cart items and a complete address.
+
+```json
+{
+  "referenceId": "2f67fb98-2429-41dc-9c9f-f6456eaac10d",
+  "items": [{ "productId": 117, "quantity": 1 }],
+  "shippingAddress": {
+    "name": "Alex Rivera",
+    "address": "17 Market Street",
+    "city": "Oakland",
+    "region": "CA",
+    "postalCode": "94607",
+    "country": "United States"
+  }
+}
+```
+
+Each address field needs one nonblank line of up to 120 characters. Use a new reference for each purchase and an available product ID from your catalog. Order calculates the total from catalog prices and `ORDER_SHIPPING_USD` (default `10`, or `0` for free shipping). The buyer can check the shipping fee and address before paying. Returning to an existing checkout reuses its saved details.
+
 ## Webhook Events
 
-The system handles the following Stripe webhook events:
+Order forwards payment intent events to the Temporal workflow for the corresponding checkout.
 
-1. `payment_intent.succeeded`
-   - Payment was successful
-   - Order is marked as paid
-   - Confirmation email is sent
+| Stripe event | Workflow behavior |
+| --- | --- |
+| `payment_intent.created`, `payment_intent.processing` | Track the pending payment |
+| `payment_intent.succeeded` | Confirm the order and record the completed payment |
+| `payment_intent.payment_failed` | Evaluate the decline and offer another attempt when allowed |
+| `payment_intent.canceled` | Finish the unpaid order according to the cancellation reason |
 
-2. `payment_intent.payment_failed`
-   - Payment failed
-   - Order is marked as failed
-   - User is notified of failure
+See the [payment workflow rules](../backend/TEMPORAL.md#payments-in-the-order-workflows) for the retry limit and timeout.
+
+## Full refunds before shipment
+
+Subscribe the signed `/order/webhook` endpoint to `refund.created`, `refund.updated`, `refund.failed` and `charge.refunded` in addition to the payment events above. Give the integration permission to create and read refunds. The [refund](https://docs.stripe.com/api/refunds/object) identifies its PaymentIntent directly. A dashboard refund need not carry the order’s [metadata](https://docs.stripe.com/metadata#copy-metadata-to-another-object).
+
+In **Admin → Orders**, open a confirmed order and choose **Refund order**. Confirm the full USD amount, including shipping and tax. A pending or uncertain response blocks shipment. Use **Check refund status** to recover the existing attempt. The server reuses its [idempotency key](https://docs.stripe.com/api/idempotent_requests) and checks for an existing refund after a lost response. Only a successful full refund marks the order cancelled and its payment refunded. A rejected refund keeps the original payment. Partial refunds and shipped orders need separate handling.
+
+If the bank [returns a previously successful refund](https://docs.stripe.com/refunds#failed-refunds), the webhook verifies the current Stripe status and matches the original refund ID. The order stays cancelled and the payment changes to `RefundFailed`. Verify the returned funds in Stripe before arranging repayment with the customer. The store does not send a second refund automatically.
 
 ## Testing Payments
 
@@ -98,24 +126,16 @@ Use these test card numbers for development:
 
 ### Testing Webhooks
 
-1. Using Stripe CLI:
-```bash
-# Listen for webhooks
-stripe listen --forward-to localhost:8082/webhook
+Use Stripe test mode. Set `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY` to the corresponding test keys in your local environment. Start the Stripe CLI listener and leave it running.
 
-# Trigger test events
-stripe trigger payment_intent.succeeded
-stripe trigger payment_intent.payment_failed
+```sh
+stripe login
+stripe listen --forward-to localhost:8082/order/webhook
 ```
 
-2. Using ngrok:
-```bash
-# Start ngrok tunnel
-docker-compose up ngrok-order
+Set `STRIPE_WEBHOOK_SECRET` to the listener's signing secret in the local environment and restart Order. Create a checkout through the storefront so the payment intent carries the order reference and user ID. Check the [test scenarios](qa/README.md). Generic CLI triggers lack the metadata needed to update a ProjectX order.
 
-# Get the public URL from ngrok UI
-open http://localhost:4040
-```
+If you need a public endpoint, set `NGROK_AUTHTOKEN` locally and run `docker compose --profile ngrok up -d ngrok-order`. Find the public URL in the [local inspector](http://localhost:4040/), append `/order/webhook` and use the signing secret for that test endpoint.
 
 ## Security Considerations
 
@@ -130,6 +150,16 @@ open http://localhost:4040
 3. **Error Handling**
    - Payment errors are logged and monitored
    - Users receive appropriate error messages
+
+## Order email
+
+Set `ORDER_EMAIL_ORIGIN` on the Order service to the public HTTPS origin of your storefront, without a path. If you set [`STORE_ORIGIN`](../architecture/README.md#storefront), both origins must match. Setting the storefront origin alone keeps order email disabled. For local development, `http://localhost:3000` also works. Configure the [transactional sender](../architecture/README.md#transactional-email-rollout) and restart Order. Order refuses to start with an invalid or mismatched origin. Leave the origin empty to disable order email independently of login codes.
+
+Open the local [confirmation](http://localhost:3000/email/order_success), [failed payment](http://localhost:3000/email/order_failed) and [cancellation](http://localhost:3000/email/order_cancelled) previews to check the layout with sample data. Previews never send mail. See the [browser captures and delivery checks](../qa/order-email/README.md).
+
+After settlement, a separate Temporal workflow reads the buyer, purchased quantities, recorded prices and totals from the order. The receipt links to the signed-in buyer’s order summary. A retryable decline leaves the order pending and sends nothing. The final failed or cancelled notice explains that the customer was not charged. Refunds do not trigger a cancellation notice.
+
+Delivery uses one workflow ID and one provider key per order reference. The activity retries transient errors up to six times within ten minutes. A permanent rejection or exhausted retries leave the payment and order unchanged. Check the `deliverOrderEmail` workflow in Temporal to diagnose delivery.
 
 ## Monitoring and Debugging
 

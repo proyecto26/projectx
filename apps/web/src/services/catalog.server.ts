@@ -14,7 +14,12 @@ import {
   searchAPIUrl,
   semanticSearch,
 } from "@/config/app.config.server";
-import type { CatalogPage, SearchPage } from "@/types/catalog";
+import {
+  type CatalogPage,
+  type PriceOrder,
+  priceOrder,
+  type SearchPage,
+} from "@/types/catalog";
 
 const PAGE_SIZE = 12;
 /** The search service gives up on a statement after five seconds */
@@ -24,7 +29,11 @@ const FIRST_PAGE_TIMEOUT_MS = 3000;
 
 const PRODUCT_ID_MAX = 2 ** 31 - 1;
 
-export type CatalogFilters = { category?: string; search?: string };
+export type CatalogFilters = {
+  category?: string;
+  search?: string;
+  sort?: PriceOrder;
+};
 
 /** What a catalog URL asks for. Without `search` it's plain browsing. */
 export function readCatalogFilters({ searchParams }: URL): CatalogFilters {
@@ -36,6 +45,7 @@ export function readCatalogFilters({ searchParams }: URL): CatalogFilters {
   return {
     category: searchParams.get("category") || undefined,
     search: search || undefined,
+    sort: priceOrder(searchParams),
   };
 }
 
@@ -102,6 +112,7 @@ export async function requestSearch(
       };
     }),
     total: data.totalEstimate,
+    ...(data.suggestionsOnly === true && { suggestionsOnly: true }),
     totalIsCapped: data.totalIsCapped,
     degraded: data.degraded,
     fallback: false,
@@ -110,7 +121,7 @@ export async function requestSearch(
   };
 }
 
-/** Matches the words as written, newest first: no ranking and no typos */
+/** Matches the words as written, without ranking or typo correction. */
 export async function searchFallback(
   filters: CatalogFilters,
   page: number,
@@ -214,10 +225,16 @@ const searchExpired = () =>
 export async function searchNextPage(
   cursor: string,
   signal: AbortSignal,
+  reorder?: PriceOrder,
 ): Promise<SearchPage> {
   if (!searchAPIUrl) throw searchExpired();
   try {
-    return await requestSearch("", { cursor }, SEARCH_TIMEOUT_MS, signal);
+    return await requestSearch(
+      "",
+      { cursor, reorder },
+      SEARCH_TIMEOUT_MS,
+      signal,
+    );
   } catch (error) {
     const status = isAxiosError(error) ? error.response?.status : undefined;
     // 400 is a cursor signed with another secret

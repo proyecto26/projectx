@@ -22,19 +22,18 @@ import {
   type ChildWorkflowHandle,
   condition,
   log,
+  patched,
   proxyActivities,
   setHandler,
   startChild,
 } from "@temporalio/workflow";
 import { WorkflowStream } from "@temporalio/workflow-streams/workflow";
 import type { ActivitiesService } from "../main";
+import { orderEmailOptions } from "../order-email-options";
+import { deliverOrderEmail } from "./order-email.workflow";
 import { processPayment } from "./process-payment.workflow";
 
-const {
-  createOrder: createOrderActivity,
-  reportPaymentFailed,
-  reportPaymentConfirmed,
-} = proxyActivities<ActivitiesService>({
+const legacyActivities = proxyActivities<ActivitiesService>({
   startToCloseTimeout: "5 seconds",
   retry: {
     initialInterval: "2s",
@@ -44,6 +43,32 @@ const {
     nonRetryableErrorTypes: [UnkownException.name],
   },
 });
+
+// Bound the whole update, including queueing, retries and a stalled provider.
+const setup = proxyActivities<ActivitiesService>({
+  scheduleToCloseTimeout: "5s",
+  retry: { initialInterval: "200ms", maximumAttempts: 2 },
+});
+
+// A charge or an abandoned checkout must survive a database outage. Neither
+// activity retries charging the customer. No schedule or attempt limit.
+const settlement = proxyActivities<ActivitiesService>({
+  startToCloseTimeout: "30s",
+  retry: { initialInterval: "2s", maximumInterval: "1m" },
+});
+
+async function notifyBuyer(referenceId: string) {
+  if (!patched("order-email-v1")) return;
+  try {
+    // Wait for Temporal to accept the child, never for the mail provider.
+    await startChild(deliverOrderEmail, {
+      ...orderEmailOptions(referenceId),
+      parentClosePolicy: "ABANDON",
+    });
+  } catch {
+    log.warn("Order email was not started");
+  }
+}
 
 const initialState: Partial<OrderStatusResponseDto> = {
   status: OrderStatus.Pending,
@@ -66,7 +91,7 @@ function productRejection(error: unknown): ApplicationFailure | undefined {
 
 export async function createOrder(
   data: OrderWorkflowData,
-  state = initialState,
+  state = { ...initialState },
 ): Promise<void> {
   const stream = new WorkflowStream();
   const publishState = () =>
@@ -74,6 +99,7 @@ export async function createOrder(
 
   state.referenceId = data.order.referenceId;
   let isCreatingOrder = false;
+  let setupFailed = false;
   // Its products can't be sold, so the order will never exist
   let rejection: ApplicationFailure | undefined;
   // Define references to child workflows
@@ -99,6 +125,8 @@ export async function createOrder(
   // Attach queries, signals and updates
   setHandler(getOrderStateQuery, () => state as OrderStatusResponseDto);
   setHandler(cancelWorkflowSignal, () => {
+    // Cleanup already reconciles any attached intent, even if the customer leaves.
+    if (setupFailed) return;
     log.info("Requesting order cancellation");
     // While it's being created, its payment may exist already: remember the request
     if (!state?.orderId && !isCreatingOrder) {
@@ -131,9 +159,14 @@ export async function createOrder(
   });
   // Create the order and the payment intent with the payment provider
   setHandler(createOrderUpdate, async () => {
+    const bounded = patched("bounded-payment-setup-v1");
+    if (bounded && (isCreatingOrder || setupFailed || state.orderId)) {
+      throw ApplicationFailure.nonRetryable("Checkout already started");
+    }
     isCreatingOrder = true;
     try {
-      const { order, clientSecret } = await createOrderActivity(data);
+      const creation = bounded ? setup : legacyActivities;
+      const { order, clientSecret } = await creation.createOrder(data);
       state.orderId = order.id;
       state.referenceId = order.referenceId;
       if (clientSecret) {
@@ -149,6 +182,14 @@ export async function createOrder(
         // The caller gets the reason and the product ids, not the activity wrapper
         throw rejection;
       }
+      if (bounded) {
+        // Release the HTTP caller now. Durable cleanup runs outside the update.
+        setupFailed = true;
+        throw ApplicationFailure.nonRetryable(
+          "Checkout unavailable",
+          "PaymentSetupFailed",
+        );
+      }
       throw error;
     } finally {
       isCreatingOrder = false;
@@ -157,7 +198,7 @@ export async function createOrder(
 
   // Wait the order to be ready to be processed
   const orderCreated = await condition(
-    () => !!state?.orderId || !!rejection,
+    () => !!state?.orderId || !!rejection || setupFailed,
     ORDER_TIMEOUT,
   );
 
@@ -172,6 +213,25 @@ export async function createOrder(
     throw ApplicationFailure.nonRetryable(
       rejection.message,
       PRODUCT_UNAVAILABLE,
+    );
+  }
+
+  if (setupFailed) {
+    isPaymentOver = true;
+    const outcome = await settlement.resolveFailedSetup(
+      data.user.id,
+      data.order.referenceId,
+    );
+    state.orderId = outcome.orderId;
+    state.status = outcome.status;
+    publishState();
+    stream.detachPollers();
+    await condition(allHandlersFinished);
+    if (outcome.orderId) await notifyBuyer(data.order.referenceId);
+    if (state.status === OrderStatus.Confirmed) return;
+    throw ApplicationFailure.nonRetryable(
+      "Checkout unavailable",
+      "PaymentSetupFailed",
     );
   }
 
@@ -201,6 +261,10 @@ export async function createOrder(
       // Late events have nowhere to go, as it settled the payment before closing
       processPaymentWorkflow = undefined;
       isPaymentOver = true;
+      // Patch at settlement so already-running payments can use durable retries.
+      const reporting = patched("durable-payment-settlement-v1")
+        ? settlement
+        : legacyActivities;
       if (processPaymentResult.status !== OrderProcessPaymentStatus.SUCCESS) {
         // The customer sees why it ended, a cancellation isn't a failed payment
         const endStatus =
@@ -208,18 +272,20 @@ export async function createOrder(
             ? OrderStatus.Cancelled
             : OrderStatus.Failed;
         // Report payment failure before throwing the error
-        await reportPaymentFailed(state.orderId as number, endStatus);
+        await reporting.reportPaymentFailed(state.orderId, endStatus);
         state.status = endStatus;
         publishState();
+        await notifyBuyer(data.order.referenceId);
         throw ApplicationFailure.nonRetryable(
           UnkownException.name,
           "Payment failed",
         );
       }
+      await reporting.reportPaymentConfirmed(state.orderId);
       state.paymentFailure = undefined;
       state.status = OrderStatus.Confirmed;
-      await reportPaymentConfirmed(state.orderId as number);
       publishState();
+      await notifyBuyer(data.order.referenceId);
     }
 
     // TODO: Second step - Ship the order

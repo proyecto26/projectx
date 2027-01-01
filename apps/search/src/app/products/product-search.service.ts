@@ -44,6 +44,9 @@ const PAGE_SIZE = 12;
 const MAX_RESULTS = 200;
 /** Least cosine similarity of a vector match. It never applies to the fused score. */
 const MIN_SIMILARITY = 0.4;
+// Calibrated against photos with and without a catalog item. See VISUAL_SEARCH.md.
+const MIN_PHOTO_SIMILARITY = 0.71;
+const STRONG_PHOTO_SIMILARITY = 0.9;
 /**
  * Every product resembles every other one a little, so a list without words is
  * short, and one of similar products also has a floor for the mean likeness of
@@ -194,13 +197,24 @@ export class ProductSearchService {
         if (!text || error instanceof UnreadableImageError) throw error;
         this.logger.warn(`Lexical search only: ${reasonOf(error)}`);
       }
-      return this.firstPage(
-        { text, vector, degraded: !vector, embedMs: elapsed(started) },
+      const page = await this.firstPage(
+        {
+          text,
+          vector,
+          minSimilarity: text ? MIN_SIMILARITY : MIN_PHOTO_SIMILARITY,
+          degraded: !vector,
+          embedMs: elapsed(started),
+        },
         filters,
         [sha256(image), text],
         options.limit ?? PAGE_SIZE,
         signal,
       );
+      // Only the first page describes confidence in the whole photo ranking.
+      const best = page.scores[0]?.similarity;
+      return !text && best != null && best < STRONG_PHOTO_SIMILARITY
+        ? { ...page, suggestionsOnly: true }
+        : page;
     }, signal);
   }
 
@@ -270,6 +284,8 @@ export class ProductSearchService {
 
   private async textSearch(request: SearchProductsDto, signal: AbortSignal) {
     const { q, suggest } = request;
+    if (request.reorder)
+      throw searchError(400, "INVALID_SEARCH", "reorder requires a cursor");
     if (!q) throw searchError(400, "INVALID_SEARCH", "q or cursor is required");
     const filters = filtersOf(request);
     if (suggest && (request.limit ?? 0) > SEARCH_SUGGESTIONS_MAX)
@@ -345,19 +361,33 @@ export class ProductSearchService {
       throw searchError(
         400,
         "INVALID_SEARCH",
-        "A cursor already names its search: send only cursor and limit",
+        "A cursor already names its search: send only cursor, limit and optional reorder",
       );
-    const position = decodeCursor(this.cursorSecret, cursor);
+    let position = decodeCursor(this.cursorSecret, cursor);
     if (!position)
       throw searchError(400, "INVALID_CURSOR", "The cursor is not valid");
 
     const started = performance.now();
-    const session = await this.sessions.find(position.sessionId);
+    let session = await this.sessions.find(position.sessionId);
     checkClient(signal);
     // Turning semantic search off also ends the lists it ranked
     if (!session || (session.mode !== "lexical" && !this.embedder))
       throw searchError(410, "SEARCH_EXPIRED", "The search has expired");
     const limit = request.limit ?? PAGE_SIZE;
+    if (request.reorder) {
+      // Keep the recommended view usable, including its original cursor.
+      const results = await this.sessions.byPrice(
+        session.results,
+        request.reorder,
+      );
+      checkClient(signal);
+      session = { ...session, results };
+      const sessionId =
+        results.length > limit
+          ? await this.sessions.create(session)
+          : position.sessionId;
+      position = { sessionId, offset: 0 };
+    }
     const page = await this.page(session, position.offset, limit);
     const offset = position.offset + limit;
     return {

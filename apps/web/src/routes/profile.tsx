@@ -1,18 +1,18 @@
 import { data } from "react-router";
 import { z } from "zod";
-
 import { authAPIUrl } from "@/config/app.config.server";
+import { storeMeta } from "@/config/store";
 import {
+  expiredSession,
   getAccessTokenOrRedirect,
   getAuthSession,
-  logoutRedirect,
 } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
 import { ProfilePage } from "@/pages/Profile";
 import { visitorHeaders } from "@/services/visitor.server";
 import type { Route } from "./+types/profile";
 
-export const meta = () => [{ title: "Your profile · ProjectX" }];
+export const meta = storeMeta("Your profile");
 export const headers = () => ({ "Cache-Control": "private, no-store" });
 
 const text = z.string().trim().max(100);
@@ -69,8 +69,7 @@ async function requestProfile(
     signal: AbortSignal.any([request.signal, AbortSignal.timeout(8000)]),
     redirect: "error",
   }).catch(() => null);
-  if (response && [401, 403, 404].includes(response.status))
-    throw await logoutRedirect(request);
+  if (response?.status === 401) throw await expiredSession(request);
   if (!response?.ok) return { status: response?.status ?? 503, user: null };
   const parsed = profile.safeParse(await response.json().catch(() => null));
   return { status: parsed.success ? 200 : 502, user: parsed.data ?? null };
@@ -87,7 +86,7 @@ export async function action({ request }: Route.ActionArgs) {
     await csrf.validate(form, request.headers);
   } catch {
     return data(
-      { error: "The form expired. Reload your profile and try again." },
+      { error: "The form expired. Review your changes and try again." },
       { status: 403 },
     );
   }

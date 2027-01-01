@@ -6,6 +6,7 @@ import {
 } from "@projectx/db";
 import { PaymentModule } from "@projectx/payment";
 import { OrderService } from "./order.service";
+import { RefundService } from "./refund.service";
 
 @Module({
   imports: [
@@ -14,7 +15,7 @@ import { OrderService } from "./order.service";
     PaymentSchemaModule,
     PrismaModule,
   ],
-  providers: [OrderService],
-  exports: [OrderService],
+  providers: [OrderService, RefundService],
+  exports: [OrderService, RefundService],
 })
 export class OrderModule {}

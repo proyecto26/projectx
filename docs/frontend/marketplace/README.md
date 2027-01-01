@@ -10,11 +10,15 @@ Open [Buyer.pen](Buyer.pen) in Pencil with [media](media/) beside it. The 110 to
 
 ## Storefront identity
 
-Use the [original ProjectX illustration](../../../apps/web/public/projectx.jpeg) for the README and install icons. Keep the X centered when previewing a circular Android mask. Use the [compact mark](../../../apps/web/public/logo.svg) for the favicon and the 24 px symbol beside ProjectX in the buyer header. On Profile below 360 px, keep the name and hide the symbol to leave room for search. The name labels the link, so the adjacent image has empty alt text.
+The [Constellations master](../../../apps/web/artwork/projectx.png) places the X against a circular sky. Keep the cloud tips and three suspended containers outside the circle. The [header mark](../../../apps/web/public/logo.svg) embeds a transparent 128 px PNG at the existing URL. Render it at 36 px on phones and 40 px from 768 px. On Profile below 360 px, show the name alone to keep search on the first row. The link gets its accessible name from the wordmark.
 
-To rebrand a fork, replace both square sources and run `node apps/web/build-icons.mjs` from the repository root with Playwright Chromium available. Commit the generated Apple touch icon, install icons and favicon with the sources. Check the files with `node --test apps/web/brand-icons.test.mjs`. The app ID, launch path and icon URLs stay stable.
+The favicon contains transparent 16, 32 and 48 px frames. Apple uses a 180 px opaque tile with the artwork at 88% of its width. The 192 and 512 px install tiles use 74% to keep the illustration within the safe circle. [Compare the two themes and mask previews](../../qa/storefront-brand/identity.png).
+
+To rebrand a fork, replace the square master and run `node apps/web/build-icons.mjs` at the root with Playwright Chromium available. Commit the source and generated files together. Run `node --test apps/web/brand-icons.test.mjs` and inspect the mask previews after replacing the source. The manifest ID, launch path and public icon URLs stay stable.
 
 ## Canvas map
+
+For the move from `ProjectX-Design.pen` to `Marketplace.pen`, use the [migration checklist](MIGRATION.md). Counts below describe the archived Buyer library. Inventory each working document separately.
 
 | Pencil page | What belongs here |
 | --- | --- |
@@ -46,17 +50,23 @@ Use the local library in frames 01, 03 and 04 on the Design system page. Frame 0
 
 ## Account and order review
 
-Start with the light and dark pair in each row. Continue horizontally across the tabs and alternate states. Review the same columns at both widths.
+The table records the original export. Start with the light and dark pair in each row. Continue horizontally across the tabs and alternate states. Review the same columns at both widths.
 
 | Row | Phone | Desktop | Review in this order |
 | --- | ---: | ---: | --- |
-| 04 Profile · y 3720 | 12 | 10 | Personal info, Address, Security, Search (phone only), Save error, Saved |
+| 04 Profile · y 3720 | 12 | 10 | Personal info, Address, Security, Search (phone in this export), Save error, Saved |
 | 05 Admin · y 4960 | 12 | 12 | Dashboard, Orders, Shipping, Cancellation, Delivered, Unavailable |
 | 06 Checkout · y 6200 | 14 | 14 | Secure checkout, Order confirmed, Order cancelled, Payment failed, Checking payment, Session expired, Unavailable |
 
-| Personal info | Search dialog | Order filters |
+| Personal info | Profile search · mobile | Order filters |
 | --- | --- | --- |
-| ![Profile form](profile.png) | ![Search overlay in dark mode](profile-search.png) | ![Admin orders](orders.png) |
+| ![Profile form](profile.png) | ![Search field under the Profile header](../../qa/mobile-search/profile-subheader-mobile.png) | ![Admin orders](orders.png) |
+
+### Profile search on both layouts
+
+Use the [current desktop reference](../../qa/mobile-search/profile-subheader-desktop.png) and the mobile capture above for [#102](https://github.com/proyecto26/projectx/pull/102). On Profile the magnifier opens a search row immediately below the Home header at both widths. Keep the header sharp and blur the content below the row. When closing, restore the trigger, scroll position and unsaved form values. The catalog keeps inline search on desktop.
+
+### Administration and checkout
 
 ![Desktop dashboard with four metrics and recent orders](dashboard-dark.png)
 
@@ -75,11 +85,11 @@ See [#94](https://github.com/proyecto26/projectx/pull/94) for browser tests and 
 
 ### Handoff for [#88](https://github.com/proyecto26/projectx/issues/88)
 
-- The compact mobile header nests the Home header. Search opens a dialog over the current form. Closing it should restore focus without losing edits. Desktop keeps the inline search. One saved address belongs to the account.
+- One saved address belongs to the account. Check the [Profile search interaction](#profile-search-on-both-layouts) with unsaved address edits.
 - Order rows show a single next step for the selected status. The unavailable screen keeps a failed read distinct from an empty list.
 - The payment example uses one glass marble at $22 plus $10 shipping. Show a result only after checking the order. A pending response keeps the checking state. All names, identifiers and totals are illustrative. The payment fields represent the space reserved for Stripe.
 - In Pencil, inspect the three pages, resolve each reference against the library and compare each new frame with its siblings. The 110 top-level frames fit the grid without overlap. All 560 references resolved. In the earlier account and order pass, the layout visitor flagged 33 nodes in masters and full-height overlays. Its bounds included a 50 px vertical offset. Checks against stored parent-relative coordinates and rendered samples showed no clipping there.
-- The previews are design exports. Browser behavior, saved data and test payments require the corresponding application checks.
+- The Profile search references are browser captures. The other account and checkout examples are design exports. Verify saved data and test payments in the application.
 
 ## What changed
 

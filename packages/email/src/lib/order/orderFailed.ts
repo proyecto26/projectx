@@ -1,18 +1,17 @@
-import { getEmailHtml } from "../common/mjml";
+import { type OrderEmailData, renderOrderEmail } from "./receipt";
 
-export type OrderFailedEmailData = {
-  orderId: string;
-};
+export function getOrderFailedEmailHtml(data: OrderEmailData) {
+  return renderOrderEmail(
+    data,
+    "Payment failed",
+    "We couldn’t complete your payment. You weren’t charged for this order.",
+  );
+}
 
-export function getOrderFailedEmailHtml<T extends OrderFailedEmailData>(
-  data: T,
-): string {
-  const body = `
-    <mj-section>
-      <mj-column>
-        <mj-text>Unfortunately, your order ${data.orderId} failed.</mj-text>
-      </mj-column>
-    </mj-section>
-  `;
-  return getEmailHtml(body);
+export function getOrderCancelledEmailHtml(data: OrderEmailData) {
+  return renderOrderEmail(
+    data,
+    "Order cancelled",
+    "Your order was cancelled before payment. You weren’t charged for this order.",
+  );
 }

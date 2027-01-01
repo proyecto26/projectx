@@ -17,7 +17,7 @@ self.addEventListener("fetch", (event) => {
           `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Reconnect to ProjectX</title>
+<title>Reconnect to the store</title>
 <style>
 body{color-scheme:light dark;margin:0;background:Canvas;color:CanvasText;font:1rem system-ui;display:grid;min-height:100dvh;place-content:center;text-align:center}
 main{padding:24px}h1{font-size:1.6rem}a{display:inline-block;padding:14px 32px;border-radius:12px;background:#0f766e;color:white;font-weight:600}

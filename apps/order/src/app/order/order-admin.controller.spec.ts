@@ -1,24 +1,37 @@
 import { createMock } from "@golevelup/ts-jest";
+import type { ExecutionContext } from "@nestjs/common";
 import { Test, type TestingModule } from "@nestjs/testing";
+import { JwtAuthGuard } from "@projectx/core";
 import { PrismaService } from "@projectx/db";
 import { AppService } from "../app.service";
 import { OrderService } from "./order.service";
 import { OrderAdminController } from "./order-admin.controller";
+import { RefundService } from "./refund.service";
 
 describe("OrderAdminController", () => {
+  let module: TestingModule;
   let controller: OrderAdminController;
   let service: OrderService;
   let app: AppService;
 
   beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       controllers: [OrderAdminController],
       providers: [
         { provide: AppService, useValue: createMock<AppService>() },
         { provide: PrismaService, useValue: createMock<PrismaService>() },
+        { provide: RefundService, useValue: createMock<RefundService>() },
         { provide: OrderService, useValue: createMock<OrderService>() },
       ],
-    }).compile();
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate(ctx: ExecutionContext) {
+          ctx.switchToHttp().getRequest().user = { id: 1 };
+          return true;
+        },
+      })
+      .compile();
 
     controller = module.get<OrderAdminController>(OrderAdminController);
     service = module.get(OrderService);
@@ -28,6 +41,26 @@ describe("OrderAdminController", () => {
   it("should be defined", () => {
     expect(controller).toBeDefined();
     expect(service).toBeDefined();
+  });
+
+  it("checks current membership before showing the admin link", async () => {
+    const { default: request } = await import("supertest");
+    const lookup = jest
+      .fn()
+      .mockResolvedValueOnce({ userId: 1 })
+      .mockResolvedValueOnce(null);
+    module.get(PrismaService).userRole.findFirst = lookup;
+    const server = module.createNestApplication();
+    await server.init();
+    try {
+      const access = () =>
+        request(server.getHttpServer()).head("/orders/admin/access");
+      await access().expect("Cache-Control", "private, no-store").expect(204);
+      await access().expect(403);
+      expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.close();
+    }
   });
 
   describe("getStats", () => {
@@ -115,6 +148,28 @@ describe("OrderAdminController", () => {
       expect(result).toEqual(mockCounts);
       expect(service.getAdminOrderCounts).toHaveBeenCalled();
     });
+  });
+
+  it("closes a paymentless order even if its workflow already ended", async () => {
+    jest.spyOn(service, "getPendingOrder").mockResolvedValue({
+      status: "Pending",
+      referenceId: "ref-1",
+      userId: 8,
+      payment: null,
+    });
+    const close = jest
+      .spyOn(service, "closeUnattachedOrder")
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    await expect(controller.cancelOrder(2)).resolves.toEqual({
+      message: "Order cancelled",
+    });
+    expect(close).toHaveBeenCalledWith(8, "ref-1", "Cancelled");
+    // If the setup activity won the race, the admin has to refresh before cancelling.
+    await expect(controller.cancelOrder(2)).rejects.toThrow("Order changed");
+    expect(app.cancelOrder).not.toHaveBeenCalled();
+    expect(app.notifyCancelledOrder).toHaveBeenCalledTimes(1);
+    expect(app.notifyCancelledOrder).toHaveBeenCalledWith("ref-1");
   });
 
   it("sends cancellation to the workflow of the persisted buyer", async () => {

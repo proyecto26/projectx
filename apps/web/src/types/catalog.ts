@@ -1,5 +1,12 @@
 import type { ProductDto, ProductSearchMode } from "@projectx/models";
 
+export type PriceOrder = "asc" | "desc";
+
+export function priceOrder(params: URLSearchParams): PriceOrder | undefined {
+  const value = params.get("sort");
+  return value === "asc" || value === "desc" ? value : undefined;
+}
+
 /** The scored copy is for display only. Keep imageUrl for the cart and product page. */
 export type CatalogProduct = ProductDto & { thumbnailUrl?: string };
 export type CatalogPage = { products: CatalogProduct[]; total: number };
@@ -13,6 +20,7 @@ export type SearchPageParam = { cursor: string } | { page: number };
 export type SearchPage = CatalogPage & {
   /** More products than `total` may match */
   totalIsCapped: boolean;
+  suggestionsOnly?: boolean;
   /** The search service, or a part of it, was unavailable */
   degraded: boolean;
   /** The product service answered, because search couldn't */

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { webManifest } from "./src/config/manifest.ts";
 
 const asset = (name) =>
   readFileSync(new URL(`./public/${name}`, import.meta.url));
@@ -16,13 +17,23 @@ function checkPng(bytes, size) {
   );
 }
 
+test("the header ships a self-contained, transparent rendition", () => {
+  const svg = asset("logo.svg").toString();
+  const embedded = /href="data:image\/png;base64,([^"]+)"/.exec(svg);
+  assert.ok(embedded);
+  const png = Buffer.from(embedded[1], "base64");
+  checkPng(png, 128);
+  assert.equal(png[25], 6, "Expected an RGBA header image");
+});
+
 test("the installed storefront keeps its identity and maskable icons", () => {
-  const manifest = JSON.parse(asset("manifest.webmanifest").toString());
+  const manifest = webManifest("Oak & Elm");
   assert.equal(manifest.id, "/marketplace");
   assert.equal(manifest.start_url, manifest.id);
   assert.equal(manifest.scope, "/");
   assert.equal(manifest.display, "standalone");
-  assert.ok(manifest.name.trim() && manifest.short_name.trim());
+  assert.equal(manifest.name, "Oak & Elm");
+  assert.equal(manifest.short_name, manifest.name);
 
   checkPng(asset("buyer-180.png"), 180);
   for (const size of [192, 512]) {

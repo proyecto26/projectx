@@ -4,8 +4,8 @@ import type { OrderRepositoryService } from "@projectx/db";
 import type { StripeService } from "@projectx/payment";
 import type { ClientService } from "@proyecto26/temporal-workflows";
 import { WorkflowNotFoundError } from "@temporalio/client";
-
 import { AppService } from "./app.service";
+import type { RefundService } from "./order/refund.service";
 
 const intent = {
   id: "pi_1",
@@ -16,6 +16,7 @@ const intent = {
 };
 
 function setup(type: string) {
+  const onEvent = jest.fn();
   const signal = jest.fn().mockResolvedValue(undefined);
   const stripe = {
     constructWebhookEvent: jest.fn(() => ({ id: "evt_1", type })),
@@ -29,11 +30,32 @@ function setup(type: string) {
     } as unknown as ClientService,
     stripe as unknown as StripeService,
     {} as unknown as OrderRepositoryService,
+    { onEvent } as unknown as RefundService,
   );
-  return { service, signal, stripe };
+  return { service, signal, stripe, onEvent };
 }
 
 describe("AppService.handleWebhook", () => {
+  it.each([
+    "refund.created",
+    "refund.updated",
+    "refund.failed",
+    "charge.refunded",
+  ])("routes signed %s events outside the closed workflow", async (type) => {
+    const { service, stripe, signal, onEvent } = setup(type);
+    await service.handleWebhook("{}", "sig");
+    expect(onEvent).toHaveBeenCalledWith({ id: "evt_1", type });
+    expect(signal).not.toHaveBeenCalled();
+    expect(stripe.handleWebhookEvent).not.toHaveBeenCalled();
+    stripe.constructWebhookEvent.mockImplementation(() => {
+      throw new Error("Invalid signature");
+    });
+    await expect(service.handleWebhook("{}", "bad")).rejects.toThrow(
+      "Webhook Error",
+    );
+    expect(onEvent).toHaveBeenCalledTimes(1);
+  });
+
   it("sends a declined attempt to the workflow, classified", async () => {
     const { service, signal, stripe } = setup("payment_intent.payment_failed");
     stripe.describePaymentFailure.mockResolvedValue({

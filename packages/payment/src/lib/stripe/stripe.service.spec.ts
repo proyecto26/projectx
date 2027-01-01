@@ -10,6 +10,28 @@ function serviceWith(retrieve: () => Promise<unknown>) {
   return service;
 }
 
+it("passes the checkout budget to Stripe alongside the idempotency key", async () => {
+  const service = Object.create(StripeService.prototype) as StripeService;
+  const paymentIntents = { create: vi.fn(), retrieve: vi.fn() };
+  Object.assign(service, { stripe: { paymentIntents } });
+  const budget = { timeout: 2000, maxNetworkRetries: 0 };
+  await service.createPaymentIntent(
+    { currency: "usd", amount: 200 },
+    "ref",
+    budget,
+  );
+  await service.getPaymentIntent("pi", budget);
+  expect(paymentIntents.create).toHaveBeenCalledWith(
+    expect.objectContaining({ amount: 200 }),
+    { ...budget, idempotencyKey: "ref" },
+  );
+  expect(paymentIntents.retrieve).toHaveBeenCalledWith(
+    "pi",
+    { expand: ["payment_method"] },
+    budget,
+  );
+});
+
 const failedIntent = (charge?: string, decline_code = "generic_decline") =>
   ({
     last_payment_error: { code: "card_declined", decline_code, charge },
@@ -74,4 +96,21 @@ describe("StripeService.describePaymentFailure", () => {
       service.describePaymentFailure({ last_payment_error: null } as never),
     ).resolves.toBeUndefined();
   });
+});
+
+it("sends the full captured amount and the same idempotency key on retry", async () => {
+  const service = Object.create(StripeService.prototype) as StripeService;
+  const create = vi.fn();
+  Object.assign(service, { stripe: { refunds: { create } } });
+  await service.refundPaymentIntent("pi_test", 3245, "request");
+  await service.refundPaymentIntent("pi_test", 3245, "request");
+  expect(create.mock.calls[0]).toEqual([
+    {
+      payment_intent: "pi_test",
+      amount: 3245,
+      metadata: { refundRequestId: "request" },
+    },
+    { idempotencyKey: "refund:request", timeout: 4000, maxNetworkRetries: 0 },
+  ]);
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
 });

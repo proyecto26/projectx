@@ -1,5 +1,6 @@
 import { createMock } from "@golevelup/ts-jest";
 import { Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { Test, type TestingModule } from "@nestjs/testing";
 import {
   OrderRepositoryService,
@@ -20,6 +21,10 @@ describe("OrderService", () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         OrderService,
+        {
+          provide: ConfigService,
+          useValue: new ConfigService({ app: { shippingCost: 10 } }),
+        },
         {
           provide: OrderRepositoryService,
           useValue: createMock<OrderRepositoryService>(),
@@ -166,7 +171,13 @@ describe("OrderService", () => {
       service.updateOrderStatus(1, OrderStatus.Shipped),
     ).rejects.toThrow("not eligible");
     expect(write).toHaveBeenCalledWith({
-      where: { id: 1, status: "Confirmed", payment: { status: "Completed" } },
+      where: {
+        id: 1,
+        status: "Confirmed",
+        refundRequestId: null,
+        refundId: null,
+        payment: { status: "Completed" },
+      },
       data: { status: "Shipped" },
     });
   });
@@ -181,6 +192,6 @@ describe("OrderService", () => {
     });
     const detail = await service.getAdminOrderDetail(1);
     expect(detail.subtotal).toBe(20);
-    expect(detail.items[0].price).toBe(10);
+    expect(detail.items).toMatchObject([{ price: 10 }]);
   });
 });

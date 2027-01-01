@@ -14,6 +14,24 @@ import {
   type PaymentFailureClassification,
 } from "./payment-failure";
 
+export type StripeRefund = Stripe.Refund;
+export type StripeRefundEvent = Extract<
+  Stripe.Event,
+  {
+    type:
+      | "refund.created"
+      | "refund.updated"
+      | "refund.failed"
+      | "charge.refunded";
+  }
+>;
+export class RefundRejectedError extends Error {}
+
+type RequestBudget = Pick<
+  Stripe.RequestOptions,
+  "timeout" | "maxNetworkRetries"
+>;
+
 @Injectable()
 export class StripeService {
   private readonly logger = new Logger(StripeService.name);
@@ -39,11 +57,16 @@ export class StripeService {
 
   async getPaymentIntent(
     paymentIntentId: string,
+    requestOptions?: RequestBudget,
   ): Promise<Stripe.PaymentIntent> {
     try {
-      return await this.stripe.paymentIntents.retrieve(paymentIntentId, {
-        expand: ["payment_method"],
-      });
+      return await this.stripe.paymentIntents.retrieve(
+        paymentIntentId,
+        {
+          expand: ["payment_method"],
+        },
+        requestOptions,
+      );
     } catch (error) {
       this.logger.error(`Error retrieving payment intent: ${error}`);
       throw new InternalServerErrorException(
@@ -58,6 +81,7 @@ export class StripeService {
   async createPaymentIntent(
     options: Stripe.PaymentIntentCreateParams,
     idempotencyKey?: string,
+    requestOptions?: RequestBudget,
   ): Promise<Stripe.PaymentIntent> {
     try {
       return await this.stripe.paymentIntents.create(
@@ -67,7 +91,7 @@ export class StripeService {
           },
           ...options,
         },
-        idempotencyKey ? { idempotencyKey } : undefined,
+        idempotencyKey ? { ...requestOptions, idempotencyKey } : requestOptions,
       );
     } catch (error) {
       this.logger.error("Error creating payment intent");
@@ -202,22 +226,54 @@ export class StripeService {
 
   async refundPaymentIntent(
     paymentIntentId: string,
-    amount?: number,
+    amount: number,
+    requestId: string,
   ): Promise<Stripe.Refund> {
     try {
-      const refund = await this.stripe.refunds.create({
-        payment_intent: paymentIntentId,
-        amount,
-      });
-      this.logger.log(
-        `refundPaymentIntent(${paymentIntentId}) - Refund created: ${refund.id}`,
+      return await this.stripe.refunds.create(
+        {
+          payment_intent: paymentIntentId,
+          amount,
+          metadata: { refundRequestId: requestId },
+        },
+        {
+          idempotencyKey: `refund:${requestId}`,
+          timeout: 4000,
+          maxNetworkRetries: 0,
+        },
       );
-      return refund;
     } catch (error) {
-      this.logger.error(`Error refunding payment intent: ${error}`);
-      throw new InternalServerErrorException("Error refunding payment intent", {
-        cause: error,
-      });
+      // A transport failure can hide a completed refund. Retain its key.
+      if (
+        error instanceof Stripe.errors.StripeCardError ||
+        (error instanceof Stripe.errors.StripeInvalidRequestError &&
+          error.code !== "charge_already_refunded" &&
+          error.code !== "idempotency_key_in_use")
+      )
+        throw new RefundRejectedError("Stripe rejected the refund");
+      throw new InternalServerErrorException("Refund status unavailable");
     }
+  }
+
+  async getRefund(id: string): Promise<Stripe.Refund> {
+    return this.stripe.refunds.retrieve(
+      id,
+      {},
+      { timeout: 4000, maxNetworkRetries: 0 },
+    );
+  }
+
+  async findFullRefund(intent: string, amount: number) {
+    const { data } = await this.stripe.refunds.list(
+      { payment_intent: intent, limit: 100 },
+      { timeout: 4000, maxNetworkRetries: 0 },
+    );
+    return data.find(
+      (r) =>
+        r.amount === amount &&
+        r.currency === "usd" &&
+        r.status !== "failed" &&
+        r.status !== "canceled",
+    );
   }
 }

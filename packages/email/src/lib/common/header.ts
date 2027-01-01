@@ -1,24 +1,18 @@
-import {
-  COLORS,
-  FONT_SIZES,
-  FONT_WEIGHTS,
-  IMAGES,
-  PROJECT_NAME,
-  SPACING,
-} from "./constants";
+import { storeSettings } from "../../config/store";
+import { COLORS, escapeHtml, FONT_SIZES, FONT_WEIGHTS } from "./constants";
 
-export const getHeaderTemplate = () => `
-  <mj-section padding="0" css-class="header">
+export function getHeaderTemplate() {
+  const { name, origin, logoPath } = storeSettings;
+  const label = escapeHtml(name);
+  const href = origin && `${origin}/marketplace`;
+  return `
+  <mj-section padding="24px 0 0" background-color="${COLORS.white}">
     <mj-column>
-      <mj-image src="${IMAGES.LOGO}" alt="${PROJECT_NAME} Logo" width="150px" align="center" href="https://www.marketplace.com" />
-    </mj-column>
-  </mj-section>
-
-  <mj-section background-url="${IMAGES.HERO}" background-size="cover" background-repeat="no-repeat">
-    <mj-column>
-      <mj-text align="center" color="${COLORS.white}" font-size="${FONT_SIZES.xl}" font-weight="${FONT_WEIGHTS.bold}" padding-top="${SPACING.xl}" padding-bottom="${SPACING.xl}">
-        Welcome to ${PROJECT_NAME}
+      ${href && logoPath ? `<mj-image src="${origin}${logoPath}" width="48px" alt="" href="${href}" />` : ""}
+      <mj-text align="center" font-size="${FONT_SIZES.xl}" font-weight="${FONT_WEIGHTS.bold}">
+        ${href ? `<a href="${href}" style="color: inherit; text-decoration: none;">${label}</a>` : label}
       </mj-text>
     </mj-column>
   </mj-section>
 `;
+}

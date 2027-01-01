@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
-import { chromium, webkit } from "playwright";
 import { createCookieSessionStorage } from "react-router";
+import { launchSearchBrowser, waitForPage } from "./search-browser.mjs";
 import { startWeb } from "./start-web.mjs";
 
 const buyer = { id: 1, email: "buyer@example.test" };
@@ -54,12 +54,7 @@ test("mobile search", { timeout: 90000 }, async (t) => {
       SESSION_SECRET: secret,
     },
   );
-  const engine = process.env.SEARCH_BROWSER ?? "chromium";
-  const browser = await (engine === "webkit" ? webkit : chromium).launch({
-    executablePath:
-      process.env[`PLAYWRIGHT_${engine.toUpperCase()}_EXECUTABLE_PATH`],
-  });
-  t.after(() => browser.close());
+  const browser = await launchSearchBrowser(t);
   const storage = createCookieSessionStorage({
     cookie: { name: "__auth", secrets: [secret] },
   });
@@ -69,7 +64,7 @@ test("mobile search", { timeout: 90000 }, async (t) => {
   const cookie = (await storage.commitSession(session))
     .split(";")[0]
     .slice("__auth=".length);
-  for (const width of [390, 1440]) {
+  for (const width of [390, 768, 1440]) {
     await t.test(`shared storefront header at ${width}px`, async () => {
       const page = await browser.newPage({
         viewport: { width, height: 820 },
@@ -89,7 +84,16 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         const mark = brand.locator('img[alt=""]');
         assert.equal(await mark.getAttribute("src"), "/logo.svg");
         assert.ok(await mark.isVisible(), path);
-        assert.ok(await mark.evaluate((img) => img.naturalWidth > 0), path);
+        const side = width < 768 ? 36 : 40;
+        assert.deepEqual(
+          await mark.evaluate((img) => [
+            img.naturalWidth,
+            img.width,
+            img.height,
+          ]),
+          [128, side, side],
+          path,
+        );
         return header.evaluate((el) => ({
           height: el.offsetHeight,
           controls: Array.from(el.querySelectorAll("a,button,input"))
@@ -102,6 +106,16 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         }));
       };
       const home = await readHeader("/marketplace");
+      for (const [rel, href] of [
+        ["icon", "/favicon.ico"],
+        ["apple-touch-icon", "/buyer-180.png"],
+        ["manifest", "/manifest.webmanifest"],
+      ]) {
+        assert.equal(
+          await page.locator(`link[rel="${rel}"]`).getAttribute("href"),
+          href,
+        );
+      }
       assert.deepEqual(await readHeader("/login"), home);
       if (process.env.HEADER_CAPTURE)
         await page.screenshot({
@@ -142,6 +156,13 @@ test("mobile search", { timeout: 90000 }, async (t) => {
       page.on("pageerror", (e) => errors.push(e.message));
       const visit = async (path) =>
         page.goto(origin + path, { waitUntil: "networkidle" });
+      await visit("/credits");
+      assert.ok(await page.locator("main dl a").count());
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        width,
+        "The Credits header and long dataset links fit the viewport",
+      );
       await visit("/marketplace?category=Sports");
       const open = page.getByRole("button", {
         name: "Open search",
@@ -205,8 +226,11 @@ test("mobile search", { timeout: 90000 }, async (t) => {
         await page
           .getByRole("heading", { name: "Order history", exact: true })
           .waitFor();
-        await page.waitForFunction(
+        await waitForPage(
+          page,
           () => !!window.__reactRouterDataRouter?.state.initialized,
+          undefined,
+          4500,
         );
         await open.tap();
         await input.waitFor();

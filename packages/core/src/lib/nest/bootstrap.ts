@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import {
   type NestApplicationOptions,
   type Type,
@@ -9,17 +10,35 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Environment } from "@projectx/models";
 import { Logger, LoggerErrorInterceptor } from "nestjs-pino";
 
+import { HealthController } from "../health/health.controller";
 import { setupAppSecurity } from "../security";
 import { setupAppSwagger } from "../swagger";
 
 const TRUSTED_IPS = ["127.0.0.1"];
 
-type NestFactoryCreate = [
-  module: Type<unknown>,
-  options?: NestApplicationOptions,
-];
+interface BootstrapOptions extends NestApplicationOptions {
+  /** Only services whose requests require a running worker opt in. */
+  worker?: Type<{ getStatus(): string }>;
+  /** Total time from SIGTERM, including the worker and HTTP drain. */
+  shutdownTimeoutMs?: number;
+}
 
 let logger: Logger;
+
+function limitShutdown(server: Server, timeoutMs: number) {
+  const onStop = () => {
+    // Nest stops admitting requests before it drains the worker. Give active
+    // responses the rest of the same budget, even if the worker stopped early.
+    setTimeout(() => server.closeAllConnections(), timeoutMs - 500).unref();
+    // A blocked worker or another lifecycle hook can prevent HTTP disposal.
+    setTimeout(() => {
+      logger.error("Service shutdown timed out");
+      process.exit(1);
+    }, timeoutMs).unref();
+  };
+  process.once("SIGTERM", onStop);
+  server.once("close", () => process.off("SIGTERM", onStop));
+}
 
 // Declare module for HMR support
 declare const module: {
@@ -30,15 +49,18 @@ declare const module: {
 };
 
 export async function bootstrapApp<T extends NestExpressApplication>(
-  ...params: NestFactoryCreate
+  root: Type<unknown>,
+  { worker, shutdownTimeoutMs, ...options }: BootstrapOptions = {},
 ) {
   try {
-    // Enable logging to buffer
-    params[1] = params[1] || {};
-    params[1].bufferLogs = true;
+    const app = await NestFactory.create<T>(root, {
+      ...options,
+      bufferLogs: true,
+      // Refuse new requests, including /health, before workers begin draining.
+      return503OnClosing: true,
+    });
 
-    // Initialize app
-    const app = await NestFactory.create<T>(...params);
+    if (worker) app.get(HealthController).monitorWorker(app.get(worker));
 
     logger = app.get(Logger);
     app.useLogger(logger);
@@ -69,11 +91,10 @@ export async function bootstrapApp<T extends NestExpressApplication>(
     setupAppSecurity(app);
     logger.log("Security is enabled");
 
-    // Local development
-    if (env === Environment.Development) {
-      app.enableShutdownHooks();
-      logger.log("Shutdown hooks are enabled");
-    }
+    // Exit after Nest finishes cleanup, even if the worker also handles SIGTERM.
+    app.enableShutdownHooks([], { useProcessExit: true });
+    if (shutdownTimeoutMs)
+      limitShutdown(app.getHttpServer(), shutdownTimeoutMs);
 
     // Register the proxy's IP address (load balancer or reverse proxy)
     app.set("trust proxy", (ip: string) => TRUSTED_IPS.includes(ip));

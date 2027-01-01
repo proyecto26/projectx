@@ -31,11 +31,9 @@ model User {
   updatedAt    DateTime                              @updatedAt @map("updated_at")
   deletedAt    DateTime?                             @map("deleted_at") @db.Timestamp()
 
-  manufacturer Manufacturer? @relation("UserManufacturer")
-  products     Product[]     @relation("UserProducts")
-  orders       Order[]       @relation("UserOrders")
-  reviews      Review[]      @relation("UserReviews")
-  roles        UserRole[]    @relation("UserRoles")
+  products Product[]  @relation("UserProducts")
+  orders   Order[]    @relation("UserOrders")
+  roles    UserRole[] @relation("UserRoles")
 
   @@index([email], map: "ix_user_email")
   @@index([username], map: "ix_user_username")
@@ -50,8 +48,7 @@ model Role {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  userRoles       UserRole[]       @relation("RoleUsers")
-  rolePermissions RolePermission[] @relation("RolePermissions")
+  userRoles UserRole[] @relation("RoleUsers")
 
   @@index([name], map: "ix_role_name")
   @@map("role")
@@ -70,48 +67,6 @@ model UserRole {
   @@map("user_role")
 }
 
-model Permission {
-  id          Int      @id @default(autoincrement())
-  name        String   @db.VarChar(100)
-  description String?  @db.Text
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-
-  rolePermissions RolePermission[] @relation("PermissionRoles")
-
-  @@index([name], map: "ix_permission_name")
-  @@map("permission")
-}
-
-model RolePermission {
-  roleId       Int      @map("role_id")
-  permissionId Int      @map("permission_id")
-  createdAt    DateTime @default(now()) @map("created_at")
-
-  role       Role       @relation("RolePermissions", fields: [roleId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_role_permission_role_id")
-  permission Permission @relation("PermissionRoles", fields: [permissionId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_role_permission_permission_id")
-
-  @@id([roleId, permissionId])
-  @@map("role_permission")
-}
-
-model Manufacturer {
-  id        Int                @id @default(autoincrement())
-  name      String             @db.VarChar(100)
-  status    ManufacturerStatus
-  createdAt DateTime           @default(now()) @map("created_at")
-  updatedAt DateTime           @updatedAt @map("updated_at")
-  userId    Int                @unique
-
-  user User @relation("UserManufacturer", fields: [userId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_manufacturer_user_id")
-
-  reviews    Review[]            @relation("ManufacturerReviews")
-  prices     ManufacturerPrice[] @relation("ManufacturerPrices")
-  orderItems OrderItem[]         @relation("ManufacturerOrderItems")
-
-  @@map("manufacturer")
-}
-
 model Product {
   id             Int           @id @default(autoincrement())
   createdBy      Int           @map("created_by")
@@ -124,6 +79,7 @@ model Product {
   tags           String[]
   category       String?       @db.VarChar(100)
   status         ProductStatus
+  managedByStore Boolean       @default(false) @map("managed_by_store")
   /// SPDX license identifier of the model files, e.g. CC0-1.0 or CC-BY-4.0
   license        String?       @db.VarChar(32)
   /// Attribution line shown with the product, required by CC BY licenses
@@ -140,15 +96,14 @@ model Product {
   updatedAt      DateTime      @updatedAt @map("updated_at")
 
   /// name + description for trigram search, set by a database trigger (writes are overwritten)
-  searchText String? @map("search_text") @db.Text
+  searchText     String?                  @map("search_text") @db.Text
   /// Weighted name and description maintained by tr_product_search_text.
   searchDocument Unsupported("tsvector")? @map("search_document")
 
-  user               User                @relation("UserProducts", fields: [createdBy], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_product_user_id")
-  orderItems         OrderItem[]         @relation("ProductOrderItems")
-  manufacturerPrices ManufacturerPrice[] @relation("ProductManufacturerPrices")
-  assets             ProductAsset[]
-  textEmbeddings     ProductTextEmbedding[]
+  user           User                   @relation("UserProducts", fields: [createdBy], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_product_user_id")
+  orderItems     OrderItem[]            @relation("ProductOrderItems")
+  assets         ProductAsset[]
+  textEmbeddings ProductTextEmbedding[]
 
   @@index([sku], map: "ix_product_sku")
   @@index([category], map: "ix_product_category")
@@ -157,20 +112,6 @@ model Product {
   @@index([searchDocument(ops: raw("tsvector_ops"))], map: "ix_product_search_document", type: Gin)
   @@index([searchText(ops: raw("gist_trgm_ops"))], map: "ix_product_search_text_trgm", type: Gist)
   @@map("product")
-}
-
-model ManufacturerPrice {
-  manufacturerId Int      @map("manufacturer_id")
-  productId      Int      @map("product_id")
-  price          Decimal  @db.Decimal(10, 2)
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
-
-  manufacturer Manufacturer @relation("ManufacturerPrices", fields: [manufacturerId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_manufacturer_price_manufacturer_id")
-  product      Product      @relation("ProductManufacturerPrices", fields: [productId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_manufacturer_price_product_id")
-
-  @@id([manufacturerId, productId])
-  @@map("manufacturer_price")
 }
 
 model Order {
@@ -182,6 +123,10 @@ model Order {
   shippingCost    Decimal     @default(0) @map("shipping_cost") @db.Decimal(10, 2)
   status          OrderStatus
   shippingAddress String?     @map("shipping_address") @db.Text
+  /// A request reserves the order before Stripe is called. The provider ID
+  /// also tracks refunds started directly in the Stripe dashboard.
+  refundRequestId String?     @map("refund_request_id") @db.Uuid
+  refundId        String?     @map("refund_id") @db.VarChar(100)
   createdAt       DateTime    @default(now()) @map("created_at")
   updatedAt       DateTime    @updatedAt @map("updated_at")
 
@@ -198,16 +143,13 @@ model OrderItem {
   id              Int      @id @default(autoincrement()) @db.Integer
   orderId         Int      @map("order_id") @db.Integer
   productId       Int      @map("product_id") @db.Integer
-  manufacturerId  Int?     @map("manufacturer_id") @db.Integer
   quantity        Int      @db.Integer
   priceAtPurchase Decimal  @map("price_at_purchase") @db.Decimal(10, 2)
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
-  review       Review?       @relation("OrderItemReview")
-  order        Order         @relation("OrderItems", fields: [orderId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_order_item_order_id")
-  product      Product       @relation("ProductOrderItems", fields: [productId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_order_item_product_id")
-  manufacturer Manufacturer? @relation("ManufacturerOrderItems", fields: [manufacturerId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_order_item_manufacturer_id")
+  order   Order   @relation("OrderItems", fields: [orderId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_order_item_order_id")
+  product Product @relation("ProductOrderItems", fields: [productId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_order_item_product_id")
 
   @@map("order_item")
 }
@@ -227,29 +169,8 @@ model Payment {
   order Order @relation("OrderPayment", fields: [orderId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_payment_order_id")
 
   @@index([orderId], map: "ix_payment_order_id")
+  @@index([provider, transactionId], map: "ix_payment_provider_transaction")
   @@map("payment")
-}
-
-model Review {
-  id                  Int      @id @default(autoincrement())
-  orderItemId         Int      @unique @map("order_item_id") @db.Integer
-  manufacturerId      Int      @map("manufacturer_id") @db.Integer
-  userId              Int      @map("user_id") @db.Integer
-  itemRating          Int      @map("item_rating") @db.Integer
-  communicationRating Int      @map("communication_rating") @db.Integer
-  shippingRating      Int      @map("shipping_rating") @db.Integer
-  comments            String?  @db.Text
-  anonymous           Boolean  @default(false) @db.Boolean
-  shareInFeed         Boolean  @default(false) @map("share_in_feed") @db.Boolean
-  createdAt           DateTime @default(now()) @map("created_at")
-  updatedAt           DateTime @updatedAt @map("updated_at")
-
-  manufacturer Manufacturer @relation("ManufacturerReviews", fields: [manufacturerId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_review_manufacturer_id")
-  user         User         @relation("UserReviews", fields: [userId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_review_user_id")
-  orderItem    OrderItem    @relation("OrderItemReview", fields: [orderItemId], references: [id], map: "fk_review_order_item_id")
-
-  @@index([orderItemId], map: "ix_review_order_item_id")
-  @@map("review")
 }
 
 enum UserStatus {
@@ -257,13 +178,6 @@ enum UserStatus {
   Inactive
   Deleted
   Suspended
-}
-
-enum ManufacturerStatus {
-  Active
-  Inactive
-  Suspended
-  UnderReview
 }
 
 enum ProductStatus {
@@ -286,6 +200,7 @@ enum PaymentStatus {
   Completed
   Failed
   Refunded
+  RefundFailed
 }
 
 // VISUAL SEARCH (docs/ai/search/VISUAL_SEARCH.md)
@@ -346,51 +261,51 @@ model EmbeddingProfile {
 
 /// An image from one source, with its own attribution
 model Asset {
-  id               Int         @id @default(autoincrement())
-  source           String      @db.VarChar(64)
-  externalId       String      @map("external_id") @db.Text
-  originUrl        String?     @map("origin_url") @db.Text
-  stagingKey       String?     @map("staging_key") @db.Text
+  id                     Int         @id @default(autoincrement())
+  source                 String      @db.VarChar(64)
+  externalId             String      @map("external_id") @db.Text
+  originUrl              String?     @map("origin_url") @db.Text
+  stagingKey             String?     @map("staging_key") @db.Text
   /// Fences every write: bumped on admission and deletion
-  ingestGeneration Int         @default(0) @map("ingest_generation")
+  ingestGeneration       Int         @default(0) @map("ingest_generation")
   /// Fingerprint of the last admission, so a retry reuses its generation
-  admissionKey     String?     @map("admission_key") @db.Text
+  admissionKey           String?     @map("admission_key") @db.Text
   /// Tombstone: only an explicit restore clears it
-  deletedAt        DateTime?   @map("deleted_at")
-  contentRevision  Int         @default(0) @map("content_revision")
+  deletedAt              DateTime?   @map("deleted_at")
+  contentRevision        Int         @default(0) @map("content_revision")
   /// Set when publishing other bytes started the current generation: the
   /// generation the publisher held, so a retry of that publication can resume
-  replacedFromGeneration Int? @map("replaced_from_generation")
+  replacedFromGeneration Int?        @map("replaced_from_generation")
   /// When the current generation's bytes were stored; a failed status doesn't
   /// erase it, so failures from before publication can be told apart
-  storedAt DateTime? @map("stored_at")
+  storedAt               DateTime?   @map("stored_at")
   /// The stored content, set by publication. The key is
   /// assets/<asset id>-<generation>-<sha256>.<ext>: it names one set of bytes
   /// and is never reused, so it also identifies what a step worked on.
-  sha256           String?     @db.Char(64)
-  storageKey       String?     @unique @map("storage_key") @db.Text
-  contentType      String?     @map("content_type") @db.VarChar(100)
-  bytes            Int?
-  width            Int?
-  height           Int?
+  sha256                 String?     @db.Char(64)
+  storageKey             String?     @unique @map("storage_key") @db.Text
+  contentType            String?     @map("content_type") @db.VarChar(100)
+  bytes                  Int?
+  width                  Int?
+  height                 Int?
   /// Dominant color names, used by the color filter
-  colors           String[]    @default([])
-  sourceUrl        String?     @map("source_url") @db.Text
-  license          String?     @db.VarChar(32)
-  credit           String?     @db.Text
-  name             String?     @db.Text
-  description      String?     @db.Text
-  tags             String[]    @default([])
-  metadata         Json?
-  status           AssetStatus @default(admitted)
-  error            String?     @db.Text
+  colors                 String[]    @default([])
+  sourceUrl              String?     @map("source_url") @db.Text
+  license                String?     @db.VarChar(32)
+  credit                 String?     @db.Text
+  name                   String?     @db.Text
+  description            String?     @db.Text
+  tags                   String[]    @default([])
+  metadata               Json?
+  status                 AssetStatus @default(admitted)
+  error                  String?     @db.Text
   /// Closed set (ErrorCode in the search repository); `error` keeps the detail
-  errorCode        String?     @map("error_code") @db.VarChar(32)
+  errorCode              String?     @map("error_code") @db.VarChar(32)
   /// Dispatches counted for the current generation (see AssetDispatch)
-  attempts         Int         @default(0)
-  nextAttemptAt    DateTime?   @map("next_attempt_at")
-  createdAt        DateTime    @default(now()) @map("created_at")
-  updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at")
+  attempts               Int         @default(0)
+  nextAttemptAt          DateTime?   @map("next_attempt_at")
+  createdAt              DateTime    @default(now()) @map("created_at")
+  updatedAt              DateTime    @default(now()) @updatedAt @map("updated_at")
 
   embeddings   AssetEmbedding[]
   productLinks ProductAsset[]
@@ -405,14 +320,14 @@ model Asset {
 /// One row per dispatch that counted an attempt, so a retried or replayed
 /// dispatch is counted once; deleted when the generation changes
 model AssetDispatch {
-  assetId          Int      @map("asset_id")
-  ingestGeneration Int      @map("ingest_generation")
-  dispatchId       String   @map("dispatch_id") @db.VarChar(128)
+  assetId          Int       @map("asset_id")
+  ingestGeneration Int       @map("ingest_generation")
+  dispatchId       String    @map("dispatch_id") @db.VarChar(128)
   /// Order of dispatches per asset: only the latest may give up on an item
-  seq              BigInt   @default(autoincrement())
+  seq              BigInt    @default(autoincrement())
   /// This dispatch recorded a failure: a restart of it doesn't retry the item
   failedAt         DateTime? @map("failed_at")
-  createdAt        DateTime @default(now()) @map("created_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
 
   asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade, map: "fk_asset_dispatch_asset_id")
 

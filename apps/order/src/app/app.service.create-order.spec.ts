@@ -11,8 +11,8 @@ import {
   ApplicationFailure,
   RetryState,
 } from "@temporalio/common";
-
 import { AppService, unavailableProductIds } from "./app.service";
+import type { RefundService } from "./order/refund.service";
 
 const user = { id: 1, email: "ada@example.com" } as AuthUser;
 const order = {
@@ -32,6 +32,7 @@ function setup(unavailable: number[], update: jest.Mock) {
     } as unknown as ClientService,
     {} as unknown as StripeService,
     { findUnavailableProductIds } as unknown as OrderRepositoryService,
+    {} as RefundService,
   );
   return { service, findUnavailableProductIds };
 }

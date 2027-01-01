@@ -6,6 +6,7 @@ export type BuyerHistory = {
     id: number;
     createdAt: string;
     status: string;
+    paymentStatus?: string;
     totalPrice: number;
   }[];
   next?: number;
@@ -32,7 +33,19 @@ export function OrderHistory({ orders, next }: BuyerHistory) {
                   {order.createdAt.slice(0, 10)}
                 </time>
               </div>
-              <span>{order.status}</span>
+              <span>
+                {order.status}
+                {order.paymentStatus === "RefundFailed" && (
+                  <span className="block text-red-800 text-sm dark:text-red-300">
+                    Refund failed
+                  </span>
+                )}
+                {order.paymentStatus === "Refunded" && (
+                  <span className="block text-sm text-teal-800 dark:text-teal-300">
+                    Refunded
+                  </span>
+                )}
+              </span>
               <span className="font-semibold tabular-nums">
                 {usd(order.totalPrice)}
               </span>

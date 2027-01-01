@@ -541,21 +541,21 @@ describe("semantic search", () => {
       body: {
         mode: "vector",
         degraded: false,
-        // The 8 that look most like it, of 16
-        totalEstimate: 8,
-        totalIsCapped: true,
+        // Only VASE-3 through VASE-8 clear the photo floor
+        totalEstimate: 6,
+        totalIsCapped: false,
         timings: { embedMs: expect.any(Number) },
       },
     });
     const second = await json("", { cursor: first.body.cursor, limit: 5 });
     expect([...skus(first.body), ...skus(second.body)]).toEqual(
-      Array.from({ length: 8 }, (_, i) => `VASE-${i + 3}`),
+      Array.from({ length: 6 }, (_, i) => `VASE-${i + 3}`),
     );
     expect(second.body.cursor).toBeNull();
     const similarities = [...first.body.scores, ...second.body.scores].map(
       (s) => s.similarity,
     );
-    expect(Math.min(...similarities)).toBeGreaterThan(0.4);
+    expect(Math.min(...similarities)).toBeGreaterThanOrEqual(0.71);
     // Neither the bytes nor their name are in the database
     const { rows } = await pool.query(
       "SELECT s::text AS session FROM search_session s WHERE mode = 'vector'",
@@ -792,6 +792,34 @@ describe("semantic search", () => {
         body: { code: "SEARCH_UNAVAILABLE" },
       });
       expect(JSON.stringify(result)).not.toContain("private-");
+    });
+
+    it.each([
+      { name: "strong match", n: 1, suggestions: false, count: 1 },
+      { name: "close alternative", n: 7, suggestions: true, count: 1 },
+      { name: "no match", n: 10, suggestions: false, count: 0 },
+    ])("gives photos and links the same $name result", async ({
+      n,
+      suggestions,
+      count,
+    }) => {
+      embeddings.answer = () => vectors();
+      const filters = { minPrice: n, maxPrice: n };
+      const upload = await byImage(PNG, filters);
+      reply(markup);
+      reply(PNG);
+      const link = await json("/page", { url, ...filters });
+      for (const { status, body } of [upload, link]) {
+        expect(status).toBe(200);
+        expect(body).toMatchObject({
+          mode: "vector",
+          degraded: false,
+          totalEstimate: count,
+          cursor: null,
+        });
+        expect(skus(body)).toEqual(count ? [`VASE-${n}`] : []);
+        expect(!!body.suggestionsOnly).toBe(suggestions);
+      }
     });
 
     it("ranks only the approved image, applies filters and pages without another download", async () => {

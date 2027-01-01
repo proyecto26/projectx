@@ -35,6 +35,9 @@ program
   .option("--with-email", "Include Email module")
   .option("--with-payment", "Include Payment module")
   .option("-s, --service <service>", "Target service (for workflow generation)")
+  .option("--description <text>", "Service or workflow description")
+  .option("--workflow <name>", "Initial workflow for a Temporal service")
+  .option("-y, --yes", "Use defaults for omitted optional values")
   .action(generateCommand);
 
 // Init command - customize template for a new project
@@ -43,6 +46,8 @@ program
   .description("Initialize and customize ProjectX for your project")
   .option("-n, --name <name>", "Project name")
   .option("--skip-install", "Skip pnpm install")
+  .option("-y, --yes", "Rename without prompting (requires --name)")
+  .option("--cleanup", "Also remove the example apps with --yes")
   .action(initCommand);
 
 // Info command - show project information

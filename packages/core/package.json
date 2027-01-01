@@ -12,7 +12,7 @@
     "build": "tsup && tsc -p tsconfig.json --emitDeclarationOnly --outDir dist",
     "dev": "tsc -w -p tsconfig.json",
     "lint": "biome check .",
-    "test": "echo 'no tests'"
+    "test": "node --test test/shutdown.test.mjs"
   },
   "exports": {
     "./package.json": "./package.json",

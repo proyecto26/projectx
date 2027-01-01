@@ -50,7 +50,7 @@ export function ShoppingCartContent({
         <output className="sr-only" aria-live="polite">
           {isEmpty
             ? "Your cart is empty"
-            : totalItems + " items, subtotal $" + cartTotal.toFixed(2)}
+            : `${totalItems} ${totalItems === 1 ? "item" : "items"}, subtotal $${cartTotal.toFixed(2)}`}
         </output>
         {isEmpty ? (
           <div className="my-auto space-y-5 text-center">

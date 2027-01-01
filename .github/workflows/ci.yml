@@ -44,10 +44,12 @@ jobs:
         run: pnpm test
       - name: Install the browser of the storefront tests
         run: pnpm exec playwright install --with-deps --only-shell chromium
-      - name: Storefront search tests in the browser
-        run: node --test --test-concurrency=1 apps/web/product-search.test.mjs apps/web/photo-search.test.mjs apps/web/mobile-search.test.mjs
+      - name: Storefront tests in the browser
+        run: node --test --test-concurrency=1 apps/web/*.test.mjs
       - name: Check the published packages
         run: pnpm check:packages
+      - name: Build a renamed workspace and generated services
+        run: bash .github/scripts/check-cli.sh
 
   database:
     runs-on: ubuntu-latest
@@ -93,6 +95,10 @@ jobs:
         run: pnpm turbo run build --filter=@projectx/db^...
       - name: Apply the migrations to an empty database
         run: pnpm --filter @projectx/db prisma:migrate
+      - name: Verify production shutdown on SIGTERM
+        run: |
+          pnpm turbo run build --filter=auth --filter=order --filter=product
+          node --test apps/order/test/production-shutdown.test.mjs
       - name: Upgrade and seed a database with legacy data
         run: pnpm --filter @projectx/db test:integration
       - name: Check catalog.json against the pinned datasets

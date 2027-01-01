@@ -86,6 +86,7 @@ export const ParamsEditor = forwardRef<ParamsEditorHandle, ParamsEditorProps>(
         if (from === to || to < 0 || to >= params.length) return;
         const next = [...params];
         const [item] = next.splice(from, 1);
+        if (!item) return;
         next.splice(to, 0, item);
         onChange(next);
         setEditingIndex(to);

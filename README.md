@@ -3,7 +3,7 @@
 <p align="center">
   <img width="100px" alt="Turborepo for Monorepo" src="https://user-images.githubusercontent.com/4060187/196936123-f6e1db90-784d-4174-b774-92502b718836.png">
   <img width="100px" alt="React Router for Website" src="https://avatars.githubusercontent.com/u/64235328?s=200&v=4">
-  <img width="300px" alt="ProjectX logo" src="./apps/web/public/projectx.jpeg">
+  <img width="300px" alt="ProjectX logo" src="./apps/web/artwork/projectx.png">
   <img width="100px" alt="NestJS for Services" src="https://avatars.githubusercontent.com/u/28507035?s=200&v=4">
   <img width="100px" alt="Temporal for Durable Executions" src="https://avatars.githubusercontent.com/u/56493103?s=200&v=4">
 </p>
@@ -16,7 +16,7 @@
   - 🧭 React Router v7 (Framework mode) + React Query<br/>
   - 🎨 TailwindCSS v4<br/>
   - 🧱 NestJS for APIs & microservices<br/>
-  - 🐳 Docker setup to run everything locally on any machine<br/>
+  - 🐳 Docker Compose for local services<br/>
   - 🤖 AI-first with Cursor Rules + MCP servers & Claude Subagents + Skills<br/>
   - 📚 Storybook for building UI components<br/>
   - 📧 MJML for lightning-fast email templates<br/>
@@ -65,28 +65,27 @@ Additionally, workflows support scheduled and time-based executions with configu
 
 - [Docker Compose](https://docs.docker.com/compose/install)
 - [Node.js 24](https://nodejs.org) (24.9 or later; the Jest suites load the ESM-only NestJS 12 packages through `require(esm)`)
+- [pnpm](https://pnpm.io/installation) 12.16.1, as pinned in `package.json`
 - [Git](https://git-scm.com/downloads)
 
 ### Quick Setup 🛠️
 
-1. **Clone and Setup Environment:**
+Clone the repository and create a local configuration.
 ```bash
 git clone https://github.com/proyecto26/projectx.git
 cd projectx
 cp .env.example .env
+pnpm install --frozen-lockfile
 ```
 
 Set `LOGIN_CODE_SECRET` and `SEARCH_CURSOR_SECRET` in `.env`, each with its own output of `openssl rand -hex 32`. For login emails, configure `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME` using the [transactional email setup](docs/architecture/README.md#transactional-email-rollout).
 
-2. **Start Development Environment:**
-```bash
-# Build and start all services (db, temporal, backend services)
-docker-compose up -d
+Choose where to run the APIs. The two setups use the same ports.
 
-# Install dependencies and start web application
-pnpm install
-pnpm run dev:web
-```
+- **Docker Compose**. Keep the container hostnames from `.env.example`. Start the [backend and its dependencies](docs/architecture/INFRASTRUCTURE.md) with `docker compose up -d`. The builder applies migrations and seeds the database. Run `pnpm dev:web` on the host.
+- **Host development**. Follow the [backend setup](docs/backend/README.md) to configure local addresses, start the dependencies and prepare the database. Then run `pnpm dev` for Auth, Order, Product and Web. If you edit shared code in `packages/*`, rebuild the affected package (for example, `pnpm build:core`) and restart the apps that use it.
+
+Open [the storefront](http://localhost:3000/). Configure [Stripe test webhooks](docs/payment/README.md#testing-webhooks) before testing checkout.
 
 ### Documentation 📚
 
@@ -121,8 +120,8 @@ For detailed information about the project, please refer to:
   - **Key Features**: Cart management, order tracking, and payment integration.
 
 - **apps/product**: 
-  - **Purpose**: Manages product catalog and inventory.
-  - **Key Features**: Product listing, details, and inventory management.
+  - **Purpose**: Serves the product catalog.
+  - **Key Features**: Product listings, details, and category filters.
 
 - **apps/web**: 
   - **Purpose**: The main web application interface.
@@ -140,7 +139,7 @@ For detailed information about the project, please refer to:
   - **Purpose**: Manages database access using Prisma and the Repository pattern.
   - **Key Features**: Database schema definitions and data access layers.
   - **Documentation**: 
-    - **README.md**: Provides details on database setup and usage.
+    - **docs/backend/README.md**: Local database setup and migrations.
 
 - **packages/email**: 
   - **Purpose**: Handles email template creation and sending.
@@ -163,7 +162,7 @@ For detailed information about the project, please refer to:
 
 - **packages/payment**: 
   - **Purpose**: Payment provider integrations.
-  - **Key Features**: Stripe and other payment gateway implementations.
+  - **Key Features**: Stripe payment intents and webhook handling.
 ```
 </details>
 
@@ -250,13 +249,14 @@ The generators automatically:
    ```bash
    {SERVICE_NAME}_PORT={port}
    ```
-2. Install dependencies:
+2. Install dependencies and build the service and its workspace dependencies.
    ```bash
    pnpm install
+   pnpm turbo run build --filter={serviceName}
    ```
-3. Start the service:
+3. From the repository root, use `dotenv-mono` to load the root `.env` before starting the generated service. Restart the command after editing `.env`.
    ```bash
-   pnpm dev:{serviceName}
+   pnpm exec dotenv-mono -- pnpm --filter {serviceName} start:dev
    ```
 
 ## ProjectX CLI 🖥️
@@ -299,12 +299,24 @@ This allows you to:
 - **Clean up example services**: Remove auth, order, product services to start fresh
 - **Update Docker configuration**: Adjust docker-compose.yml for your project name
 
+With `--yes`, supply a workspace name to skip the questions and update the Compose defaults. Keep a copy of any custom files before opting into `--cleanup`. It deletes the three sample services and their staging files. The storefront still needs API endpoints to replace those services. Existing local `.env` files stay untouched.
+
+```bash
+pnpm cli init --name lunar-shop --yes
+pnpm cli generate service --name parcels --port 8249 --yes
+pnpm cli generate temporal-service --name dispatch --port 8250 --workflow sendParcel --yes
+pnpm cli generate workflow --service dispatch --name trackParcel --yes
+pnpm install
+pnpm turbo run build lint test --filter=parcels --filter=dispatch
+```
+
 ### Example Workflow
 
 ```bash
 # 1. Clone the template
 git clone https://github.com/proyecto26/projectx.git my-app
 cd my-app
+cp .env.example .env
 
 # 2. Customize for your project
 pnpm install
@@ -315,13 +327,19 @@ pnpm cli init
 # 3. Generate your first service
 pnpm cli generate temporal-service
 # - Enter service name: "orders"
-# - Select port: 8084
+# - Select port: 8087
 # - Add Email module: Yes
 # - Initial workflow: "processOrder"
 
-# 4. Start development
-docker-compose up -d
-pnpm dev
+# 4. Install the generated workspace and build it
+pnpm install
+pnpm turbo run build --filter=orders
+```
+
+Follow the [host setup](docs/backend/README.md). In the root `.env`, set `ORDERS_PORT=8087` and configure `RESEND_API_KEY`, `EMAIL_FROM` and `EMAIL_FROM_NAME` for the email module. Start the service from the repository root.
+
+```bash
+pnpm exec dotenv-mono -- pnpm --filter orders start:dev
 ```
 
 ## Development Tools 🔧
@@ -332,20 +350,31 @@ pnpm dev
 pnpm list --recursive --only-projects
 
 # View dependency graph
-turbo run build --dry-run --graph
+pnpm turbo run build --graph
 
 # Run specific task across all packages
-turbo run build
-turbo run test
-turbo run lint
+pnpm turbo run build
+pnpm turbo run test
+pnpm turbo run lint
 
 # Run task for specific package
-turbo run build --filter=@projectx/core
-turbo run dev --filter=web
+pnpm turbo run build --filter=@projectx/core
+pnpm dev:web
 
-# Clear Turborepo cache
-turbo run build --force
+# Rebuild without using cached results
+pnpm turbo run build --force
 ```
+
+### Temporal Workflow Builder
+
+Use Node.js 24 with its bundled npm. After `pnpm install --frozen-lockfile`, build the playground once and start it from the repository root.
+
+```bash
+pnpm playground:build
+pnpm playground
+```
+
+Open [the workflow builder](http://localhost:4343/). Run `pnpm playground:build` again after editing its server or UI.
 
 ### UI Development
 ```bash
@@ -376,7 +405,7 @@ The product service is also an [MCP](https://modelcontextprotocol.io) server, bu
 | Resource | `catalog://categories` | Every category with available products |
 | Resource template | `product://{id}` | One product by id |
 
-**Over HTTP.** With the product service running (`docker-compose up -d` or `pnpm dev:product`), it's at `http://localhost:8083/mcp` (Streamable HTTP). To add it to Claude Code:
+**Over HTTP.** With the product service running (`docker compose up -d` or `pnpm dev:product`), it's at `http://localhost:8083/mcp` (Streamable HTTP). To add it to Claude Code:
 
 ```bash
 claude mcp add --transport http projectx-catalog http://localhost:8083/mcp
@@ -394,21 +423,18 @@ Other clients take the same settings: the URL above, or the command `pnpm --sile
 
 ## Docker Configuration 🐳
 
-Services defined in [docker-compose.yml](./docker-compose.yml):
-- PostgreSQL with PostGIS
-- Temporal server and UI
-- Auth, Order, and Product services
+See the [service list and startup jobs](docs/architecture/INFRASTRUCTURE.md#services) in the guide to [docker-compose.yml](./docker-compose.yml).
 
 ### Common Commands
 ```bash
 # Build fresh images
-docker-compose build --no-cache
+docker compose build --no-cache
 
 # Start services
-docker-compose up -d
+docker compose up -d
 
-# Remove services and volumes
-docker-compose down --volumes
+# Stop services and keep local data
+docker compose down
 ```
 
 ## Notable Links 🤓
@@ -440,9 +466,8 @@ docker-compose down --volumes
 - Stripe commands for testing webhooks:
 ```bash
 brew install stripe/stripe-cli/stripe
-stripe login --api-key ...
-stripe trigger payment_intent.succeeded
-stripe listen --forward-to localhost:8081/order/webhook // or using the secure tunnel created by Ngrok
+stripe login
+stripe listen --forward-to localhost:8082/order/webhook
 ```
 
 ## Star History 🌟

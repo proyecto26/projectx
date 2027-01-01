@@ -8,13 +8,9 @@ import {
   log,
   proxyActivities,
   setHandler,
-  sleep,
 } from "@temporalio/workflow";
 
 import type { ActivitiesService } from "../main";
-
-// Define workflow timeout (adjust as needed)
-const WORKFLOW_TIMEOUT = "10 minutes";
 
 // Define workflow state type
 interface {{pascalCase workflowName}}WorkflowState {

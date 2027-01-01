@@ -77,7 +77,7 @@ describe("login email through Resend", () => {
     expect(message.html).toContain("Hi, ada");
     expect(message.html.includes("undefined")).toBe(false);
     expect(message.html).toContain("This code will expire in 10 minutes.");
-    expect(message.html).toContain("2025 MarketPlace");
+    expect(message.html).toContain("2025 ProjectX");
     const token = message.html.match(/>\s*(\d{6})\s*</)?.[1];
     expect(token).toBeDefined();
     await service.verifyLoginCode(email, Number(token), result.hashedValue);

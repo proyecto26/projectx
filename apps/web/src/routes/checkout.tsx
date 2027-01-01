@@ -1,9 +1,9 @@
 import { WorkflowClientError } from "@proyecto26/temporal-workflow-client";
 import { useEffect, useRef, useState } from "react";
 import {
+  data,
   Form,
   isRouteErrorResponse,
-  type MetaFunction,
   redirectDocument,
   useLocation,
   useRouteError,
@@ -11,23 +11,22 @@ import {
 import { useCart } from "react-use-cart";
 import { useAuthenticityToken } from "remix-utils/csrf/react";
 import invariant from "tiny-invariant";
+import { storeMeta } from "@/config/store";
 import { getAuthSession } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
 import { CheckoutPage, CheckoutUnavailable } from "../pages/CheckoutPage";
+import {
+  clearAddressDraft,
+  readAddressDraft,
+  saveAddressDraft,
+} from "../pages/checkout/addressDraft";
+import { ShippingForm } from "../pages/checkout/ShippingForm";
 import expiredCheckoutStyles from "../pages/expired-checkout.css?url";
 
-import { type OrderWorkflowInput, useOrderWorkflow } from "../providers";
+import { useOrderWorkflow } from "../providers";
 import type { Route } from "./+types/checkout";
 
-export const meta: MetaFunction = () => {
-  return [
-    { title: "ProjectX - Checkout" },
-    {
-      name: "description",
-      content: "Complete your purchase securely.",
-    },
-  ];
-};
+export const meta = storeMeta("Checkout", "Complete your purchase securely.");
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,6 +43,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     throw redirectDocument(`/login?checkout=${referenceId}`);
   return {
     referenceId,
+    email: session.getAuthUser()?.email,
   };
 };
 
@@ -59,7 +59,7 @@ export async function action({ request, params }: Route.ActionArgs) {
   try {
     await csrf.validate(form, request.headers);
   } catch {
-    throw new Response(null, { status: 403 });
+    return data({ expiredForm: true }, { status: 403 });
   }
   const session = await getAuthSession(request);
   return redirectDocument(`/login?checkout=${referenceId}`, {
@@ -68,13 +68,14 @@ export async function action({ request, params }: Route.ActionArgs) {
   });
 }
 
-function ExpiredCheckout() {
+function ExpiredCheckout({ expiredForm = false } = {}) {
   const token = useAuthenticityToken();
   return (
     <section role="alert" className="mx-auto max-w-lg space-y-4 px-4 py-12">
       <link rel="stylesheet" href={expiredCheckoutStyles} />
       <h1 className="font-bold text-2xl">Your session expired</h1>
       <p>Sign in with the same account to return to this checkout.</p>
+      {expiredForm && <p>Your form expired. Please try again.</p>}
       <Form method="post">
         <input type="hidden" name="csrf" value={token} />
         <button
@@ -99,13 +100,23 @@ export function ErrorBoundary() {
   return <CheckoutUnavailable />;
 }
 
-export default function Checkout({ loaderData }: Route.ComponentProps) {
+export default function Checkout({
+  loaderData,
+  actionData,
+}: Route.ComponentProps) {
   const { key } = useLocation();
-  return <CheckoutAttempt key={key} referenceId={loaderData.referenceId} />;
+  if (actionData?.expiredForm) return <ExpiredCheckout expiredForm />;
+  return <CheckoutAttempt key={key} {...loaderData} />;
 }
 
 // Scope lookup results and start guards to one navigation, including retries.
-function CheckoutAttempt({ referenceId }: { referenceId: string }) {
+function CheckoutAttempt({
+  referenceId,
+  email,
+}: {
+  referenceId: string;
+  email?: string;
+}) {
   const { items, emptyCart } = useCart();
   // Get the workflow running for this order with that referenceId
   const workflow = useOrderWorkflow(referenceId);
@@ -132,34 +143,16 @@ function CheckoutAttempt({ referenceId }: { referenceId: string }) {
     find().then(setLookup, setLookupError);
   }, [workflow.isHydrated]);
 
-  // Trigger the creation of the order workflow
-  useEffect(() => {
-    if (
-      lookup === "missing" &&
-      !workflowInitiatedRef.current &&
-      !hasOrder &&
-      workflow.status === "idle" &&
-      items.length > 0
-    ) {
-      workflowInitiatedRef.current = true;
-      void workflow.start({
-        referenceId,
-        billingAddress: "",
-        paymentMethod: "",
-        shippingAddress: "",
-        items: items.map((item) => ({
-          productId: Number(item.id),
-          quantity: item.quantity ?? 1,
-        })),
-      } as OrderWorkflowInput);
-    }
-  }, [lookup, workflow.status, workflow.start, hasOrder, items, referenceId]);
-
   // Clear the cart once the order exists, so a failure doesn't lose it
   const isOrderCreated = workflowInitiatedRef.current && !!workflow.result;
   useEffect(() => {
     if (isOrderCreated) emptyCart();
   }, [isOrderCreated, emptyCart]);
+
+  // The order has its own copy of the address now
+  useEffect(() => {
+    if (hasOrder) clearAddressDraft();
+  }, [hasOrder]);
 
   const error = workflow.error ?? lookupError;
   if (
@@ -168,6 +161,33 @@ function CheckoutAttempt({ referenceId }: { referenceId: string }) {
     )
   ) {
     return <ExpiredCheckout />;
+  }
+
+  if (
+    !error &&
+    !hasOrder &&
+    lookup === "missing" &&
+    workflow.status === "idle" &&
+    items.length > 0
+  ) {
+    return (
+      <ShippingForm
+        draft={readAddressDraft({ referenceId, email })}
+        onDraft={(address) => saveAddressDraft({ referenceId, email }, address)}
+        onContinue={(shippingAddress) => {
+          if (workflowInitiatedRef.current) return;
+          workflowInitiatedRef.current = true;
+          void workflow.start({
+            referenceId,
+            shippingAddress,
+            items: items.map((item) => ({
+              productId: Number(item.id),
+              quantity: item.quantity ?? 1,
+            })),
+          });
+        }}
+      />
+    );
   }
 
   return (
@@ -179,7 +199,7 @@ function CheckoutAttempt({ referenceId }: { referenceId: string }) {
         (!hasOrder &&
           !lookupError &&
           workflow.status === "idle" &&
-          (lookup === "pending" || items.length > 0))
+          lookup === "pending")
       }
       currentCheckoutWorkflow={workflow}
       cancelOrder={workflow.cancelOrder}

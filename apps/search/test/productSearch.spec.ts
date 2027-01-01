@@ -57,6 +57,10 @@ function setup(
       return id;
     }),
     find: vi.fn(async (id: string) => stored.get(id) ?? null),
+    byPrice: vi.fn(
+      async (hits: ProductSearchHit[], direction: "asc" | "desc") =>
+        direction === "asc" ? [...hits].reverse() : hits,
+    ),
     currentProducts: vi.fn(async (hits: ProductSearchHit[]) =>
       hits
         .filter((hit) => !removed.includes(hit.productId))
@@ -113,6 +117,28 @@ describe("product search", () => {
     expect(seen).toEqual(ranked(30).map((hit) => hit.productId));
     expect(repository.searchProducts).toHaveBeenCalledTimes(1);
     expect(sessions.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts at the lowest price even if it was on the last page and preserves the original cursor", async () => {
+    const { search, repository, sessions } = setup();
+    const first = await search({ q: "blue", categories: ["Home"] });
+    const cursor = first.cursor ?? "";
+    const cheap = await search({ cursor, reorder: "asc" });
+    expect(cheap.products.map((p) => p.id)).toEqual(
+      ranked(30)
+        .reverse()
+        .slice(0, 12)
+        .map((hit) => hit.productId),
+    );
+    expect(cheap.scores[0].productId).toBe(30);
+    const next = await search({ cursor: cheap.cursor ?? "" });
+    expect(next.products[0].id).toBe(18);
+    expect((await search({ cursor })).products[0].id).toBe(13);
+    expect(sessions.byPrice).toHaveBeenCalledTimes(1);
+    expect(repository.searchProducts).toHaveBeenCalledTimes(1);
+    await expect(search({ q: "blue", reorder: "asc" })).rejects.toMatchObject(
+      failure(400, "INVALID_SEARCH"),
+    );
   });
 
   it("returns public thumbnails only for surviving scored hits on each page", async () => {

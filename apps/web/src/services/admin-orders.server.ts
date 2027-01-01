@@ -1,8 +1,8 @@
 import axios from "axios";
 import { orderAPIUrl } from "@/config/app.config.server";
 import {
+  expiredSession,
   getAccessTokenOrRedirect,
-  logoutRedirect,
 } from "@/cookies/auth.server";
 import type {
   AdminOrderCountsDto,
@@ -12,6 +12,22 @@ import type {
   AdminStatsDto,
 } from "../types/admin-orders";
 import { visitorHeaders } from "./visitor.server";
+
+/** Menu visibility only. Every admin request still goes through both guards. */
+export async function canOpenDashboard(request: Request, token: string) {
+  if (!token) return false;
+  try {
+    const response = await fetch(`${orderAPIUrl}/order/orders/admin/access`, {
+      method: "HEAD",
+      headers: { ...visitorHeaders(request), Authorization: `Bearer ${token}` },
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(1200)]),
+      redirect: "error",
+    });
+    return response.status === 204;
+  } catch {
+    return false;
+  }
+}
 
 export async function adminOrders(request: Request) {
   const token = await getAccessTokenOrRedirect(request);
@@ -25,7 +41,7 @@ export async function adminOrders(request: Request) {
     const status = axios.isAxiosError(error)
       ? error.response?.status
       : undefined;
-    if (status === 401) throw await logoutRedirect(request);
+    if (status === 401) throw await expiredSession(request);
     throw new Response(null, {
       status: status === 403 || status === 404 || status === 400 ? status : 502,
     });
@@ -40,6 +56,12 @@ export async function adminOrders(request: Request) {
     update: async (id: number, status: "Shipped" | "Delivered") =>
       (await client.patch<AdminOrderDetailDto>(`${id}/status`, { status }))
         .data,
+    refund: async (id: number, intent: "refund" | "checkRefund") =>
+      (
+        await client.post<{ status: "Refunded" | "Pending" }>(
+          `${id}/refund${intent === "checkRefund" ? "/check" : ""}`,
+        )
+      ).data,
     cancel: async (id: number) => {
       await client.post(`${id}/cancel`);
     },

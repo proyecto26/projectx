@@ -8,7 +8,7 @@ Record the deployed SHA. Inspect the manifest link, launch icons and service wor
 
 ## Run the buyer journey
 
-Use an HTTPS test deployment with a disposable account and test transactions disabled. Verify access to `/marketplace` before measuring the app. Record access gateway failures separately. Use one seeded product with stock throughout.
+Use an HTTPS test deployment with a disposable account and test transactions disabled. Verify access to `/marketplace` before measuring the app. Record access gateway failures separately. Use the same seeded product with status `Available` throughout.
 
 | Step | Action | Pass criteria |
 | --- | --- | --- |

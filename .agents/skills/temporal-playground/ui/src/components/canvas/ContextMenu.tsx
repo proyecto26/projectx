@@ -50,8 +50,6 @@ export function ContextMenu({
       : NODE_REGISTRY
   ).filter((c) => !EXCLUDED_TYPES.has(c.type));
 
-  const _itemSet = new Set(items.map((i) => i.type));
-
   useEffect(() => {
     function onMouseDown(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as HTMLElement))

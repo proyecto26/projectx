@@ -1,7 +1,10 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
+  Head,
+  Header,
   HttpCode,
   Param,
   ParseIntPipe,
@@ -18,6 +21,7 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import { JwtAuthGuard } from "@projectx/core";
+import { OrderStatus } from "@projectx/models";
 import { AppService } from "../app.service";
 import { AdminGuard } from "./admin.guard";
 import {
@@ -29,6 +33,7 @@ import {
   UpdateOrderStatusDto,
 } from "./dto";
 import { OrderService } from "./order.service";
+import { RefundService } from "./refund.service";
 
 @ApiTags("orders/admin")
 @Controller("orders/admin")
@@ -38,7 +43,17 @@ export class OrderAdminController {
   constructor(
     private readonly orderService: OrderService,
     private readonly appService: AppService,
+    private readonly refunds: RefundService,
   ) {}
+
+  @Head("access")
+  @HttpCode(204)
+  @Header("Cache-Control", "private, no-store")
+  @ApiOperation({
+    summary: "Check whether the current user can open the dashboard",
+  })
+  @ApiResponse({ status: 204, description: "Admin access granted" })
+  checkAccess(): void {}
 
   @Get("stats")
   @ApiOperation({ summary: "Get dashboard statistics for admin" })
@@ -106,6 +121,20 @@ export class OrderAdminController {
     return this.orderService.updateOrderStatus(id, updateStatusDto.status);
   }
 
+  @Post(":id/refund")
+  @HttpCode(200)
+  @ApiOperation({ summary: "Refund an entire paid order before shipment" })
+  async refundOrder(@Param("id", ParseIntPipe) id: number) {
+    return this.refunds.request(id);
+  }
+
+  @Post(":id/refund/check")
+  @HttpCode(200)
+  @ApiOperation({ summary: "Reconcile a previously requested refund" })
+  async checkRefund(@Param("id", ParseIntPipe) id: number) {
+    return this.refunds.request(id, "resume");
+  }
+
   @Post(":id/cancel")
   @HttpCode(202)
   @ApiOperation({ summary: "Cancel an order" })
@@ -129,6 +158,17 @@ export class OrderAdminController {
     @Param("id", ParseIntPipe) id: number,
   ): Promise<{ message: string }> {
     const order = await this.orderService.getPendingOrder(id);
+    if (!order.payment) {
+      const closed = await this.orderService.closeUnattachedOrder(
+        order.userId,
+        order.referenceId,
+        OrderStatus.Cancelled,
+      );
+      if (!closed)
+        throw new BadRequestException("Order changed, please refresh");
+      await this.appService.notifyCancelledOrder(order.referenceId);
+      return { message: "Order cancelled" };
+    }
     // The payment workflow resolves races with Stripe before persisting a final state.
     await this.appService.cancelOrder({ id: order.userId }, order.referenceId);
     return { message: "Cancellation requested" };

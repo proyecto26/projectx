@@ -1,11 +1,13 @@
 import type { AuthResponseDto } from "@projectx/models";
 import axios from "axios";
 import isInteger from "lodash/isInteger";
-import { data, redirect } from "react-router";
+import { useEffect } from "react";
+import { data, redirect, useSearchParams } from "react-router";
 
 import { authAPIUrl } from "@/config/app.config.server";
-import { getAuthSession } from "@/cookies/auth.server";
+import { getAuthSession, loginDestination } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
+import { clearAddressDraft } from "@/pages/checkout/addressDraft";
 import { LoginPage } from "@/pages/LoginPage";
 import { logger } from "@/services/logger.server";
 import { visitorHeaders } from "@/services/visitor.server";
@@ -13,6 +15,7 @@ import type { Route } from "./+types/login";
 
 enum FormIntents {
   LOGIN = "login",
+  RESEND = "resend",
   VERIFY_CODE = "verify-code",
 }
 
@@ -32,16 +35,49 @@ function loginError(error: unknown, message: string) {
 
 export const action = async ({ request }: Route.ActionArgs) => {
   const formData = await request.clone().formData();
-  await csrf.validate(formData, request.headers);
+  try {
+    await csrf.validate(formData, request.headers);
+  } catch {
+    return data(
+      { ok: false, error: "Your form expired. Please try again." },
+      { status: 403 },
+    );
+  }
   const headers = visitorHeaders(request);
   const email = formData.get("email");
   const intent = formData.get("intent");
-  if (intent === FormIntents.LOGIN) {
+  if (intent === FormIntents.LOGIN || intent === FormIntents.RESEND) {
+    const resend = intent === FormIntents.RESEND;
     try {
-      await axios.post(`${AUTH_API}/login`, { email }, { headers });
-      return { ok: true, intent };
+      const response = await axios.post<{ retryAfterSeconds: number }>(
+        `${AUTH_API}/login`,
+        resend ? { email, resend } : { email },
+        { headers },
+      );
+      return {
+        ok: true,
+        intent,
+        retryAfterSeconds: response.data.retryAfterSeconds,
+      };
     } catch (error) {
-      return loginError(error, "Failed to send login email");
+      if (axios.isAxiosError(error) && error.response?.status === 429) {
+        const retryAfterSeconds = error.response.data?.retryAfterSeconds;
+        if (
+          resend &&
+          Number.isInteger(retryAfterSeconds) &&
+          retryAfterSeconds > 0
+        ) {
+          return data(
+            {
+              ok: false,
+              error: "Please wait before requesting another code.",
+              retryAfterSeconds,
+            },
+            { status: 429 },
+          );
+        }
+      }
+      return loginError(error, "We couldn’t send your code. Please try again.");
     }
   } else if (intent === FormIntents.VERIFY_CODE) {
     const code = formData.get("code");
@@ -68,7 +104,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
           checkout,
         )
           ? `/checkout/${checkout}`
-          : "/marketplace";
+          : (loginDestination(formData.get("returnTo")) ?? "/marketplace");
       return redirect(destination, {
         status: 302,
         headers: {
@@ -84,5 +120,11 @@ export const action = async ({ request }: Route.ActionArgs) => {
 };
 
 export default function Index() {
+  const [params] = useSearchParams();
+  const checkout = params.has("checkout");
+  // Signing out ends here. Only a sign-in for a checkout goes back to its form.
+  useEffect(() => {
+    if (!checkout) clearAddressDraft();
+  }, [checkout]);
   return <LoginPage />;
 }

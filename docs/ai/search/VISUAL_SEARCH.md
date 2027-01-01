@@ -16,7 +16,7 @@ Exists: `tools/data_ingest/ingest.py` (Wolt CLIP dataset -> MinIO + COPY into `i
 ## Decisions (user, 2026-11-13)
 - Images: thumbnails of the three HF 3D datasets the catalog uses (whole datasets, CC0 / CC BY), a ~100k top-up with an open product-photo dataset is deferred.
 - S3: RustFS pinned (MinIO images unavailable), local dev only; code uses plain S3 (AWS SDK v3 / boto3), swappable by config.
-- Order: after the 3D catalog (PR #34), one step at a time, each reviewed before the next.
+- Start with the [3D catalog](../../../packages/db/prisma/catalog/catalog.json) and review each search step before starting the next.
 
 ## Schema (authoritative; migrations follow this section only)
 
@@ -123,15 +123,15 @@ Eligibility (product `status = 'Available'`, category, license, colors, `min_sim
 - Pagination reads from a search session: the first request computes the full ranked list (at most 200 products) once and stores it in `search_session` (TTL 15 min); later pages slice that stored list, so ranking never changes between pages and nothing is skipped or duplicated, whatever happens to inference in between. A list that fits in its first page is not stored. Each insert deletes up to 100 expired sessions, so there is no cleanup schedule. An expired session returns `410 { code: "SEARCH_EXPIRED" }` and the UI re-runs the search. Each page revalidates its slice: a result scored on its thumbnail is kept only if the asset still has the stored `ingest_generation`, is `embedded` and not deleted, is still the product's thumbnail, and the product is still available (lexical-only results check only the product). Dropped results are counted in `removedSinceSearch`; the order of the remaining ones is unchanged, so a stale score is never shown next to new content. Product rows (price, availability) are read fresh for each page.
 - Thumbnails: a score may carry the published `thumbnailKey` of the scored image after revalidation. The web server joins it to `S3_PUBLIC_URL` and returns `thumbnailUrl` alongside the original `imageUrl` for display. The stored copy contains the indexed image bytes at their original dimensions. If that copy fails to load, the card retries the product image once. Lexical hits without a scored image keep the product URL. A missing public URL has the same fallback.
 - The marketplace exposes only linked images of eligible products. A public thumbnail origin authorizes image display in the browser. It grants no right to enumerate assets. Use an origin that exposes only published catalog images. Leave `S3_PUBLIC_URL` unset for a private bucket. Query uploads, page images, staging keys and unlinked assets stay outside the storefront response.
-- With #140, the scope of #126 excludes a general asset endpoint, a per-request `coverage` count and a shopper debug panel from the marketplace. An unlinked image has no purchasable product, and a global count would not reflect a shopper’s filters. Operators can check worker status at `/health` and use the existing quality scripts to investigate timing and ranking.
+- The marketplace has no general asset endpoint or shopper debug panel. Unlinked images have no purchasable product. Responses omit `coverage` because a global index count would ignore the shopper’s filters. Operators can check worker status at `/health` and use the [quality scripts](#search-quality) to investigate timing and ranking.
 - Set `S3_PUBLIC_URL` on web to a browser-accessible HTTPS bucket URL, including its path, e.g. `https://images.example.org/projectx-assets/`. Only its exact origin is added to `img-src`. HTTP is allowed for loopback development. Credentials, query strings and fragments are not supported. Keep the storage API private and restrict anonymous reads to `assets/*`. Mobile staging leaves this setting empty until a public asset origin is available.
 - Search results use "load more" (cursor) in the UI; numbered pages with an exact total stay for plain browsing on `/product`. It searches only assets linked through `product_asset` (see Search queries). `totalEstimate` is the session's list length, capped at 200 with `totalIsCapped`.
-- The marketplace loader and the `useProductSearch` hook use it for text, photos and similar products; `useProducts` and `/product` stay for plain browsing. The browser only calls the web routes `/catalog-search` (first page, next page, header suggestions) and `/photo-search`. `SEARCH_API_URL` is optional: when it is unset, or the first page fails, that route answers from `/product?search=` with `degraded: true`, and the later pages of that list stay on `/product`. A failed cursor never changes backend: the shopper can retry it, and an expired or unknown one (410) runs the search again. Sorting only reorders the loaded products and never searches again.
+- The marketplace loader and the `useProductSearch` hook use it for text, photos and similar products; `useProducts` and `/product` stay for plain browsing. The browser only calls the web routes `/catalog-search` (first page, next page, header suggestions) and `/photo-search`. `SEARCH_API_URL` is optional: when it is unset, or the first page fails, that route answers from `/product?search=` with `degraded: true`, and the later pages of that list stay on `/product`. A failed cursor never changes backend: the shopper can retry it, and an expired or unknown one (410) runs the search again. Price sorting applies to the entire result set. Product sorts browsing and fallback matches in PostgreSQL before pagination. For a paged search, Web sends the first cursor and `reorder` to start a separate price-ordered view of the same hits, preserving the recommended cursor, category, scores and search limits. It skips inference and keeps the original upload in the tab. Later pages use only the new cursor. Equal prices use ascending product ID. A fully loaded list can be reordered in the browser without another request.
 - Indexing lifecycle, owned by `apps/search`, with no calls from the product service or the seed: `seedCatalog` stays database-only (no Temporal dependency; the db integration tests keep running without it). The [workflow design](SEARCH_WORKFLOWS.md) defines the minute reconciliation window, durable retries and nightly full scan. Availability is joined at query time. Startup (owner decision 2026-11-16, YAGNI/KISS for the MVP): one `search` process runs HTTP and its Temporal worker; text search is ready with only the database (revised 2026-12-25); the worker starts in the background, retries until its profile and Temporal are available, and `/health` reports it apart. A worker that dies stops the process so the restart policy recovers it, and SIGTERM drains requests and activities. It registers its schedules idempotently (step 4.2), so a restarted or new instance resumes the work (Temporal keeps the workflow state). While Temporal is down, text search keeps working and indexing waits. Search adds no new dependency to browsing or orders: if the search service or its embedding process is down, `/product` browsing and checkout keep working (orders already depend on Temporal; a Temporal outage affects them regardless of search). Search's dependencies stay confined to it: nothing is added to `builder`, the shared health check, product, order or the plain marketplace loader, and step 5 verifies browsing and checkout with search stopped.
 - Search by photo and similar products in the storefront show only while `SEARCH_API_URL` is set and `SEARCH_SEMANTIC_ENABLED` is true in the web app too. Search by photo needs a signed-in shopper: `/photo-search` answers 401 without a session, and the camera button is a link to `/login`. With a session, the camera uses any words already in the search box and opens `/marketplace?photo=<id>` with an optional `search` parameter. The shopper can refine the search under the preview, clear the words to rank by photo alone, or remove the photo to keep searching by text. Both actions keep the category. The photo stays in the memory of the tab, so after a reload the page asks for it again, and an expired list sends it again. Signing in or out drops it. The browser asks `GET /photo-search` before each upload, so an open tab does not send it once semantic search is off. The browser posts the bytes to the web route `/photo-search` with optional `category` and `search` parameters, with the photo as the whole body and its type as `Content-Type`. The route takes at most 10 MiB in 60 seconds, eight uploads and two searches at a time per web instance (`429` beyond that), waits 35 seconds for search and stores nothing. "Find similar products" on the product page opens `/marketplace?similar=<product id>`, a normal link rendered on the server, whose first page `/catalog-search?similar=` can also answer. The web app preserves 404, 409, 413, 415 and 422 errors from search. Other search service failures give `503`. When inference fails for a photo with words, the service can still rank by text. The page explains the fallback and offers a retry. Every list whose `mode` isn't `lexical` hides `totalEstimate`, which doesn't count matches there.
 - Photo upload slots: each web instance allows one active photo per account across sessions and tabs, including the wait for inference. A second upload gets `429` before its body is read. The key is the positive user ID from the signed session. Guests and sessions missing a token or valid ID get `401`. Forwarding headers do not affect this limit. Shoppers sharing an address have separate slots but still share the gateway request rate. The web app keeps active IDs in memory only and releases them on completion, refusal, disconnect or timeout. It logs neither the IDs nor the photos.
 - A signed-in shopper can submit a product link through the existing search field. Web accepts a JSON body at `POST /photo-search?page=1` with an optional category in the query string. It checks the session, origin, 4 KiB body limit and shared photo upload slots. Only the private Search service receives the submitted link. Suggestions, navigation URLs and results omit it. The tab retains it for retries and loses it on reload, just as it loses a local photo.
-- To use the feature, install the [reader and API](https://github.com/proyecto26/projectx/pull/139) and the web client. Search and Web both need `SEARCH_SEMANTIC_ENABLED=true` and `SEARCH_PAGE_ENABLED=true`. Web also needs `SEARCH_API_URL`. Search requires separate lists of exact approved hostnames in `SEARCH_PAGE_HOSTS` and `SEARCH_PAGE_IMAGE_HOSTS`. The default is off. The internal `POST /search/products/page` endpoint accepts an HTTPS link up to 2,048 bytes. The API deadline is 45 seconds and Web allows 50 seconds.
+- Product link search is off by default. To enable it, set `SEARCH_SEMANTIC_ENABLED=true` and `SEARCH_PAGE_ENABLED=true` in both Search and Web. Set `SEARCH_API_URL` in Web. In Search, list the exact approved hostnames for pages in `SEARCH_PAGE_HOSTS` and for images in `SEARCH_PAGE_IMAGE_HOSTS`. The [internal API](../../../apps/search/quality/page-search.md#request-and-response) accepts an HTTPS link of up to 2,048 UTF-8 bytes. Its deadline is 45 seconds and Web allows 50 seconds.
 - Every five minutes `repairAssets` checks the whole corpus for due, live assets. Admission records the first repair deadline in the database transaction, even if the workflow never starts. Repair respects terminal failures and the [dispatch budget](EMBEDDINGS_SERVICE.md#failures). It also checks for missing current embeddings of maintained profiles.
 
 ### HTTP API
@@ -147,7 +147,8 @@ Internal network only: no authentication, no CORS origins and no per-address rat
 | `minPrice`, `maxPrice` | number | inclusive, 0 or more |
 | `limit` | integer | 1 to 48, default 12; with `suggest` 1 to 5, default 5 |
 | `suggest` | boolean | search as you type: no session, so `cursor` is always null |
-| `cursor` | string | the next page; send it alone or with `limit` |
+| `cursor` | string | the next page, optionally with `limit` |
+| `reorder` | string | with a cursor, restart the same result set at the lowest (`asc`) or highest (`desc`) price |
 
 The answer is `200` with `products` (`ProductDto[]`), `scores` (same order), `cursor` (null on the last page), `totalEstimate`, `totalIsCapped`, `mode`, `degraded`, `partial`, `removedSinceSearch` and `timings { embedMs, queryMs }`. A page can hold fewer products than `limit`, even none, and still have a next one: only `cursor` says where the list ends. `mode` is `lexical`, `hybrid` or `vector`, and `degraded` is true on every page of a text or mixed search that ran without its query vector.
 
@@ -182,7 +183,7 @@ All return the response of a text search. Its `cursor` goes to `POST /search/pro
 
 A vector is only compared with embeddings of its own profile. Search finds that profile as [the indexer does](SEARCH_WORKFLOWS.md#embedding-profile) and rejects a query vector of another one, which degrades a text or mixed search and answers `503` for an image alone. An ambiguous profile does the same, and `503` for similar products.
 
-Vector matches need a cosine similarity of 0.40, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic search returns every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. Images have no labelled queries yet. So a list without words, by photo or by product, has at most 8 products.
+Text and mixed searches use a cosine similarity floor of 0.40 for vector candidates, applied before the limit and never to the fused score. With this model that excludes nothing: the lowest similarity between two of the 117 catalog images is 0.53 (median 0.70), and nonsense queries score about 0.6 against every image. So a semantic text search can return every eligible product, in order, and `totalEstimate` is not a number of matches. The [labelled queries](#search-quality) don't give a useful text threshold either: on the `dev` part, the cutoff that empties all 16 no-match queries (0.66) also drops 57 of the 139 relevant products. A [photo or product link](#photo-matches-and-suggestions) uses a separate floor. Lists without words return at most eight products.
 
 ### Similar products
 
@@ -220,7 +221,7 @@ When the client closes the connection, the service skips the remaining queries a
 ## Flows
 
 1. Search for products with words, an uploaded photo, words with a photo or a link to an approved product page. Price and category filters apply to products.
-2. The [page reader](https://github.com/proyecto26/projectx/pull/138) checks each redirect and the selected image. It accepts up to 2 MiB of HTML and 10 MiB of image data. It checks structured product data, social metadata and declared image dimensions in order. When dimensions are missing it accepts a single image or a unique match to the page heading. A blocked page counts as a failure.
+2. The [page reader](../../../apps/search/quality/product-pages.md#read-one-page) checks each redirect and the selected image. It accepts up to 2 MiB of HTML and 10 MiB of image data. It checks structured product data, social metadata and declared image dimensions in order. When dimensions are missing it accepts a single image or a unique match to the page heading. A blocked page counts as a failure.
 3. Ingest one asset (workflow): stage -> validate/hash -> colors/size -> publish object -> embed (`embed-image`) -> status embedded.
 4. Delete asset (workflow), as described under Identity.
 5. Batch index (workflow), as described under payload boundaries. HNSW index built after the first bulk load of a profile.
@@ -365,6 +366,32 @@ Held-out queries:
 - `motors` finds none of the three motors in either mode, because "gear motors" in two descriptions is an exact match and there is no stemming.
 - Latency didn't change: hybrid p50 82 ms and p95 98 ms, lexical 5 ms and 8 ms (`dev` queries with a match, 5 runs, one at a time).
 
+#### Photo matches and suggestions
+
+An upload without words and the main image from a product link take the same path. The database applies a cosine floor of **0.71** with the shopper's filters before taking eight items. A successful search with no eligible item returns an empty list and a null cursor. The storefront shows “No products found”. A failed comparison still returns 503. If the best result falls below **0.90**, the first page sets `suggestionsOnly`. The storefront labels the list and keeps the scores private. Higher scores indicate visual resemblance and cannot establish product identity.
+
+I calibrated these values on the 117 seed products with the pinned q4 profile. [The negative set](../../../apps/search/quality/photo-negatives.json) labels 24 absent objects by the IDs and image hashes in [the retrieval sample](../../../apps/search/quality/retrieval-sample.tsv), plus four absent books by [product page](../../../apps/search/quality/product-pages.json) and cover hash. It includes food, material handling, safety equipment and furniture. Each split contains 12 objects and two book pages. The original book, item 1000, belongs to development. I split the unchanged [positive labels](../../../apps/search/quality/photos.json) by zero-based position, even for development and odd for holdout.
+
+On development I compared floors from 0.40 through 0.99 in 0.01 increments. I minimized the count of absent queries returning anything while keeping all original top-one hits and at least 90% of baseline alternative hits. Ties favored more alternative hits, then a lower floor. The strong threshold is the first hundredth above the highest negative score on development. I froze both settings before evaluating the holdout.
+
+| Measure | Development before | Development after | Holdout before | Holdout after |
+| --- | ---: | ---: | ---: | ---: |
+| Absent queries returning anything | 14/14 | 11/14 | 14/14 | 11/14 |
+| Absent queries returning an unqualified list | 14/14 | 0/14 | 14/14 | 0/14 |
+| Unrelated items returned | 112 | 86 | 112 | 77 |
+| Original ranked first | 15/15 | 15/15 | 15/15 | 15/15 |
+| Labelled alternative in the first eight after excluding the original | 13/15 | 12/15 | 13/15 | 13/15 |
+
+The holdout still returned suggestions for **78.6%** of absent queries. The book cover that previously returned a baseball now gives an empty list. The measured rate is specific to these labels, images and catalog. Known queries reuse indexed images. Different angles, backgrounds and other catalogs require new labels. This evaluation uses exhaustive cosine ranking with half-precision inputs. PostgreSQL integration tests cover the live filtering and response paths separately. Text, mixed, similar-product ranking and the production rollout decision are unchanged.
+
+Use Node 24 and the private q4 cache from [the retrieval comparison](#quantized-retrieval-against-the-reference). Set `MODEL_CACHE_DIR` to the verified serving model directory. The evaluation reads the two book pages per split through the link reader with only `books.toscrape.com` allowed. A changed source image fails the run. Run the holdout with the values fixed on development.
+
+```sh
+pnpm turbo run build --filter=@projectx/search
+node apps/search/quality/measure-photo-matches.mjs dev "$cache"
+node apps/search/quality/measure-photo-matches.mjs holdout "$cache" 0.71 0.90
+```
+
 #### Staging photo baseline
 
 On 2026-12-27 I measured the internal Search HTTP API on the mobile QA VPS at `ce742d8` (same Search sources as develop `408f5cd`). The 117 seeded products each had a distinct indexed thumbnail. The model used the q4 profile and 768 dimensions. Requests ran one at a time from the search container. This excludes browser upload time, authentication and gateway latency. I left the normal schedules enabled and did not start a bulk batch.
@@ -404,7 +431,57 @@ node apps/search/quality/report-photos.mjs < photos.jsonl
 node apps/search/quality/measure.mjs --split dev --runs 1 http://search:8084
 ```
 
-Keep semantic search off in production. Step 7.1 still needs a controlled indexing load on the deployment target and the paired q4 and fp32 comparison on 500 fixed images. The eight-result storefront cannot establish top-ten overlap for that comparison.
+#### Staging latency during indexing
+
+On 2026-12-28 I repeated the internal HTTP measurements on the same mobile QA VPS at `ce742d8`. PostgreSQL still had the same 117 linked thumbnails. Search and the text worker each had one CPU and the image worker had two. The previous baseline ran with normal schedules and no requested bulk work.
+
+| Requests during indexing | Count | p50 | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Hybrid text | 94 | 134 ms | 170 ms | 176 ms |
+| Photo | 30 | 16,734 ms | 18,287 ms | 19,065 ms |
+
+All 124 responses were HTTP 200 and none reported degradation. Every photo put its original product first. The text p95 stayed below the 300 ms target. Photo p95 went from 15,905 to 18,287 ms, about 2.4 seconds more. This measures server time before any shopper upload or network overhead.
+
+One client submitted the 30 labelled photos in order, one at a time. A second client ran the 94 positive dev queries in order, with a 100 ms pause between responses. Both started after the first new thumbnail was embedded. The streams overlapped only at the start. Measurements include response body parsing inside the Search container. They exclude a text warm-up and the public gateway, browser and authentication. The baseline used separate streams. This compares two observed workloads and cannot isolate the effect of indexing alone.
+
+Two concurrent clients submitted bulk jobs from the first 40 NV- SKUs in catalog order. Each client reused one unlinked test asset within a single dedicated test source, waiting for `ingestAsset` to finish before the next change. There was no change to a product link. I checked for active bulk workflows before each request. Together they finished 33 ingestions. I deleted the two test assets through the workflow and verified zero active test assets and 117 live embedded assets at the end.
+
+The [timing trace](../../../apps/search/quality/staging-indexing.json) lists completions in milliseconds from the start of the probe. Each request row contains its completion time, duration, in-flight workflows at completion and cumulative completed workflows. Rows follow the same input order as the earlier baseline. For each stream, sort the second column and take the value at one-based rank `ceil(count × p)`.
+
+An earlier pilot stopped when an existing test image changed because my test expected the admission generation to survive publication of changed bytes. I checked the new generation, removed the two pilot assets through `deleteAsset` and restarted with a fresh source. Pilot observations are excluded.
+
+#### Quantized retrieval against the reference
+
+The [fixed manifest](../../../apps/search/quality/retrieval-sample.tsv) contains 500 distinct image digests. Its SHA-256 is `7408b2dd25d65d0ec7fde7cd6c3211063b632f4cc7638f20963fd797c5e4dbeb`. I kept all 117 seed products in catalog order and added 383 thumbnails from [NVIDIA SimReady Assets converted by codepawl](https://huggingface.co/datasets/codepawl/simready-glb/tree/0d89dfd87fb0ae28596f9d94cdb9bd60d44a7188) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). I excluded seed URLs, kept the CC-BY-4.0 rows with a simple WebP thumbnail name, sorted by SHA-256 of the UTF-8 asset name and took the first 383. The extra images are distractors in an offline comparison. They have no catalog products or relevance judgments. The original seed credits remain in [catalog.json](../../../packages/db/prisma/catalog/catalog.json).
+
+Both runs use the locked model revision, 768 dimensions, 280 image tokens and the same query prompt. I use exact cosine ranking, breaking ties by manifest order. Each of 500 images searches the other 499. Photo relevance uses the 30 fixed labels with the source removed. Each related SKU earns 1. The 94 positive dev text queries search all 500 images, with gains of 3 for relevant and 1 for related products. Unjudged images have zero gain. I also report overlap on all 110 dev queries, including the 16 with no labelled match, as a separate diagnostic. It does not change the predeclared positive-only comparison. No held-out queries enter this comparison. These scores measure the model alone. The storefront uses product filtering, hybrid ranking for text and an eight-item photo cap.
+
+On 2026-12-28 I ran both profiles locally on CPU using the same pinned image bytes. I split each profile into two independent processes with two inference threads each. Each processed alternating manifest rows. I checked both sets of 610 vectors against the expected profiles and digests. The single-process commands below also load the completed cache. A separate implementation ranked by squared Euclidean distance on unit vectors and reproduced the overlap and nDCG values. The [full result](../../../apps/search/quality/retrieval-results.json) includes hashes of the model locks, labels and manifest.
+
+| Input | Queries for overlap | Mean overlap | p10 | Labelled | q4 nDCG@10 | fp32 nDCG@10 | Difference | Paired 95% interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Image | 500 | 0.8060 | 0.70 | 30 | 0.4861 | 0.4602 | +0.0259 | −0.0342 to +0.0924 |
+| Text | 94 | 0.7479 | 0.60 | 94 | 0.5657 | 0.5868 | −0.0211 | −0.0512 to +0.0092 |
+
+Both mean overlaps missed the target. Image p10 met the threshold and text p10 missed it. The image score was higher with q4 and text was lower. Both absolute differences exceed 0.02. Both intervals include zero, so these data do not establish a direction of change in relevance. Including all 110 dev text queries gives 0.7327 mean overlap and 0.50 p10.
+
+For each modality, the overlap gates are a mean of at least 0.90 and a nearest-rank 10th percentile of at least 0.70. The absolute difference in mean nDCG@10 must be at most 0.02. Intervals use 10,000 paired bootstrap resamples of per-query q4 minus fp32 scores with seed 20261116. The report exits with status 1 if either modality fails a gate. The sample is small and its added images are unjudged, so this cannot estimate relevance on other catalogs.
+
+Run from the repository root with Node 24. Set `MODEL_CACHE_DIR` to a private model directory. Fetch each lock once if absent. The image URLs are public and pinned. Keep the cache outside the checkout. The recorded comparison intentionally returns status 1. A missing file or invalid profile instead throws an error before producing a report. Repeating the same command resumes verified image vectors. The report needs no network or model.
+
+```sh
+pnpm turbo run build --filter=@projectx/embeddings
+MODEL_LOCK=serving pnpm --filter @projectx/embeddings models:fetch
+MODEL_LOCK=reference pnpm --filter @projectx/embeddings models:fetch
+cache=$(mktemp -d)
+node apps/search/quality/measure-retrieval.mjs q4 "$cache"
+node apps/search/quality/measure-retrieval.mjs fp32 "$cache"
+node apps/search/quality/measure-retrieval.mjs report "$cache"
+```
+
+**Production decision for #125**
+
+Keep semantic search disabled in production. The q4 profile failed the fixed retrieval criteria. Preserve the current thresholds and use the same manifest for any future candidate. The fp32 graph is a reference only. The photo latency and the no-match example in [#142](https://github.com/proyecto26/projectx/issues/142) are additional reasons to test with real shopper images before release.
 
 ### 4. Workflows
 
@@ -421,15 +498,15 @@ Keep semantic search off in production. Step 7.1 still needs a controlled indexi
 - [x] 5.2a `POST /search/products` for text queries: lexical ranking, price range, sessions, suggestions
 - [x] 5.2b Query vectors, image queries and similar products behind `SEARCH_SEMANTIC_ENABLED`; activation waits for 7.1 and the loaded latency on the deploy target
 - [x] 5.2c Text with an image through the image endpoint and the marketplace
-- [x] 5.2d Product page search through the signed-in photo gateway. Requires the reader in #138 and the internal endpoint in #139.
+- [x] 5.2d The signed-in photo gateway forwards product links to `POST /search/products/page`. Search ranks products using the main image from the page.
 
 ### 6. UI
 
 - [x] 6.0 Marketplace results, load more and header suggestions use text search, with `SEARCH_API_URL` and the `/product` fallback
 - [x] 6.1a Search by photo from the header and similar products from the product page, behind the same flag
-- [x] 6.1b Signed-in link search in the existing header (#140). Requires the internal API in #139 and approved hosts.
+- [x] 6.1b When link search is enabled, signed-in shoppers can paste a product link from an approved host into the header search field.
 - [x] 6.2 Allow the configured `S3_PUBLIC_URL` origin in the web image policy. The browser uses the web routes and the search API stays private.
 
 ### 7. KPIs
 
-- [ ] 7.1 KPI runs on the catalog corpus. Text queries are labelled and measured on a laptop ([Search quality](#search-quality)). [Staging baseline](#staging-photo-baseline) covers text and photos. Controlled indexing load and the q4 and fp32 comparison remain open
+- [x] 7.1 Measure [catalog quality](#staging-photo-baseline), [latency during indexing](#staging-latency-during-indexing) and [q4 against fp32](#quantized-retrieval-against-the-reference). The measurements are complete. Production activation is blocked.

@@ -31,39 +31,61 @@ export class OrderRepositoryService {
     return [...new Set(productIds)].filter((id) => !availableIds.has(id));
   }
 
-  async createOrder(userId: number, createOrderDto: CreateOrderDto) {
+  // The row may not exist yet. Serialize insertion and cleanup by purchase
+  // reference, even if the activity worker dies immediately after committing.
+  private async lockReference(
+    tx: Prisma.TransactionClient,
+    referenceId: string,
+  ) {
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(
+      hashtext('projectx:order'), hashtext(${referenceId})
+    )`;
+  }
+
+  async createOrder(
+    userId: number,
+    createOrderDto: CreateOrderDto,
+    deadline?: number,
+  ) {
+    // The input holds the buyer's name and address. Keep them out of the logs.
     this.logger.verbose(
-      `createOrder(${userId}) - order: ${JSON.stringify(createOrderDto)}`,
+      `createOrder(${userId}) - reference: ${createOrderDto.referenceId}, items: ${createOrderDto.items.length}`,
     );
 
-    // Idempotency check: Return existing order if it's already created with the same referenceId
-    const existingOrder = await this.prisma.order.findUnique({
-      where: { referenceId: createOrderDto.referenceId },
-      include: {
-        items: {
-          include: {
-            product: true,
+    return this.prisma.$transaction(async (tx) => {
+      if (deadline !== undefined) {
+        await this.lockReference(tx, createOrderDto.referenceId);
+        // If cleanup won, a delayed worker cannot insert after it returned.
+        if (Date.now() >= deadline) throw new Error("Payment setup expired");
+      }
+
+      // Idempotent retries read the winner after the lock is granted.
+      const existingOrder = await tx.order.findUnique({
+        where: { referenceId: createOrderDto.referenceId },
+        include: {
+          items: {
+            include: {
+              product: true,
+            },
           },
+          payment: true,
         },
-        payment: true,
-      },
-    });
+      });
 
-    if (existingOrder) {
-      this.logger.warn(
-        `Order with referenceId ${createOrderDto.referenceId} already exists. Returning existing one.`,
-      );
-      // JSON.parse(JSON.stringify()) converts Prisma Decimal to string via toJSON()
-      return plainToInstance(
-        OrderDto,
-        JSON.parse(JSON.stringify(existingOrder)),
-        {
-          excludeExtraneousValues: true,
-        },
-      );
-    }
+      if (existingOrder) {
+        this.logger.warn(
+          `Order with referenceId ${createOrderDto.referenceId} already exists. Returning existing one.`,
+        );
+        // JSON.parse(JSON.stringify()) converts Prisma Decimal to string via toJSON()
+        return plainToInstance(
+          OrderDto,
+          JSON.parse(JSON.stringify(existingOrder)),
+          {
+            excludeExtraneousValues: true,
+          },
+        );
+      }
 
-    return await this.prisma.$transaction(async (tx) => {
       const products = await tx.product.findMany({
         where: {
           id: { in: createOrderDto.items.map((item) => item.productId) },
@@ -138,6 +160,30 @@ export class OrderRepositoryService {
       return plainToInstance(OrderDto, JSON.parse(JSON.stringify(order)), {
         excludeExtraneousValues: true,
       });
+    });
+  }
+
+  // Read payment membership after acquiring the parent lock. A concurrent
+  // attachment may have committed while this transaction waited for it.
+  async closeUnattachedOrder(
+    userId: number,
+    referenceId: string,
+    status: "Failed" | "Cancelled",
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockReference(tx, referenceId);
+      await tx.$queryRaw`SELECT id FROM "order"
+        WHERE user_id = ${userId} AND reference_id = ${referenceId} FOR UPDATE`;
+      const { count } = await tx.order.updateMany({
+        where: {
+          userId,
+          referenceId,
+          status: OrderStatus.Pending,
+          payment: null,
+        },
+        data: { status },
+      });
+      return count === 1;
     });
   }
 

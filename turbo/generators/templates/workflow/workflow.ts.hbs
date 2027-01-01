@@ -6,14 +6,8 @@ import {
   defineSignal,
   isCancellation,
   log,
-  proxyActivities,
   setHandler,
 } from "@temporalio/workflow";
-
-import type { ActivitiesService } from "../main";
-
-// Define workflow timeout (adjust as needed)
-const WORKFLOW_TIMEOUT = "10 minutes";
 
 // Define workflow state type
 interface {{pascalCase workflowName}}WorkflowState {
@@ -30,7 +24,7 @@ export const get{{pascalCase workflowName}}StateQuery = defineQuery<{{pascalCase
 // Define signals to control workflow
 export const cancel{{pascalCase workflowName}}Signal = defineSignal("cancel{{pascalCase workflowName}}");
 
-// TODO: Add your activities here
+// To add activities, import proxyActivities and your ActivitiesService type.
 // const { yourActivity } = proxyActivities<ActivitiesService>({
 //   startToCloseTimeout: "30 seconds",
 //   retry: {

@@ -1,4 +1,5 @@
 import type { OrderSummaryDto } from "@projectx/models";
+import { ShipTo } from "./ShipTo";
 
 const currency = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -13,10 +14,11 @@ export type BuyerReceipt = Pick<
   | "referenceId"
   | "items"
   | "subtotal"
+  | "shippingAddress"
   | "shippingCost"
   | "taxAmount"
   | "totalPrice"
->;
+> & { paymentStatus?: string };
 
 export function Receipt({ order }: { order: BuyerReceipt }) {
   return (
@@ -66,10 +68,26 @@ export function Receipt({ order }: { order: BuyerReceipt }) {
           </div>
         )}
         <div className="flex justify-between pt-2 font-bold text-lg">
-          <dt>Total (USD)</dt>
+          <dt>
+            {order.paymentStatus === "Refunded" ||
+            order.paymentStatus === "RefundFailed"
+              ? "Original total (USD)"
+              : "Total (USD)"}
+          </dt>
           <dd>{usd(order.totalPrice)}</dd>
         </div>
+        {order.paymentStatus === "Refunded" && (
+          <div className="flex justify-between font-semibold text-teal-800 dark:text-teal-300">
+            <dt>Refunded</dt>
+            <dd>{usd(order.totalPrice)}</dd>
+          </div>
+        )}
       </dl>
+      {order.shippingAddress && (
+        <div className="mt-5 border-gray-200 border-t pt-5 dark:border-gray-700">
+          <ShipTo address={order.shippingAddress} />
+        </div>
+      )}
     </section>
   );
 }

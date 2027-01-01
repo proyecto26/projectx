@@ -41,12 +41,12 @@ services:
     environment:
       <<: *no-auth
       POSTGRES_USER: projectx
-      POSTGRES_DB: projectx
+      POSTGRES_DB: projectx_mobile
       POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?Set a random hex database password}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "projectx", "-d", "projectx"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "projectx", "-d", "projectx_mobile"]
       interval: 5s
       timeout: 4s
       retries: 20
@@ -68,8 +68,9 @@ services:
     restart: unless-stopped
 
   auth:
+    # The mobile QA copy already has its catalog and accounts. Migrate it in place.
     <<: *app
-    command: ["sh", "-ec", "pnpm --filter @projectx/db prisma:migrate && pnpm --filter @projectx/db prisma:seed && exec node apps/auth/dist/main.js"]
+    command: ["sh", "-ec", "pnpm --filter @projectx/db prisma:migrate && exec node apps/auth/dist/main.js"]
     depends_on:
       db:
         condition: service_healthy
@@ -88,7 +89,7 @@ services:
       TRUSTED_VISITOR_PROXIES: web
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: default
-      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx_mobile
       JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
       LOGIN_CODE_SECRET: ${LOGIN_CODE_SECRET:?Set a staging-only secret}
       RESEND_API_KEY: ${RESEND_API_KEY:?Set a staging sending key}
@@ -114,7 +115,7 @@ services:
       # The gateway limits each visitor
       PRODUCT_RATE_LIMIT: "false"
       JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
-      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx_mobile
 
   order:
     <<: *app
@@ -130,7 +131,7 @@ services:
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: default
       JWT_SECRET: ${JWT_SECRET:?Set a staging-only secret}
-      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx_mobile
       ALLOWED_ORIGINS: https://${STAGING_WEB_HOST:?Set the public QA hostname without a scheme}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Set a Stripe test key}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?Set the staging webhook signing secret}
@@ -138,6 +139,7 @@ services:
 
   web:
     <<: *app
+    restart: unless-stopped
     working_dir: /app/apps/web
     command: ["node_modules/.bin/react-router-serve", "./staging.mjs"]
     depends_on: [product, order]
@@ -223,7 +225,7 @@ services:
       EMBED_TEXT_PORT: "8085"
       EMBED_THREADS_TEXT: "1"
       MODEL_CACHE_DIR: /models
-      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx_mobile
     volumes:
       - model_cache:/models:ro
     healthcheck:
@@ -261,7 +263,7 @@ services:
       TEMPORAL_NAMESPACE: default
       S3_ACCESS_KEY_ID: projectx
       S3_SECRET_ACCESS_KEY: ${STAGING_STORAGE_SECRET:?Missing storage secret}
-      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx_mobile
     volumes:
       - model_cache:/models:ro
     healthcheck:
@@ -299,7 +301,7 @@ services:
       TEMPORAL_NAMESPACE: default
       S3_ACCESS_KEY_ID: projectx
       S3_SECRET_ACCESS_KEY: ${STAGING_STORAGE_SECRET:?Missing storage secret}
-      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx
+      DATABASE_URL: postgresql://projectx:${STAGING_DB_PASSWORD:?Missing DB password}@db:5432/projectx_mobile
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:8084/health"]
       interval: 15s

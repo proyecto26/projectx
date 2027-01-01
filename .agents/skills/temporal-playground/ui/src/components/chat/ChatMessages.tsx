@@ -18,7 +18,7 @@ export function ChatMessages() {
       aria-label="Chat messages"
     >
       {messages.map((m, i) => (
-        <ChatMessage key={`${m.role}-${i}`} message={m} />
+        <ChatMessage key={`${m.type}-${i}`} message={m} />
       ))}
     </div>
   );

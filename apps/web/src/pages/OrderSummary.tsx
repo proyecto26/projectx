@@ -62,7 +62,11 @@ export default function OrderSummary({ order }: { order: BuyerReceipt }) {
           />
           <h1 className="font-bold text-3xl tracking-tight">{title}</h1>
           <p className="mt-3 max-w-sm text-gray-600 dark:text-gray-300">
-            {description}
+            {order.paymentStatus === "RefundFailed"
+              ? "Your refund failed. Contact the store with your order number to arrange another way to receive your money."
+              : order.paymentStatus === "Refunded"
+                ? "Your payment was refunded in full to the original payment method. Your bank may take a few days to show the credit."
+                : description}
           </p>
         </div>
         <div className="flex flex-wrap gap-3">

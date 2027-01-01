@@ -39,8 +39,13 @@ import {
   WorkflowIdConflictPolicy,
   WorkflowIdReusePolicy,
 } from "@temporalio/common";
+import { RefundService } from "./order/refund.service";
 
+// Temporal entry points for the order lifecycle
+
+import { orderEmailOptions } from "../order-email-options";
 import { createOrder } from "../workflows/order.workflow";
+import { deliverOrderEmail } from "../workflows/order-email.workflow";
 
 const orderServerActions = defineServerActions(orderActions, {
   cancel: signalAction(cancelWorkflowSignal),
@@ -86,6 +91,7 @@ export class AppService {
     private readonly clientService: ClientService,
     private readonly stripeService: StripeService,
     private readonly orderRepository: OrderRepositoryService,
+    private readonly refunds: RefundService,
   ) {
     const taskQueue = this.configService.get<string>("temporal.taskQueue");
     if (!taskQueue) {
@@ -262,6 +268,18 @@ export class AppService {
     return orderServerActions.handle({ handle, name: action, actionId });
   }
 
+  async notifyCancelledOrder(referenceId: string) {
+    try {
+      await this.getWorkflowClient().start(deliverOrderEmail, {
+        ...orderEmailOptions(referenceId),
+        taskQueue: this.taskQueue,
+      });
+    } catch (error) {
+      if (!(error instanceof WorkflowExecutionAlreadyStartedError))
+        this.logger.warn("Order email was not started");
+    }
+  }
+
   async cancelOrder(user: Pick<AuthUser, "id">, referenceId: string) {
     this.logger.log(`cancelOrder(${referenceId}) - cancelling order`);
     const handle = await this.getOwnedWorkflowHandle(user, referenceId);
@@ -288,6 +306,16 @@ export class AppService {
         payload,
         signature,
       );
+
+      if (
+        event.type === "refund.created" ||
+        event.type === "refund.updated" ||
+        event.type === "refund.failed" ||
+        event.type === "charge.refunded"
+      ) {
+        await this.refunds.onEvent(event);
+        return { received: true };
+      }
 
       // Extract payment intent data
       const paymentIntent = this.stripeService.handleWebhookEvent(event);
