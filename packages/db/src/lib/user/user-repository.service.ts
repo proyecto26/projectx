@@ -21,10 +21,10 @@ export class UserRepositoryService {
   }
 
   async createUser(data: CreateUserDto): Promise<UserDto> {
-    this.logger.verbose(`createUser(${data.email})`);
     const user = await this.prisma.user.create({
       data,
     });
+    this.logger.verbose(`createUser() - created user ${user.id}`);
     const userDto = plainToInstance(UserDto, user, {
       excludeExtraneousValues: true,
     });
@@ -32,10 +32,12 @@ export class UserRepositoryService {
   }
 
   async findOneByEmail(email: string): Promise<UserDto | null> {
-    this.logger.verbose(`findOneByEmail(${email})`);
     const user = await this.prisma.user.findFirst({
       where: { email },
     });
+    this.logger.verbose(
+      `findOneByEmail() - ${user ? `found user ${user.id}` : "no user"}`,
+    );
     if (!user) {
       return null;
     }
