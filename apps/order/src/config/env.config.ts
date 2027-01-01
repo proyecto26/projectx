@@ -15,6 +15,7 @@ import {
   ValidatorConstraint,
   type ValidatorConstraintInterface,
 } from "class-validator";
+import { orderEmailOrigin } from "./order-email-origin";
 
 /**
  * The catalog is a demo: orders are never made or shipped. A live Stripe key
@@ -37,6 +38,20 @@ export class TestModeStripeKey implements ValidatorConstraintInterface {
   }
 }
 
+// A wrong origin would lose the email of every order until someone fixed it.
+@ValidatorConstraint({ name: "mustBeTheStorefrontOrigin" })
+export class StorefrontOrigin implements ValidatorConstraintInterface {
+  validate(value: unknown) {
+    if (typeof value !== "string") return false;
+    const origin = value.trim();
+    return !origin || !!orderEmailOrigin(origin);
+  }
+
+  defaultMessage() {
+    return "ORDER_EMAIL_ORIGIN must be the HTTPS origin of the storefront, without a path, and match STORE_ORIGIN when that is set. Leave it empty to turn order emails off.";
+  }
+}
+
 export class EnvironmentVariables {
   @IsEnum(Environment)
   @IsDefined()
@@ -54,6 +69,10 @@ export class EnvironmentVariables {
       "ORDER_SHIPPING_USD must be a non-negative amount with up to two decimal places",
   })
   ORDER_SHIPPING_USD?: string;
+
+  @IsOptional()
+  @Validate(StorefrontOrigin)
+  ORDER_EMAIL_ORIGIN?: string;
 
   @IsString()
   @IsNotEmpty()

@@ -7,27 +7,10 @@ import {
   EmailTemplates,
   EmailValidationError,
   getEmailTemplate,
-  storeSettings,
 } from "@projectx/email";
 import { OrderStatus, PaymentStatus } from "@projectx/models/enums";
 import { ApplicationFailure } from "@temporalio/common";
-
-function storefront(value: string) {
-  if (URL.canParse(value)) {
-    const url = new URL(value);
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    if (
-      (url.protocol === "https:" || (local && url.protocol === "http:")) &&
-      (!storeSettings.origin || storeSettings.origin === url.origin) &&
-      (value === url.origin || value === `${url.origin}/`)
-    )
-      return url.origin;
-  }
-  throw ApplicationFailure.nonRetryable(
-    "Set ORDER_EMAIL_ORIGIN to the storefront origin",
-    "InvalidOrderEmailOrigin",
-  );
-}
+import { orderEmailOrigin } from "../../config/order-email-origin";
 
 // Fulfillment may have advanced between settlement and delivery. A refund
 // must never turn a paid order into a notice claiming there was no charge.
@@ -66,7 +49,12 @@ export class OrderEmailService {
   async send(referenceId: string) {
     const configured = this.config.get<string>("ORDER_EMAIL_ORIGIN")?.trim();
     if (!configured) return;
-    const origin = storefront(configured);
+    const origin = orderEmailOrigin(configured);
+    if (!origin)
+      throw ApplicationFailure.nonRetryable(
+        "Set ORDER_EMAIL_ORIGIN to the storefront origin",
+        "InvalidOrderEmailOrigin",
+      );
     const order = await this.prisma.order.findUniqueOrThrow({
       where: { referenceId },
       select: {
