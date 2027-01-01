@@ -50,6 +50,12 @@ class PaymentInfoDto {
 
   @ApiPropertyOptional()
   billingAddress?: string;
+
+  @ApiPropertyOptional()
+  repaidAt?: Date;
+
+  @ApiPropertyOptional({ description: "Email of the admin who recorded it" })
+  repaidBy?: string;
 }
 
 export class AdminOrderDetailDto {

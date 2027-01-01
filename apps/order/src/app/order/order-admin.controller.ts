@@ -20,7 +20,7 @@ import {
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
-import { JwtAuthGuard } from "@projectx/core";
+import { AuthenticatedUser, JwtAuthGuard } from "@projectx/core";
 import { OrderStatus } from "@projectx/models";
 import { AppService } from "../app.service";
 import { AdminGuard } from "./admin.guard";
@@ -133,6 +133,16 @@ export class OrderAdminController {
   @ApiOperation({ summary: "Reconcile a previously requested refund" })
   async checkRefund(@Param("id", ParseIntPipe) id: number) {
     return this.refunds.request(id, "resume");
+  }
+
+  @Post(":id/refund/repaid")
+  @HttpCode(200)
+  @ApiOperation({ summary: "Record a repayment made after a failed refund" })
+  async recordRepayment(
+    @Param("id", ParseIntPipe) id: number,
+    @AuthenticatedUser("id") adminId: number,
+  ) {
+    return this.refunds.recordRepayment(id, adminId);
   }
 
   @Post(":id/cancel")

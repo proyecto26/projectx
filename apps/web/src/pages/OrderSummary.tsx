@@ -66,7 +66,9 @@ export default function OrderSummary({ order }: { order: BuyerReceipt }) {
               ? "Your refund failed. Contact the store with your order number to arrange another way to receive your money."
               : order.paymentStatus === "Refunded"
                 ? "Your payment was refunded in full to the original payment method. Your bank may take a few days to show the credit."
-                : description}
+                : order.paymentStatus === "Repaid"
+                  ? "The store repaid you after your refund failed. If you haven’t received the money, contact the store with your order number."
+                  : description}
           </p>
         </div>
         <div className="flex flex-wrap gap-3">

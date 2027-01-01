@@ -62,6 +62,9 @@ export async function adminOrders(request: Request) {
           `${id}/refund${intent === "checkRefund" ? "/check" : ""}`,
         )
       ).data,
+    recordRepayment: async (id: number) => {
+      await client.post(`${id}/refund/repaid`);
+    },
     cancel: async (id: number) => {
       await client.post(`${id}/cancel`);
     },

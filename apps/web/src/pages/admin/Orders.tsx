@@ -104,6 +104,41 @@ function OrderDetail({
                 Verify the refund in Stripe and contact the customer to arrange
                 repayment. Keep this order cancelled.
               </p>
+              <Form method="post" preventScrollReset>
+                <input type="hidden" name="csrf" value={csrf} />
+                <input type="hidden" name="order" value={detail.id} />
+                <details>
+                  <summary className="min-h-11 cursor-pointer py-3 font-medium">
+                    Record repayment
+                  </summary>
+                  <p className="mb-3 text-sm">
+                    Confirm that you already repaid{" "}
+                    <strong>{money(detail.totalPrice)}</strong> to the customer.
+                    Their receipt will say so. This sends no money and can’t be
+                    undone.
+                  </p>
+                  <button
+                    type="submit"
+                    className="btn btn-primary min-h-11 w-full sm:w-auto"
+                    disabled={busy}
+                    name="intent"
+                    value="repaid"
+                  >
+                    {busy ? "Saving…" : "Confirm repayment"}
+                  </button>
+                </details>
+              </Form>
+            </div>
+          ) : detail.payment?.status === "Repaid" ? (
+            <div className="rounded-box border border-base-300 p-3">
+              <p className="font-semibold">Customer repaid</p>
+              <p>
+                The refund failed and the store repaid{" "}
+                {money(detail.totalPrice)}. Recorded
+                {detail.payment.repaidAt &&
+                  ` on ${detail.payment.repaidAt.slice(0, 10)}`}
+                {detail.payment.repaidBy && ` by ${detail.payment.repaidBy}`}.
+              </p>
             </div>
           ) : (
             <p>Payment · {detail.payment?.status ?? "Unavailable"}</p>

@@ -21,6 +21,8 @@ export type BuyerReceipt = Pick<
 > & { paymentStatus?: string };
 
 export function Receipt({ order }: { order: BuyerReceipt }) {
+  const returned =
+    order.paymentStatus === "Refunded" || order.paymentStatus === "Repaid";
   return (
     <section
       aria-label="Order details"
@@ -69,16 +71,15 @@ export function Receipt({ order }: { order: BuyerReceipt }) {
         )}
         <div className="flex justify-between pt-2 font-bold text-lg">
           <dt>
-            {order.paymentStatus === "Refunded" ||
-            order.paymentStatus === "RefundFailed"
+            {returned || order.paymentStatus === "RefundFailed"
               ? "Original total (USD)"
               : "Total (USD)"}
           </dt>
           <dd>{usd(order.totalPrice)}</dd>
         </div>
-        {order.paymentStatus === "Refunded" && (
+        {returned && (
           <div className="flex justify-between font-semibold text-teal-800 dark:text-teal-300">
-            <dt>Refunded</dt>
+            <dt>{order.paymentStatus}</dt>
             <dd>{usd(order.totalPrice)}</dd>
           </div>
         )}

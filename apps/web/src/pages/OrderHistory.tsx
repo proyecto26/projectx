@@ -40,9 +40,10 @@ export function OrderHistory({ orders, next }: BuyerHistory) {
                     Refund failed
                   </span>
                 )}
-                {order.paymentStatus === "Refunded" && (
+                {(order.paymentStatus === "Refunded" ||
+                  order.paymentStatus === "Repaid") && (
                   <span className="block text-sm text-teal-800 dark:text-teal-300">
-                    Refunded
+                    {order.paymentStatus}
                   </span>
                 )}
               </span>

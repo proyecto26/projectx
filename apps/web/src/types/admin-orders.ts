@@ -83,6 +83,8 @@ export interface AdminOrderDetailDto {
     transactionId?: string;
     paymentMethod?: string;
     billingAddress?: string;
+    repaidAt?: string;
+    repaidBy?: string;
   };
 }
 

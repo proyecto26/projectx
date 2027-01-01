@@ -184,4 +184,25 @@ describe("OrderAdminController", () => {
     expect(app.cancelOrder).toHaveBeenCalledWith({ id: 8 }, "ref-1");
     expect(result.message).toEqual("Cancellation requested");
   });
+
+  it("records a repayment as the signed-in administrator", async () => {
+    const { default: request } = await import("supertest");
+    module.get(PrismaService).userRole.findFirst = jest
+      .fn()
+      .mockResolvedValue({ userId: 1 });
+    const refunds = module.get(RefundService);
+    const record = jest
+      .spyOn(refunds, "recordRepayment")
+      .mockResolvedValue({ status: "Repaid" });
+    const server = module.createNestApplication();
+    await server.init();
+    try {
+      await request(server.getHttpServer())
+        .post("/orders/admin/8/refund/repaid")
+        .expect(200, { status: "Repaid" });
+      expect(record).toHaveBeenCalledWith(8, 1);
+    } finally {
+      await server.close();
+    }
+  });
 });

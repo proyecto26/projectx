@@ -31,6 +31,7 @@ test("confirm a full refund and reopen both receipts", async (t) => {
   let calls = 0;
   let returned = false;
   let partial = true;
+  let repaid = 0;
   const api = await listen(t, (req, res) => {
     const { pathname } = new URL(req.url, "http://localhost");
     if (pathname === "/auth/user") return json(res, user);
@@ -51,12 +52,24 @@ test("confirm a full refund and reopen both receipts", async (t) => {
           {
             id: 8,
             status: "Cancelled",
-            paymentStatus: returned ? "RefundFailed" : "Refunded",
+            paymentStatus: repaid
+              ? "Repaid"
+              : returned
+                ? "RefundFailed"
+                : "Refunded",
             totalPrice: 32,
             createdAt: "2026-12-29T12:00:00Z",
           },
         ],
       });
+    if (
+      pathname === `${admin}/8/refund/repaid` &&
+      req.method === "POST" &&
+      returned
+    ) {
+      repaid++;
+      return json(res, { status: "Repaid" });
+    }
     if (
       pathname === `${admin}/8/refund${calls === 2 ? "/check" : ""}` &&
       req.method === "POST"
@@ -77,11 +90,17 @@ test("confirm a full refund and reopen both receipts", async (t) => {
           provider: "Stripe",
           transactionId: "pi_mock",
           amount: 32,
-          status: returned
-            ? "RefundFailed"
-            : calls === 3
-              ? "Refunded"
-              : "Completed",
+          status: repaid
+            ? "Repaid"
+            : returned
+              ? "RefundFailed"
+              : calls === 3
+                ? "Refunded"
+                : "Completed",
+          ...(repaid && {
+            repaidAt: "2026-12-31T12:00:00Z",
+            repaidBy: "admin@example.test",
+          }),
         },
         items: [
           {
@@ -107,6 +126,7 @@ test("confirm a full refund and reopen both receipts", async (t) => {
     calls = 0;
     returned = false;
     partial = true;
+    repaid = 0;
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     page.setDefaultTimeout(6000);
     await page.route(
@@ -206,6 +226,36 @@ test("confirm a full refund and reopen both receipts", async (t) => {
     assert.equal(await page.locator("button[value=Shipped]").count(), 0);
     assert.equal(calls, 3);
     await check("admin-failed");
+    await page.getByText("Record repayment", { exact: true }).click();
+    const record = page.getByRole("button", { name: "Confirm repayment" });
+    await record.waitFor();
+    await check("repaid-confirm");
+    assert.equal(repaid, 0);
+    await record.click();
+    await page.getByText("Customer repaid", { exact: true }).waitFor();
+    await page
+      .getByText(/Recorded on 2026-12-31 by admin@example\.test\./)
+      .waitFor();
+    assert.equal(repaid, 1);
+    assert.equal(await record.count(), 0);
+    assert.equal(
+      await page.getByText("Refund failed", { exact: true }).count(),
+      0,
+    );
+    await check("admin-repaid");
+    await page.goto(`${origin}/order/8/summary`, { waitUntil: "networkidle" });
+    await page.getByText(/The store repaid you/).waitFor();
+    await page.getByText("Repaid", { exact: true }).waitFor();
+    assert.equal(await page.getByText(/Your refund failed/).count(), 0);
+    assert.ok(!(await page.content()).includes("admin@example.test"));
+    await check("buyer-repaid");
+    await page.goto(`${origin}/orders`, { waitUntil: "networkidle" });
+    await page.getByText("Repaid", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByText("Refund failed", { exact: true }).count(),
+      0,
+    );
+    await check("history-repaid");
     await page.close();
   }
 });
