@@ -21,7 +21,7 @@ const isActive = ({ status }: StripeRefund) =>
   status !== "failed" && status !== "canceled";
 
 /** Adds up what Stripe returned, in one refund or in several parts. */
-function coverage(refunds: StripeRefund[], intent: string, amount: number) {
+function summarize(refunds: StripeRefund[], intent: string, amount: number) {
   const active = refunds.filter(
     (refund) =>
       isActive(refund) &&
@@ -29,10 +29,11 @@ function coverage(refunds: StripeRefund[], intent: string, amount: number) {
       intentId(refund.payment_intent) === intent,
   );
   const returned = active.reduce((total, refund) => total + refund.amount, 0);
-  if (returned !== amount) return returned ? "partial" : "none";
-  return active.every((refund) => refund.status === "succeeded")
-    ? "full"
-    : "pending";
+  return {
+    returned,
+    covered: returned === amount,
+    pending: active.some((refund) => refund.status !== "succeeded"),
+  };
 }
 
 @Injectable()
@@ -200,15 +201,18 @@ export class RefundService {
         !payment.amount.equals(order.totalPrice)
       )
         throw new Error("Refund does not match payment");
-      const covered = coverage(refunds, intent, cents(payment.amount));
-      const complete = covered === "full" || covered === "pending";
-      // The order keeps the newest refund that completed the payment. A list
-      // without it is older than the order and can't say that a part failed.
+      const { returned, covered, pending } = summarize(
+        refunds,
+        intent,
+        cents(payment.amount),
+      );
+      // The order keeps the newest refund that held or cancelled it. A list
+      // without that refund is older and can't say that a part failed.
       const known = refunds.some((refund) => refund.id === order.refundId);
       if (order.status === "Cancelled" && payment.status === "Refunded") {
         // The bank can return a previously successful refund. Keep its ID
         // and the cancellation so retries cannot ship or initiate a new payout.
-        if (!complete && known) {
+        if (!covered && known) {
           await tx.order.update({
             where: { id },
             data: { payment: { update: { status: "RefundFailed" } } },
@@ -230,11 +234,18 @@ export class RefundService {
         return "Refunded";
       }
       // Ask Stripe to redeliver if the payment workflow is still settling.
-      if (complete && order.status === "Pending")
+      if ((covered || pending) && order.status === "Pending")
         throw new Error("Payment not settled");
       if (order.status !== "Confirmed" || payment.status !== "Completed")
         return "Failed";
-      if (!complete) {
+      const refundId = refunds.find(isActive)?.id;
+      // Hold the shipment until Stripe settles every part, even if they don't
+      // add up to the payment yet.
+      if (pending) {
+        await tx.order.update({ where: { id }, data: { refundId } });
+        return "Pending";
+      }
+      if (!covered) {
         const failed = refunds.some(
           (refund) =>
             !isActive(refund) &&
@@ -248,12 +259,7 @@ export class RefundService {
             data: { refundRequestId: null, refundId: null },
           });
         else if (order.refundId) return "Pending";
-        return covered === "partial" ? "Partial" : "Failed";
-      }
-      const refundId = refunds.find(isActive)?.id;
-      if (covered === "pending") {
-        await tx.order.update({ where: { id }, data: { refundId } });
-        return "Pending";
+        return returned ? "Partial" : "Failed";
       }
       await tx.order.update({
         where: { id },
