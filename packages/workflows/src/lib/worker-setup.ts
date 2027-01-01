@@ -2,6 +2,7 @@ import type { ConfigService } from "@nestjs/config";
 import {
   bundleWorkflowCode,
   NativeConnection,
+  type NativeConnectionOptions,
   type WorkerOptions,
 } from "@temporalio/worker";
 
@@ -21,14 +22,30 @@ export async function resolveWorkflowBundle(
   return bundleWorkflowCode({ ...bundlerOptions, workflowsPath });
 }
 
+/** The server to reach, the same for the worker and the client. */
+export function resolveConnectionOptions(
+  config: ConfigService,
+  { connectionOptions }: Pick<CreateWorkerOptions, "connectionOptions">,
+): NativeConnectionOptions {
+  return {
+    ...connectionOptions,
+    address: connectionOptions?.address ?? config.get<string>("temporal.host"),
+  };
+}
+
+export function resolveNamespace(
+  config: ConfigService,
+  { namespace }: Pick<CreateWorkerOptions, "namespace">,
+) {
+  return namespace ?? config.get<string>("temporal.namespace");
+}
+
 /** Opens the connection a worker uses. The caller owns and closes it. */
 export function connectWorker(
   config: ConfigService,
   options: CreateWorkerOptions,
 ): Promise<NativeConnection> {
-  return NativeConnection.connect(
-    options.connectionOptions ?? { address: config.get("temporal.host") },
-  );
+  return NativeConnection.connect(resolveConnectionOptions(config, options));
 }
 
 export function resolveWorkerTarget(
@@ -36,7 +53,7 @@ export function resolveWorkerTarget(
   options: CreateWorkerOptions,
 ) {
   return {
-    namespace: options.namespace ?? config.get<string>("temporal.namespace"),
+    namespace: resolveNamespace(config, options),
     taskQueue:
       options.taskQueue ?? (config.get("temporal.taskQueue") as string),
   };

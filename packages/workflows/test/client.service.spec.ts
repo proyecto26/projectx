@@ -3,13 +3,13 @@ import { ConfigService } from "@nestjs/config";
 import { Connection } from "@temporalio/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ClientService, type StartupOptions } from "../src";
+import { ClientService, type ClientServiceOptions } from "../src";
 
 vi.mock("@temporalio/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@temporalio/client")>();
   class FakeClient {
     readonly connection: unknown;
-    constructor(options: { connection: unknown }) {
+    constructor(readonly options: { connection: unknown }) {
       this.connection = options.connection;
     }
   }
@@ -22,7 +22,7 @@ vi.mock("@temporalio/client", async (importOriginal) => {
 
 const connect = vi.mocked(Connection.connect);
 
-function createService(options?: StartupOptions) {
+function createService(options?: ClientServiceOptions) {
   const config = new ConfigService({
     temporal: { host: "localhost:7233", namespace: "default" },
   });
@@ -72,6 +72,58 @@ describe("ClientService", () => {
     expect(closed).toBe(true);
     expect(service.getStatus()).toBe("stopped");
     expect(exit).not.toHaveBeenCalled();
+  });
+
+  describe("connection", () => {
+    beforeEach(() => {
+      connect.mockResolvedValue({
+        close: async () => undefined,
+      } as unknown as Connection);
+    });
+
+    it("comes from the configuration by default, without TLS", async () => {
+      const service = createService();
+      await service.onModuleInit();
+      await service.ready();
+      expect(connect).toHaveBeenCalledWith({
+        address: "localhost:7233",
+        connectTimeout: 10000,
+      });
+      expect(service.client?.options.namespace).toBe("default");
+    });
+
+    it("is the one of the worker, with its namespace", async () => {
+      const connectionOptions = {
+        address: "cloud.example.test:7233",
+        tls: true,
+        apiKey: "key",
+        metadata: { "x-team": "orders" },
+      };
+      const service = createService({
+        namespace: "orders.a1b2c",
+        // The client has no equivalent of the proxy of the worker
+        connectionOptions: {
+          ...connectionOptions,
+          proxy: { type: "http-connect", targetHost: "proxy.example.test:80" },
+        },
+      });
+      await service.onModuleInit();
+      await service.ready();
+      expect(connect).toHaveBeenCalledWith({
+        ...connectionOptions,
+        connectTimeout: 10000,
+      });
+      expect(service.client?.options.namespace).toBe("orders.a1b2c");
+    });
+
+    it("keeps the configured address when only TLS is set", async () => {
+      const service = createService({ connectionOptions: { tls: true } });
+      await service.onModuleInit();
+      await service.ready();
+      expect(connect).toHaveBeenCalledWith(
+        expect.objectContaining({ address: "localhost:7233", tls: true }),
+      );
+    });
   });
 
   it("works without module options", async () => {

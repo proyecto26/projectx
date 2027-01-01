@@ -130,13 +130,34 @@ expect(code).not.toContain("@nestjs");
 | `workflowsPath` | | Workflows to bundle when the worker starts |
 | `workflowBundle` | | Bundle built ahead of time. Replaces `workflowsPath` |
 | `bundlerOptions` | | Options for `bundleWorkflowCode`, such as `ignoreModules` or `webpackConfigHook` |
-| `connectionOptions` | `{ address: temporal.host }` | Options for `NativeConnection.connect`, such as TLS |
-| `namespace` | `temporal.namespace` | Temporal namespace |
+| `connectionOptions` | `{ address: temporal.host }` | How the worker and `ClientService` reach Temporal, such as TLS or an API key |
+| `namespace` | `temporal.namespace` | Temporal namespace of the worker and `ClientService` |
 | `taskQueue` | `temporal.taskQueue` | Task queue of the worker |
 | `exitOnStartupFailure` | `true` | Call `process.exit(1)` after logging when the worker or the client can't start, or when the running worker stops with an error |
 | `startupRetry` | Worker: `{ attempts: 5, delayMs: 10000 }`, client: `{ attempts: 10, delayMs: 5000 }` | How many times to try to start, and how long to wait in between |
 
 Either `workflowsPath` or `workflowBundle` is required. The defaults are read with `ConfigService`, and `ClientService` reads `temporal.host` and `temporal.namespace` the same way. The worker's log level comes from `app.logLevel`. `exitOnStartupFailure` and `startupRetry` apply to both the worker and `ClientService`.
+
+### Temporal Cloud and TLS
+
+The worker and `ClientService` share the connection, so you set it once:
+
+```ts
+useFactory: (activitiesService: ActivitiesService) => ({
+  activitiesService,
+  workflowsPath: path.join(__dirname, "../workflows"),
+  namespace: "my-namespace.a1b2c",
+  connectionOptions: {
+    address: "us-east-1.aws.api.temporal.io:7233",
+    tls: true,
+    apiKey: process.env.TEMPORAL_API_KEY,
+  },
+}),
+```
+
+For mTLS, set `tls: { clientCertPair: { crt, key } }` and leave `apiKey` out. An `address` you don't set comes from `temporal.host`.
+
+`ClientService` uses `address`, `tls`, `apiKey` and `metadata`. The other options, such as `proxy`, are options of `NativeConnection.connect` and only apply to the worker.
 
 ### Startup and shutdown
 

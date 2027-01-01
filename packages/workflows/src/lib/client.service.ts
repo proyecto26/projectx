@@ -12,6 +12,13 @@ import { Client, Connection } from "@temporalio/client";
 import { WORKER_OPTIONS_TOKEN } from "./constants";
 import type { ServiceStatus, StartupOptions } from "./lifecycle";
 import { Deferred, delay, errorMessage, logFatal, resolveRetry } from "./utils";
+import type { CreateWorkerOptions } from "./worker";
+import { resolveConnectionOptions, resolveNamespace } from "./worker-setup";
+
+/** What the client shares with the worker of the module. */
+export interface ClientServiceOptions
+  extends StartupOptions,
+    Pick<CreateWorkerOptions, "connectionOptions" | "namespace"> {}
 
 const DEFAULT_RETRY = { attempts: 10, delayMs: 5000 };
 
@@ -29,7 +36,7 @@ export class ClientService implements OnModuleInit, OnModuleDestroy {
     @Inject(ConfigService) private readonly configService: ConfigService,
     @Optional()
     @Inject(WORKER_OPTIONS_TOKEN)
-    private readonly options: StartupOptions = {},
+    private readonly options: ClientServiceOptions = {},
   ) {}
 
   /**
@@ -97,12 +104,16 @@ export class ClientService implements OnModuleInit, OnModuleDestroy {
       if (signal.aborted) return;
       try {
         this.logger.debug(`🚀 Attempt ${attempt} to start Temporal client...`);
-        const temporalHost = this.configService.get<string>("temporal.host");
-        const temporalNamespace =
-          this.configService.get<string>("temporal.namespace");
-
+        // The worker's other options only exist for its native connection
+        const { address, tls, apiKey, metadata } = resolveConnectionOptions(
+          this.configService,
+          this.options,
+        );
         const connection = await Connection.connect({
-          address: temporalHost,
+          address,
+          tls,
+          apiKey,
+          metadata,
           connectTimeout: 10000,
         });
         this.connection = connection;
@@ -110,7 +121,7 @@ export class ClientService implements OnModuleInit, OnModuleDestroy {
 
         this.client = new Client({
           connection,
-          namespace: temporalNamespace,
+          namespace: resolveNamespace(this.configService, this.options),
         });
         this.status = "running";
         this.readiness.resolve();
