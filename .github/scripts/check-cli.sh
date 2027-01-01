@@ -22,6 +22,7 @@ grep -Fq -- '--filter=parcels^...' docker-compose.yml
 grep -Fq -- '--filter=dispatch^...' docker-compose.yml
 grep -Fq 'shutdownTimeoutMs' apps/parcels/src/main.ts
 grep -Fq 'shutdownTimeoutMs' apps/dispatch/src/main.ts
+grep -Fq 'worker: WorkerService' apps/dispatch/src/main.ts
 pnpm install --no-frozen-lockfile
 pnpm turbo run build lint test --filter=parcels --filter=dispatch
 
