@@ -73,6 +73,14 @@ test("store navigation, support and email links resolve and reflect account acce
     return links;
   }
 
+  const installed = await fetch(`${origin}/manifest.webmanifest`);
+  assert.match(
+    installed.headers.get("content-type"),
+    /^application\/manifest\+json/,
+  );
+  const { name, short_name } = await installed.json();
+  assert.deepEqual([name, short_name], Array(2).fill(settings.STORE_NAME));
+
   const missing = await page.goto(`${origin}/missing`);
   assert.equal(missing.status(), 404);
   assert.equal(await page.locator('a[href="/admin"]').count(), 0);

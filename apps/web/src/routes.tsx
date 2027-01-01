@@ -10,6 +10,7 @@ export default [
   route("admin-access", "./routes/admin-access.ts"),
   route("catalog-page", "./routes/catalog-page.ts"),
   route("catalog-search", "./routes/catalog-search.ts"),
+  route("manifest.webmanifest", "./routes/manifest.ts"),
   route("photo-search", "./routes/photo-search.ts"),
   layout("./routes/layouts/auth-layout.tsx", [
     route("login", "./routes/login.tsx"),
