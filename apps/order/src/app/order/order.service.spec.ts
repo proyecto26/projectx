@@ -171,7 +171,13 @@ describe("OrderService", () => {
       service.updateOrderStatus(1, OrderStatus.Shipped),
     ).rejects.toThrow("not eligible");
     expect(write).toHaveBeenCalledWith({
-      where: { id: 1, status: "Confirmed", payment: { status: "Completed" } },
+      where: {
+        id: 1,
+        status: "Confirmed",
+        refundRequestId: null,
+        refundId: null,
+        payment: { status: "Completed" },
+      },
       data: { status: "Shipped" },
     });
   });

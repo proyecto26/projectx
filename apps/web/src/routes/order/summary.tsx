@@ -33,7 +33,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     },
   );
   if (!order) throw new Response("Order unavailable", { status: 404 });
-  // Keep billing and payment details on the server.
+  // Keep billing and payment details on the server, except for the refund outcome.
   const {
     id,
     status,
@@ -47,6 +47,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   } = order;
   return {
     order: {
+      paymentStatus: order.payment?.status,
       id,
       status,
       referenceId,

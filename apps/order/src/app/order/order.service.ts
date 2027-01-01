@@ -211,6 +211,13 @@ export class OrderService {
           where: { id: orderId },
           select: { status: true, payment: { select: { status: true } } },
         });
+        if (
+          status === OrderStatus.Confirmed &&
+          current?.status === OrderStatus.Cancelled &&
+          (current.payment?.status === PaymentStatus.Refunded ||
+            current.payment?.status === PaymentStatus.RefundFailed)
+        )
+          return;
         const fulfilled =
           status === OrderStatus.Confirmed &&
           (current?.status === OrderStatus.Shipped ||
@@ -220,7 +227,8 @@ export class OrderService {
         }
         if (
           current.payment?.status === paymentStatus ||
-          current.payment?.status === PaymentStatus.Refunded
+          current.payment?.status === PaymentStatus.Refunded ||
+          current.payment?.status === PaymentStatus.RefundFailed
         )
           return;
       }
@@ -240,12 +248,20 @@ export class OrderService {
       where: { userId, ...(before ? { id: { lt: before } } : {}) },
       orderBy: { id: "desc" },
       take: 21,
-      select: { id: true, status: true, totalPrice: true, createdAt: true },
+      select: {
+        id: true,
+        status: true,
+        totalPrice: true,
+        createdAt: true,
+        payment: { select: { status: true } },
+      },
     });
     return {
-      orders: rows
-        .slice(0, 20)
-        .map((row) => ({ ...row, totalPrice: Number(row.totalPrice) })),
+      orders: rows.slice(0, 20).map(({ payment, ...row }) => ({
+        ...row,
+        totalPrice: Number(row.totalPrice),
+        paymentStatus: payment?.status,
+      })),
       next: rows.length > 20 ? rows[19]?.id : undefined,
     };
   }
@@ -275,7 +291,11 @@ export class OrderService {
     let taxes = Number(order.taxAmount || 0);
 
     const payment = order.payment;
-    if (payment?.transactionId) {
+    if (
+      payment?.transactionId &&
+      payment.status !== PaymentStatus.Refunded &&
+      payment.status !== PaymentStatus.RefundFailed
+    ) {
       try {
         const paymentIntent = await this.stripeService.getPaymentIntent(
           payment.transactionId,
@@ -569,6 +589,9 @@ export class OrderService {
     return {
       id: order.id,
       referenceId: order.referenceId,
+      refundPending:
+        order.status === OrderStatus.Confirmed &&
+        !!(order.refundRequestId || order.refundId),
       status: order.status as OrderStatus,
       totalPrice: Number(order.totalPrice),
       subtotal,
@@ -601,6 +624,8 @@ export class OrderService {
       where: {
         id,
         status: previous,
+        refundRequestId: null,
+        refundId: null,
         payment: { status: PaymentStatus.Completed },
       },
       data: { status },

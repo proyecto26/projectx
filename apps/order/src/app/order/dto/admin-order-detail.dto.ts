@@ -53,6 +53,9 @@ class PaymentInfoDto {
 }
 
 export class AdminOrderDetailDto {
+  @ApiPropertyOptional()
+  refundPending?: boolean;
+
   @ApiProperty()
   id!: number;
 

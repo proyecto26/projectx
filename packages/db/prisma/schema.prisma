@@ -123,6 +123,10 @@ model Order {
   shippingCost    Decimal     @default(0) @map("shipping_cost") @db.Decimal(10, 2)
   status          OrderStatus
   shippingAddress String?     @map("shipping_address") @db.Text
+  /// A request reserves the order before Stripe is called. The provider ID
+  /// also tracks refunds started directly in the Stripe dashboard.
+  refundRequestId String?     @map("refund_request_id") @db.Uuid
+  refundId        String?     @map("refund_id") @db.VarChar(100)
   createdAt       DateTime    @default(now()) @map("created_at")
   updatedAt       DateTime    @updatedAt @map("updated_at")
 
@@ -165,6 +169,7 @@ model Payment {
   order Order @relation("OrderPayment", fields: [orderId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_payment_order_id")
 
   @@index([orderId], map: "ix_payment_order_id")
+  @@index([provider, transactionId], map: "ix_payment_provider_transaction")
   @@map("payment")
 }
 
@@ -195,6 +200,7 @@ enum PaymentStatus {
   Completed
   Failed
   Refunded
+  RefundFailed
 }
 
 // VISUAL SEARCH (docs/ai/search/VISUAL_SEARCH.md)

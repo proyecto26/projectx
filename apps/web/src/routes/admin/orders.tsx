@@ -1,4 +1,4 @@
-import { data } from "react-router";
+import { data, type ShouldRevalidateFunctionArgs } from "react-router";
 import { z } from "zod";
 import { storeMeta } from "@/config/store";
 import { csrf } from "@/cookies/session.server";
@@ -31,7 +31,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
 
 const mutation = z.object({
   order: id,
-  intent: z.enum(["Shipped", "Delivered", "cancel"]),
+  intent: z.enum(["Shipped", "Delivered", "cancel", "refund", "checkRefund"]),
 });
 
 export async function action({ request }: Route.ActionArgs) {
@@ -50,6 +50,16 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ error: "Invalid order or action." }, { status: 400 });
   const { order, intent } = parsed.data;
   try {
+    if (intent === "refund" || intent === "checkRefund") {
+      const result = await api.refund(order, intent);
+      return {
+        order,
+        message:
+          result.status === "Refunded"
+            ? "Full payment refunded."
+            : "Refund pending. Shipping is on hold.",
+      };
+    }
     if (intent === "cancel") await api.cancel(order);
     else await api.update(order, intent);
     return {
@@ -60,7 +70,22 @@ export async function action({ request }: Route.ActionArgs) {
           : "Order saved.",
     };
   } catch (error) {
-    if (!(error instanceof Response) || error.status !== 400) throw error;
+    if (!(error instanceof Response)) throw error;
+    if (
+      (intent === "refund" || intent === "checkRefund") &&
+      (error.status === 400 || error.status === 502)
+    ) {
+      return data(
+        {
+          error:
+            error.status === 400
+              ? "Refund unavailable. Review the order and payment status before trying again."
+              : "We couldn’t confirm the refund. Check the refund status before shipping.",
+        },
+        { status: error.status },
+      );
+    }
+    if (error.status !== 400) throw error;
     return data(
       {
         error:
@@ -70,6 +95,17 @@ export async function action({ request }: Route.ActionArgs) {
     );
   }
 }
+// A failed or uncertain refund response may still change the shipping hold.
+export function shouldRevalidate({
+  formData,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  const intent = formData?.get("intent");
+  return (
+    intent === "refund" || intent === "checkRefund" || defaultShouldRevalidate
+  );
+}
+
 export default function Orders({
   loaderData,
   actionData,

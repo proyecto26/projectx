@@ -19,6 +19,7 @@ export enum PaymentStatus {
   Completed = "Completed",
   Failed = "Failed",
   Refunded = "Refunded",
+  RefundFailed = "RefundFailed",
 }
 
 /**

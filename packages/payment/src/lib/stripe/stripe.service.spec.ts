@@ -97,3 +97,20 @@ describe("StripeService.describePaymentFailure", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+it("sends the full captured amount and the same idempotency key on retry", async () => {
+  const service = Object.create(StripeService.prototype) as StripeService;
+  const create = vi.fn();
+  Object.assign(service, { stripe: { refunds: { create } } });
+  await service.refundPaymentIntent("pi_test", 3245, "request");
+  await service.refundPaymentIntent("pi_test", 3245, "request");
+  expect(create.mock.calls[0]).toEqual([
+    {
+      payment_intent: "pi_test",
+      amount: 3245,
+      metadata: { refundRequestId: "request" },
+    },
+    { idempotencyKey: "refund:request", timeout: 4000, maxNetworkRetries: 0 },
+  ]);
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+});
