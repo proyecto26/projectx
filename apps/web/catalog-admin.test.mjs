@@ -71,6 +71,21 @@ test("manage products from the dashboard", async (t) => {
       await page.reload();
       await expect(page.getByText("$15.99")).toHaveCount(1);
       assert.equal(current.status, "Available");
+
+      const filtered = `${root}/admin/products?search=Ceramic&status=Available&page=2`;
+      await page.goto(filtered);
+      const edit = page.getByRole("link", { name: "Edit Ceramic planter" });
+      for (const name of ["Cancel", "All products"]) {
+        await edit.click();
+        await page.getByRole("link", { name }).click();
+        await page.waitForURL(filtered);
+      }
+      await edit.click();
+      await page.getByLabel("Price (USD)").fill("16.50");
+      await save.click();
+      await page.waitForURL(`${filtered}&saved=7`);
+      await expect(page.getByLabel("Filter catalog")).toHaveValue("Ceramic");
+      await expect(page.getByText("$16.50")).toHaveCount(1);
       assert.equal(
         await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth,

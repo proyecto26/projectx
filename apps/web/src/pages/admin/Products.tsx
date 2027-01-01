@@ -2,6 +2,7 @@ import type { ProductDto } from "@projectx/models";
 import { Form, Link, useNavigation } from "react-router";
 import { useAuthenticityToken } from "remix-utils/csrf/react";
 import type { Route } from "../../routes/admin/+types/products";
+import { type ProductFilters, productsUrl } from "./productsUrl";
 
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -28,8 +29,8 @@ export function ProductList({
   limit,
   saved,
 }: ListProps) {
-  const url = (next: number) =>
-    `?${new URLSearchParams({ search, status, page: String(next) })}`;
+  const filters = { search, status, page };
+  const url = (next: number) => productsUrl({ ...filters, page: next });
   return (
     <section className="mx-auto max-w-6xl space-y-5">
       <Link className="link inline-flex min-h-11 items-center" to="/admin">
@@ -42,14 +43,17 @@ export function ProductList({
             {total} {total === 1 ? "product" : "products"}
           </p>
         </div>
-        <Link className="btn btn-primary min-h-11 rounded-xl" to="?edit=new">
+        <Link
+          className="btn btn-primary min-h-11 rounded-xl"
+          to={productsUrl(filters, { edit: "new" })}
+        >
           Add product
         </Link>
       </div>
       {saved && (
         <output className="alert alert-success">
           Product saved.{" "}
-          <Link className="link" to={`?edit=${saved}`}>
+          <Link className="link" to={productsUrl(filters, { edit: saved })}>
             View product
           </Link>
         </output>
@@ -112,7 +116,7 @@ export function ProductList({
             <Link
               className="btn col-span-full min-h-11 md:col-span-1"
               aria-label={`Edit ${p.name}`}
-              to={`?edit=${p.id}`}
+              to={productsUrl(filters, { edit: p.id })}
             >
               Edit
             </Link>
@@ -150,9 +154,11 @@ export function ProductList({
 
 export function ProductEditor({
   product,
+  filters,
   error,
 }: {
   product: ProductDto | null;
+  filters: ProductFilters;
   error?: string;
 }) {
   const csrf = useAuthenticityToken();
@@ -161,7 +167,7 @@ export function ProductEditor({
     <section className="mx-auto max-w-2xl space-y-5">
       <Link
         className="link inline-flex min-h-11 items-center"
-        to="/admin/products"
+        to={productsUrl(filters)}
       >
         All products
       </Link>
@@ -258,7 +264,7 @@ export function ProductEditor({
         <div className="flex flex-wrap justify-end gap-3 border-base-300 border-t pt-4">
           <Link
             className="btn btn-ghost min-h-11 rounded-xl"
-            to="/admin/products"
+            to={productsUrl(filters)}
           >
             Cancel
           </Link>
