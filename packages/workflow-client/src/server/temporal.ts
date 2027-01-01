@@ -93,8 +93,10 @@ export async function* queryPollingEvents<TState>({
 /**
  * Events of a workflow using `@temporalio/workflow-streams`. It ends with a
  * `finish` event holding the final state, because an item published right before
- * a workflow closes can be missed by a subscriber. A running workflow that
- * doesn't publish to a stream is followed by querying it instead.
+ * a workflow closes can be missed by a subscriber. If the subscription ends while
+ * the workflow is running, it ends without that event, so the client reconnects.
+ * A running workflow that doesn't publish to a stream is followed by querying it
+ * instead.
  */
 export async function* workflowStreamEvents<TState>({
   client,
@@ -161,5 +163,9 @@ export async function* workflowStreamEvents<TState>({
     void items.return?.(undefined)?.catch?.(() => undefined);
   }
 
-  yield* closeWith(handle, getState, await describeStatus(handle), offset);
+  // The subscription also ends when Temporal drops a poll, or when a new run took
+  // the id. Closing without a `finish` event makes the client reconnect.
+  const closedAs = await describeStatus(handle);
+  if (isRunning(closedAs)) return;
+  yield* closeWith(handle, getState, closedAs, offset);
 }

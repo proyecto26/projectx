@@ -151,6 +151,21 @@ describe("workflowStreamEvents", () => {
     await expect(pending).resolves.toEqual({ done: true, value: undefined });
   });
 
+  it("doesn't finish a workflow that is still running", async () => {
+    const { client, getState } = fake({
+      statuses: ["RUNNING"],
+      states: ["Pending"],
+    });
+    // As `subscribe` does when Temporal cancels the call it's waiting on
+    // biome-ignore lint/correctness/useYield: A stream that fails or waits without events
+    items.subscribe.mockImplementation(async function* () {
+      return;
+    });
+    await expect(
+      collect(workflowStreamEvents({ client, workflowId: "w", getState })),
+    ).resolves.toEqual([{ type: "state", state: "Pending", offset: 5 }]);
+  });
+
   it("lets unexpected errors reach the response", async () => {
     const { client, getState } = fake({
       statuses: ["RUNNING"],

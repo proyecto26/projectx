@@ -670,7 +670,7 @@ interface WorkflowTransport<TState, TInput, TResult = TState> {
 
 With `getState`, each published item is treated as a full state and a new connection gets the current one. Without it, connections read the log from `fromOffset`, which suits topics that publish deltas.
 
-The stream always ends by reading the state again, because an item published right before a workflow closes can be missed.
+When the workflow closes, the stream ends by reading the state again, because an item published right before a workflow closes can be missed. If the connection with Temporal is lost while the workflow is still running, the response closes without a `finish` event and the client reconnects.
 
 ## Requirements 📋
 
