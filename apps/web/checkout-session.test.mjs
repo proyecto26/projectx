@@ -20,6 +20,34 @@ const shippingAddress = {
   country: "United States",
 };
 
+// Fill the cart once per tab, as a buyer who added one product.
+const seedCart = (page) =>
+  page.addInitScript(() => {
+    const key = "react-use-cart-shopping-cart";
+    if (sessionStorage.getItem("cart-seeded")) return;
+    sessionStorage.setItem("cart-seeded", "true");
+    if (!localStorage.getItem(key))
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          id: "shopping-cart",
+          items: [
+            {
+              id: "117",
+              price: 22,
+              name: "Glass marble",
+              quantity: 1,
+              itemTotal: 22,
+            },
+          ],
+          isEmpty: false,
+          totalItems: 1,
+          totalUniqueItems: 1,
+          cartTotal: 22,
+        }),
+      );
+  });
+
 // Exercise the real route, session cookie, cart and workflow client. Only the
 // API responses are fixtures. No Stripe or email calls leave this process.
 test("checkout session recovery", { timeout: 180000 }, async (t) => {
@@ -108,12 +136,16 @@ test("checkout session recovery", { timeout: 180000 }, async (t) => {
   const storage = createCookieSessionStorage({
     cookie: { name: "__auth", secrets: [secret] },
   });
-  const session = await storage.getSession();
-  session.set("accessToken", "original");
-  session.set("user", buyer);
-  const cookie = (await storage.commitSession(session))
-    .split(";")[0]
-    .slice("__auth=".length);
+  const sessionCookie = async (user) => {
+    const session = await storage.getSession();
+    session.set("accessToken", "original");
+    session.set("user", user);
+    const value = (await storage.commitSession(session))
+      .split(";")[0]
+      .slice("__auth=".length);
+    return { name: "__auth", url: origin, value, httpOnly: true };
+  };
+  const cookie = await sessionCookie(buyer);
 
   for (const width of [390, 768, 1440]) {
     for (const kind of [
@@ -163,38 +195,8 @@ test("checkout session recovery", { timeout: 180000 }, async (t) => {
         // while the payment element loads, without contacting the provider.
         if (kind === "payment preview")
           await page.route("https://js.stripe.com/**", () => {});
-        if (kind !== "guest")
-          await page
-            .context()
-            .addCookies([
-              { name: "__auth", url: origin, value: cookie, httpOnly: true },
-            ]);
-        if (hasCart)
-          await page.addInitScript(() => {
-            const key = "react-use-cart-shopping-cart";
-            if (sessionStorage.getItem("cart-seeded")) return;
-            sessionStorage.setItem("cart-seeded", "true");
-            if (!localStorage.getItem(key))
-              localStorage.setItem(
-                key,
-                JSON.stringify({
-                  id: "shopping-cart",
-                  items: [
-                    {
-                      id: "117",
-                      price: 22,
-                      name: "Glass marble",
-                      quantity: 1,
-                      itemTotal: 22,
-                    },
-                  ],
-                  isEmpty: false,
-                  totalItems: 1,
-                  totalUniqueItems: 1,
-                  cartTotal: 22,
-                }),
-              );
-          });
+        if (kind !== "guest") await page.context().addCookies([cookie]);
+        if (hasCart) await seedCart(page);
         const cart = () =>
           page.evaluate(
             () =>
@@ -257,7 +259,9 @@ test("checkout session recovery", { timeout: 180000 }, async (t) => {
           await page.goto(`${origin}/checkout/${ref}`, {
             waitUntil: "domcontentloaded",
           });
-        const submitAddress = async () => {
+        const draft = () =>
+          page.evaluate(() => sessionStorage.getItem("buyer:checkout-address"));
+        const submitAddress = async (restored = false) => {
           const button = page.getByRole("button", {
             name: "Continue to payment",
           });
@@ -281,6 +285,8 @@ test("checkout session recovery", { timeout: 180000 }, async (t) => {
           }
           for (const [field, value] of Object.entries(shippingAddress)) {
             const input = page.locator(`input[name="${field}"]`);
+            assert.equal(await input.inputValue(), restored ? value : "");
+            if (restored) continue;
             if (kind === "missing") {
               assert.equal(
                 await page.evaluate(() => document.activeElement.name),
@@ -357,7 +363,8 @@ test("checkout session recovery", { timeout: 180000 }, async (t) => {
           if (hasCart) assert.equal((await cart()).length, 1);
           return;
         }
-        if (!existing && kind !== "retry existing") await submitAddress();
+        if (!existing && kind !== "retry existing")
+          await submitAddress(kind === "retry missing" || kind === "start 401");
         if (kind === "payment preview") {
           await page
             .getByRole("heading", { name: "Secure checkout" })
@@ -382,6 +389,7 @@ test("checkout session recovery", { timeout: 180000 }, async (t) => {
           );
         };
         await receiptReady();
+        assert.equal(await draft(), null);
         await page.reload();
         await receiptReady();
         await page.getByText(/17 Market Street/).waitFor();
@@ -404,4 +412,43 @@ test("checkout session recovery", { timeout: 180000 }, async (t) => {
       });
     }
   }
+
+  await t.test("the address draft stays with its buyer", async (run) => {
+    const ref = randomUUID();
+    scenario = { ref, kind: "draft", requests: [], created: 0, lookups: 0 };
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+    });
+    run.after(() => page.context().close());
+    page.setDefaultTimeout(8000);
+    await page.route("**/*", (route) =>
+      [origin, api].includes(new URL(route.request().url()).origin)
+        ? route.continue()
+        : route.abort(),
+    );
+    await page.context().addCookies([cookie]);
+    await seedCart(page);
+    const city = page.locator('input[name="city"]');
+
+    await page.goto(`${origin}/checkout/${ref}`);
+    await city.fill(shippingAddress.city);
+    await page.reload();
+    await city.waitFor();
+    assert.equal(await city.inputValue(), shippingAddress.city);
+
+    const other = { id: 2, email: "other@example.test" };
+    await page.context().addCookies([await sessionCookie(other)]);
+    await page.reload();
+    await city.waitFor();
+    assert.equal(await city.inputValue(), "");
+
+    await city.fill("Bogota");
+    await page.goto(`${origin}/logout`);
+    await page.waitForURL(`${origin}/login`);
+    await waitForPage(
+      page,
+      () => sessionStorage.getItem("buyer:checkout-address") === null,
+    );
+    assert.equal(scenario.requests.length, 0);
+  });
 });
