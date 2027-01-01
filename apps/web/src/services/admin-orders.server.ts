@@ -43,7 +43,7 @@ export async function adminOrders(request: Request) {
       : undefined;
     if (status === 401) throw await expiredSession(request);
     throw new Response(null, {
-      status: status === 403 || status === 404 || status === 400 ? status : 502,
+      status: status && [400, 403, 404, 409].includes(status) ? status : 502,
     });
   });
   return {

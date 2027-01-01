@@ -30,6 +30,7 @@ test("confirm a full refund and reopen both receipts", async (t) => {
   const browser = await launchSearchBrowser(t);
   let calls = 0;
   let returned = false;
+  let partial = true;
   const api = await listen(t, (req, res) => {
     const { pathname } = new URL(req.url, "http://localhost");
     if (pathname === "/auth/user") return json(res, user);
@@ -60,6 +61,7 @@ test("confirm a full refund and reopen both receipts", async (t) => {
       pathname === `${admin}/8/refund${calls === 2 ? "/check" : ""}` &&
       req.method === "POST"
     ) {
+      if (partial) return json(res, {}, 409);
       calls++;
       if (calls === 1) return json(res, {}, 400);
       return json(res, { status: calls === 2 ? "Pending" : "Refunded" });
@@ -104,6 +106,7 @@ test("confirm a full refund and reopen both receipts", async (t) => {
   for (const width of [390, 768, 1440]) {
     calls = 0;
     returned = false;
+    partial = true;
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     page.setDefaultTimeout(6000);
     await page.route(
@@ -138,11 +141,19 @@ test("confirm a full refund and reopen both receipts", async (t) => {
     await confirm.waitFor();
     await check("confirm");
     assert.equal(calls, 0);
+    const show = async () => {
+      await page.locator("button[value=Shipped]:enabled").waitFor();
+      if (!(await open.evaluate((node) => node.closest("details").open)))
+        await open.click();
+    };
+    await confirm.click();
+    await page.getByText(/already returned part of this payment/).waitFor();
+    await show();
+    await check("partial");
+    partial = false;
     await confirm.click();
     await page.getByText(/Refund unavailable/).waitFor();
-    await page.locator("button[value=Shipped]:enabled").waitFor();
-    if (!(await open.evaluate((node) => node.closest("details").open)))
-      await open.click();
+    await show();
     await confirm.click();
     const refresh = page.getByRole("button", { name: "Check refund status" });
     await refresh.waitFor();

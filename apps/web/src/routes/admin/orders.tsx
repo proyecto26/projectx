@@ -73,14 +73,16 @@ export async function action({ request }: Route.ActionArgs) {
     if (!(error instanceof Response)) throw error;
     if (
       (intent === "refund" || intent === "checkRefund") &&
-      (error.status === 400 || error.status === 502)
+      [400, 409, 502].includes(error.status)
     ) {
       return data(
         {
           error:
-            error.status === 400
-              ? "Refund unavailable. Review the order and payment status before trying again."
-              : "We couldn’t confirm the refund. Check the refund status before shipping.",
+            error.status === 409
+              ? "Stripe already returned part of this payment. Return the rest in Stripe to cancel this order."
+              : error.status === 400
+                ? "Refund unavailable. Review the order and payment status before trying again."
+                : "We couldn’t confirm the refund. Check the refund status before shipping.",
         },
         { status: error.status },
       );
