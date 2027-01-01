@@ -15,6 +15,11 @@ import { storeMeta } from "@/config/store";
 import { getAuthSession } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
 import { CheckoutPage, CheckoutUnavailable } from "../pages/CheckoutPage";
+import {
+  clearAddressDraft,
+  readAddressDraft,
+  saveAddressDraft,
+} from "../pages/checkout/addressDraft";
 import { ShippingForm } from "../pages/checkout/ShippingForm";
 import expiredCheckoutStyles from "../pages/expired-checkout.css?url";
 
@@ -38,6 +43,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     throw redirectDocument(`/login?checkout=${referenceId}`);
   return {
     referenceId,
+    email: session.getAuthUser()?.email,
   };
 };
 
@@ -100,11 +106,17 @@ export default function Checkout({
 }: Route.ComponentProps) {
   const { key } = useLocation();
   if (actionData?.expiredForm) return <ExpiredCheckout expiredForm />;
-  return <CheckoutAttempt key={key} referenceId={loaderData.referenceId} />;
+  return <CheckoutAttempt key={key} {...loaderData} />;
 }
 
 // Scope lookup results and start guards to one navigation, including retries.
-function CheckoutAttempt({ referenceId }: { referenceId: string }) {
+function CheckoutAttempt({
+  referenceId,
+  email,
+}: {
+  referenceId: string;
+  email?: string;
+}) {
   const { items, emptyCart } = useCart();
   // Get the workflow running for this order with that referenceId
   const workflow = useOrderWorkflow(referenceId);
@@ -137,6 +149,11 @@ function CheckoutAttempt({ referenceId }: { referenceId: string }) {
     if (isOrderCreated) emptyCart();
   }, [isOrderCreated, emptyCart]);
 
+  // The order has its own copy of the address now
+  useEffect(() => {
+    if (hasOrder) clearAddressDraft();
+  }, [hasOrder]);
+
   const error = workflow.error ?? lookupError;
   if (
     [error, workflow.cancelOrder.error].some(
@@ -155,6 +172,8 @@ function CheckoutAttempt({ referenceId }: { referenceId: string }) {
   ) {
     return (
       <ShippingForm
+        draft={readAddressDraft({ referenceId, email })}
+        onDraft={(address) => saveAddressDraft({ referenceId, email }, address)}
         onContinue={(shippingAddress) => {
           if (workflowInitiatedRef.current) return;
           workflowInitiatedRef.current = true;

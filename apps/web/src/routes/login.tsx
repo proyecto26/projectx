@@ -1,11 +1,13 @@
 import type { AuthResponseDto } from "@projectx/models";
 import axios from "axios";
 import isInteger from "lodash/isInteger";
-import { data, redirect } from "react-router";
+import { useEffect } from "react";
+import { data, redirect, useSearchParams } from "react-router";
 
 import { authAPIUrl } from "@/config/app.config.server";
 import { getAuthSession, loginDestination } from "@/cookies/auth.server";
 import { csrf } from "@/cookies/session.server";
+import { clearAddressDraft } from "@/pages/checkout/addressDraft";
 import { LoginPage } from "@/pages/LoginPage";
 import { logger } from "@/services/logger.server";
 import { visitorHeaders } from "@/services/visitor.server";
@@ -118,5 +120,11 @@ export const action = async ({ request }: Route.ActionArgs) => {
 };
 
 export default function Index() {
+  const [params] = useSearchParams();
+  const checkout = params.has("checkout");
+  // Signing out ends here. Only a sign-in for a checkout goes back to its form.
+  useEffect(() => {
+    if (!checkout) clearAddressDraft();
+  }, [checkout]);
   return <LoginPage />;
 }

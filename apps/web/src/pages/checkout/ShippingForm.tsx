@@ -2,6 +2,7 @@ import type { ShippingAddressDto } from "@projectx/models";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
+import type { AddressDraft } from "./addressDraft";
 
 const line = z
   .string()
@@ -27,8 +28,12 @@ const fields = [
 ] as const;
 
 export function ShippingForm({
+  draft,
+  onDraft,
   onContinue,
 }: {
+  draft: AddressDraft;
+  onDraft: (value: AddressDraft) => void;
   onContinue: (value: ShippingAddressDto) => void;
 }) {
   const [invalid, setInvalid] = useState<string[]>([]);
@@ -55,6 +60,9 @@ export function ShippingForm({
           method="post"
           noValidate
           className="mt-6 grid grid-cols-2 gap-4"
+          onChange={(event) =>
+            onDraft(Object.fromEntries(new FormData(event.currentTarget)))
+          }
           onSubmit={(event) => {
             event.preventDefault();
             const form = event.currentTarget;
@@ -92,6 +100,7 @@ export function ShippingForm({
                   type="text"
                   required
                   maxLength={120}
+                  defaultValue={draft[name]}
                   autoComplete={`shipping ${autocomplete}`}
                   aria-invalid={error}
                   aria-describedby={error ? `${id}-error` : undefined}
