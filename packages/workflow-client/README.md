@@ -498,6 +498,21 @@ app.get("/orders/:id/stream", requireOwner, async (req, res) => {
 
 Running workflows that don't publish anything are followed with queries over the same connection, so one endpoint can serve both.
 
+Leave `getState` out for a topic that publishes deltas instead of full states. The endpoint then has to pass on the position the browser asks for, which the transport sends as `?fromOffset=` when it reconnects. Without it, each connection sends the whole log again and your app applies the same deltas twice:
+
+```ts
+const fromOffset = Number(new URL(request.url).searchParams.get("fromOffset") ?? 0);
+
+workflowStreamEvents({
+  client: temporalClient,
+  workflowId: `report-${id}`,
+  topic: "progress",
+  // It comes from the browser, so anything else starts from the beginning
+  fromOffset: Number.isSafeInteger(fromOffset) && fromOffset >= 0 ? fromOffset : 0,
+  signal: request.signal,
+});
+```
+
 ### 3. Change the transport
 
 ```ts
@@ -669,21 +684,6 @@ interface WorkflowTransport<TState, TInput, TResult = TState> {
 | `signalAction(definition)`, `updateAction(definition)` | Run a signal or an update defined with `defineSignal` or `defineUpdate` |
 
 With `getState`, each published item is treated as a full state and a new connection gets the current one. Without it, connections read the log from `fromOffset`, which suits topics that publish deltas.
-
-For those topics, the endpoint has to pass on the position the browser asks for. The transport sends it as `?fromOffset=` when it reconnects. Without it, each connection sends the whole log again and your app applies the same deltas twice:
-
-```ts
-const fromOffset = Number(new URL(request.url).searchParams.get("fromOffset") ?? 0);
-
-workflowStreamEvents({
-  client: temporalClient,
-  workflowId: `report-${id}`,
-  topic: "progress",
-  // It comes from the browser, so anything else starts from the beginning
-  fromOffset: Number.isSafeInteger(fromOffset) && fromOffset >= 0 ? fromOffset : 0,
-  signal: request.signal,
-});
-```
 
 The stream always ends by reading the state again, because an item published right before a workflow closes can be missed.
 
