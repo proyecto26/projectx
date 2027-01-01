@@ -78,4 +78,43 @@ describe("Admin catalog", () => {
     ).rejects.toThrow(BadRequestException);
     expect(repository.createProduct).not.toHaveBeenCalled();
   });
+
+  describe("store bucket", () => {
+    const { S3_PUBLIC_URL } = process.env;
+    afterEach(() => {
+      if (S3_PUBLIC_URL === undefined) delete process.env.S3_PUBLIC_URL;
+      else process.env.S3_PUBLIC_URL = S3_PUBLIC_URL;
+    });
+    const create = async (bucket: string, imageUrl: string) => {
+      process.env.S3_PUBLIC_URL = bucket;
+      const createProduct = jest.fn().mockResolvedValue({ ...product, id: 1 });
+      await new CatalogAdminController({
+        createProduct,
+      } as unknown as ProductRepositoryService).create(
+        { id: 1, username: "store", email: "store@example.test", roles: [] },
+        { ...product, imageUrl },
+      );
+      expect(createProduct.mock.calls[0]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ imageUrl })]),
+      );
+    };
+
+    it.each([
+      ["http://localhost:9000/assets", "http://localhost:9000/assets/a.png"],
+      ["https://cdn.shop.example", "https://cdn.shop.example/a.png"],
+    ])("accepts an image in %s", async (bucket, image) => {
+      await create(bucket, image);
+    });
+
+    it.each([
+      // Another port on this computer isn't the bucket.
+      ["http://localhost:9000/assets", "http://localhost:8083/a.png"],
+      ["https://cdn.shop.example", "http://localhost:9000/a.png"],
+      ["http://cdn.shop.example", "http://cdn.shop.example/a.png"],
+      ["http://localhost:9000/assets", "http://huggingface.co/a.png"],
+      ["", "http://localhost:9000/a.png"],
+    ])("with the bucket at %s, rejects %s", async (bucket, image) => {
+      await expect(create(bucket, image)).rejects.toThrow(BadRequestException);
+    });
+  });
 });
