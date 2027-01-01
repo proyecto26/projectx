@@ -47,8 +47,9 @@ export class OrderRepositoryService {
     createOrderDto: CreateOrderDto,
     deadline?: number,
   ) {
+    // The input holds the buyer's name and address. Keep them out of the logs.
     this.logger.verbose(
-      `createOrder(${userId}) - order: ${JSON.stringify(createOrderDto)}`,
+      `createOrder(${userId}) - reference: ${createOrderDto.referenceId}, items: ${createOrderDto.items.length}`,
     );
 
     return this.prisma.$transaction(async (tx) => {
