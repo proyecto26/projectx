@@ -38,13 +38,14 @@ async function getWorkflowExecution(
   client: WorkflowClient,
   type: string,
   identifierType: WorkflowSearchAttributes,
-  identifier: number,
+  identifier: string | number,
   isRunning = true,
 ) {
   const workflow = await client.workflowService.listWorkflowExecutions({
     query: [
       `WorkflowType = "${type}"`,
-      `${identifierType} = ${identifier}`,
+      // Quotes and escapes a text, and leaves a number as it is
+      `${identifierType} = ${JSON.stringify(identifier)}`,
       isRunning ? `ExecutionStatus="Running"` : null,
     ]
       .filter(Boolean)
@@ -59,7 +60,7 @@ async function getWorkflowExecution(
 
 export async function getWorkflowExecutionByEmail(
   client: WorkflowClient,
-  email: number,
+  email: string,
   type: string,
 ) {
   return getWorkflowExecution(
