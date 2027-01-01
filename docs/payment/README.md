@@ -116,6 +116,8 @@ A payment returned in several parts from the Stripe dashboard also counts once t
 
 If the bank [returns a previously successful refund](https://docs.stripe.com/refunds#failed-refunds), the webhook verifies the current Stripe status of the refunds that completed the payment. The order stays cancelled and the payment changes to `RefundFailed`. Verify the returned funds in Stripe before arranging repayment with the customer. The store does not send a second refund automatically.
 
+If you send a new full refund from Stripe, the payment changes back to `Refunded` when it succeeds. After repaying the customer another way, open the order, choose **Record repayment** and confirm. The payment changes to `Repaid`, and the order keeps the administrator and the date. This sends no money and can't be undone.
+
 ## Testing Payments
 
 ### Test Cards

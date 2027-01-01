@@ -21,6 +21,12 @@ import type {
 // Fit two idempotent attempts inside the workflow's five-second setup budget.
 const setupRequest = { timeout: 2_000, maxNetworkRetries: 0 };
 
+/** A refund ends the payment, whether the money arrived or not. */
+const wasRefunded = (payment?: { status: string } | null) =>
+  payment?.status === PaymentStatus.Refunded ||
+  payment?.status === PaymentStatus.RefundFailed ||
+  payment?.status === PaymentStatus.Repaid;
+
 @Injectable()
 export class OrderService {
   readonly logger = new Logger(OrderService.name);
@@ -214,8 +220,7 @@ export class OrderService {
         if (
           status === OrderStatus.Confirmed &&
           current?.status === OrderStatus.Cancelled &&
-          (current.payment?.status === PaymentStatus.Refunded ||
-            current.payment?.status === PaymentStatus.RefundFailed)
+          wasRefunded(current.payment)
         )
           return;
         const fulfilled =
@@ -227,8 +232,7 @@ export class OrderService {
         }
         if (
           current.payment?.status === paymentStatus ||
-          current.payment?.status === PaymentStatus.Refunded ||
-          current.payment?.status === PaymentStatus.RefundFailed
+          wasRefunded(current.payment)
         )
           return;
       }
@@ -291,11 +295,7 @@ export class OrderService {
     let taxes = Number(order.taxAmount || 0);
 
     const payment = order.payment;
-    if (
-      payment?.transactionId &&
-      payment.status !== PaymentStatus.Refunded &&
-      payment.status !== PaymentStatus.RefundFailed
-    ) {
+    if (payment?.transactionId && !wasRefunded(payment)) {
       try {
         const paymentIntent = await this.stripeService.getPaymentIntent(
           payment.transactionId,
@@ -532,7 +532,7 @@ export class OrderService {
             lastName: true,
           },
         },
-        payment: true,
+        payment: { include: { admin: { select: { email: true } } } },
       },
     });
 
@@ -573,6 +573,8 @@ export class OrderService {
           transactionId?: string;
           paymentMethod?: string;
           billingAddress?: string;
+          repaidAt?: Date;
+          repaidBy?: string;
         }
       | undefined;
     if (order.payment) {
@@ -583,6 +585,8 @@ export class OrderService {
         transactionId: order.payment.transactionId || undefined,
         paymentMethod: order.payment.paymentMethod || undefined,
         billingAddress: order.payment.billingAddress || undefined,
+        repaidAt: order.payment.repaidAt || undefined,
+        repaidBy: order.payment.admin?.email,
       };
     }
 

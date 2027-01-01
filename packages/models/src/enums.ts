@@ -20,6 +20,8 @@ export enum PaymentStatus {
   Failed = "Failed",
   Refunded = "Refunded",
   RefundFailed = "RefundFailed",
+  /** The store repaid the buyer after the refund failed. */
+  Repaid = "Repaid",
 }
 
 /**

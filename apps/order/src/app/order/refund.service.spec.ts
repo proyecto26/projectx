@@ -47,6 +47,9 @@ function fixture() {
   });
   const tx = {
     $queryRaw: jest.fn(),
+    payment: {
+      update: jest.fn(({ data }) => Object.assign(payment, data)),
+    },
     order: {
       findUnique: jest.fn().mockResolvedValue(order),
       findUniqueOrThrow: jest.fn().mockResolvedValue(order),
@@ -64,11 +67,12 @@ function fixture() {
     refundPaymentIntent: jest.fn().mockResolvedValue(refund),
     listRefunds: jest.fn().mockResolvedValue([]),
   };
+  const recorded = tx.payment.update;
   const service = new RefundService(
     db as unknown as PrismaService,
     stripe as unknown as StripeService,
   );
-  return { service, stripe, order, payment, update };
+  return { service, stripe, order, payment, update, recorded };
 }
 
 const event = (object: object = refund, type = "refund.updated") =>
@@ -414,5 +418,76 @@ describe("Full refunds", () => {
     );
     expect(order.refundRequestId).toBeNull();
     expect(stripe.refundPaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
+  describe("after a failed refund", () => {
+    const failed = { ...refund, status: "failed" };
+    const again = { ...refund, id: "re_again" };
+    const returned = () => {
+      const test = fixture();
+      test.order.status = "Cancelled";
+      test.order.refundId = refund.id;
+      test.payment.status = "RefundFailed";
+      return test;
+    };
+
+    it("records who repaid the buyer once", async () => {
+      const { service, stripe, order, payment, update, recorded } = returned();
+      for (const admin of [3, 4])
+        await expect(service.recordRepayment(8, admin)).resolves.toEqual({
+          status: "Repaid",
+        });
+      expect(recorded).toHaveBeenCalledTimes(1);
+      expect(payment).toMatchObject({
+        status: "Repaid",
+        repaidBy: 3,
+        repaidAt: expect.any(Date),
+      });
+      // A late event can't change what the administrator recorded.
+      stripe.listRefunds.mockResolvedValue([again, failed]);
+      await service.onEvent(event(again));
+      await service.onEvent(event(failed, "refund.failed"));
+      expect(payment.status).toBe("Repaid");
+      expect(order.status).toBe("Cancelled");
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      "Completed",
+      "Refunded",
+      "Failed",
+    ])("doesn't record a repayment for a %s payment", async (status) => {
+      const { service, payment, recorded } = returned();
+      payment.status = status;
+      await expect(service.recordRepayment(8, 3)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(recorded).not.toHaveBeenCalled();
+    });
+
+    it("accepts a newer full refund from Stripe", async () => {
+      const { service, stripe, order, payment, update } = returned();
+      const pending = { ...again, status: "pending" };
+      stripe.listRefunds.mockResolvedValueOnce([pending, failed]);
+      await service.onEvent(event(pending, "refund.created"));
+      expect(payment.status).toBe("RefundFailed");
+
+      stripe.listRefunds.mockResolvedValue([again, failed]);
+      await service.onEvent(event(again));
+      await service.onEvent(event(again));
+      expect(payment.status).toBe("Refunded");
+      expect(order).toMatchObject({ status: "Cancelled", refundId: again.id });
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it("ignores a list from before the last refund", async () => {
+      const { service, stripe, order, payment, update } = returned();
+      order.refundId = again.id;
+      stripe.listRefunds.mockResolvedValue([refund]);
+      await service.onEvent(event());
+      expect(payment.status).toBe("RefundFailed");
+      expect(update).not.toHaveBeenCalled();
+    });
   });
 });

@@ -31,9 +31,10 @@ model User {
   updatedAt    DateTime                              @updatedAt @map("updated_at")
   deletedAt    DateTime?                             @map("deleted_at") @db.Timestamp()
 
-  products Product[]  @relation("UserProducts")
-  orders   Order[]    @relation("UserOrders")
-  roles    UserRole[] @relation("UserRoles")
+  products   Product[]  @relation("UserProducts")
+  orders     Order[]    @relation("UserOrders")
+  roles      UserRole[] @relation("UserRoles")
+  repayments Payment[]  @relation("RecordedRepayments")
 
   @@index([email], map: "ix_user_email")
   @@index([username], map: "ix_user_username")
@@ -163,10 +164,14 @@ model Payment {
   amount         Decimal       @db.Decimal(10, 2)
   paymentMethod  String?       @map("payment_method") @db.VarChar(50)
   billingAddress String?       @map("billing_address") @db.Text
+  /// The administrator who recorded a repayment after a failed refund.
+  repaidBy       Int?          @map("repaid_by")
+  repaidAt       DateTime?     @map("repaid_at")
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
 
   order Order @relation("OrderPayment", fields: [orderId], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_payment_order_id")
+  admin User? @relation("RecordedRepayments", fields: [repaidBy], references: [id], onUpdate: Cascade, onDelete: NoAction, map: "fk_payment_repaid_by")
 
   @@index([orderId], map: "ix_payment_order_id")
   @@index([provider, transactionId], map: "ix_payment_provider_transaction")
@@ -201,6 +206,7 @@ enum PaymentStatus {
   Failed
   Refunded
   RefundFailed
+  Repaid
 }
 
 // VISUAL SEARCH (docs/ai/search/VISUAL_SEARCH.md)

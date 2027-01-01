@@ -31,7 +31,14 @@ export async function loader({ request, url }: Route.LoaderArgs) {
 
 const mutation = z.object({
   order: id,
-  intent: z.enum(["Shipped", "Delivered", "cancel", "refund", "checkRefund"]),
+  intent: z.enum([
+    "Shipped",
+    "Delivered",
+    "cancel",
+    "refund",
+    "checkRefund",
+    "repaid",
+  ]),
 });
 
 export async function action({ request }: Route.ActionArgs) {
@@ -59,6 +66,10 @@ export async function action({ request }: Route.ActionArgs) {
             ? "Full payment refunded."
             : "Refund pending. Shipping is on hold.",
       };
+    }
+    if (intent === "repaid") {
+      await api.recordRepayment(order);
+      return { order, message: "Repayment recorded." };
     }
     if (intent === "cancel") await api.cancel(order);
     else await api.update(order, intent);

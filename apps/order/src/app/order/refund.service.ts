@@ -137,6 +137,27 @@ export class RefundService {
     });
   }
 
+  /** Records that the store repaid the buyer after the refund failed. */
+  async recordRepayment(id: number, adminId: number) {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "order" WHERE id = ${id} FOR UPDATE`;
+      const order = await tx.order.findUnique({
+        where: { id },
+        include: { payment: true },
+      });
+      if (!order) throw new NotFoundException("Order not found");
+      // A repeated submission keeps the first record.
+      if (order.payment?.status === "Repaid") return { status: "Repaid" };
+      if (order.payment?.status !== "RefundFailed")
+        throw new BadRequestException("This order has no failed refund");
+      await tx.payment.update({
+        where: { orderId: id },
+        data: { status: "Repaid", repaidBy: adminId, repaidAt: new Date() },
+      });
+      return { status: "Repaid" };
+    });
+  }
+
   async onEvent(event: StripeRefundEvent) {
     const object = event.data.object;
     const intent = intentId(object.payment_intent);
@@ -188,6 +209,7 @@ export class RefundService {
       // The order keeps the newest refund that held or cancelled it. A list
       // without that refund is older and can't say that a part failed.
       const known = refunds.some((refund) => refund.id === order.refundId);
+      const refundId = refunds.find(isActive)?.id;
       if (order.status === "Cancelled" && payment.status === "Refunded") {
         // The bank can return a previously successful refund. Keep its ID
         // and the cancellation so retries cannot ship or initiate a new payout.
@@ -200,12 +222,22 @@ export class RefundService {
         }
         return "Refunded";
       }
+      if (order.status === "Cancelled" && payment.status === "RefundFailed") {
+        // The store can send the money again from Stripe. Only a newer refund
+        // settles the payment, never a list read before the first one failed.
+        if (!covered || pending || !known || refundId === order.refundId)
+          return "Failed";
+        await tx.order.update({
+          where: { id },
+          data: { refundId, payment: { update: { status: "Refunded" } } },
+        });
+        return "Refunded";
+      }
       // Ask Stripe to redeliver if the payment workflow is still settling.
       if ((covered || pending) && order.status === "Pending")
         throw new Error("Payment not settled");
       if (order.status !== "Confirmed" || payment.status !== "Completed")
         return "Failed";
-      const refundId = refunds.find(isActive)?.id;
       // Hold the shipment until Stripe settles every part, even if they don't
       // add up to the payment yet.
       if (pending) {
