@@ -18,9 +18,15 @@ export interface CreateWorkerOptions {
   workflowBundle?: WorkerOptions["workflowBundle"];
   /** Options for the Temporal bundler, used with `workflowsPath`. */
   bundlerOptions?: Omit<BundleOptions, "workflowsPath">;
-  /** Defaults to the `temporal.host` configuration value. */
+  /**
+   * How to reach Temporal. `ClientService` uses its `address`, `tls`, `apiKey` and
+   * `metadata`. The address defaults to the `temporal.host` configuration value.
+   */
   connectionOptions?: NativeConnectionOptions;
-  /** Defaults to the `temporal.namespace` configuration value. */
+  /**
+   * Also used by `ClientService`. Defaults to the `temporal.namespace`
+   * configuration value.
+   */
   namespace?: string;
   /** Defaults to the `temporal.taskQueue` configuration value. */
   taskQueue?: string;

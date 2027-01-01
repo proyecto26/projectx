@@ -107,6 +107,18 @@ describe("WorkerService", () => {
     vi.restoreAllMocks();
   });
 
+  it("reaches the configured address when only TLS is set", async () => {
+    create.mockResolvedValue(asWorker(fakeWorker(events)));
+    const service = createService({ connectionOptions: { tls: true } });
+    await service.onModuleInit();
+    await service.ready();
+    expect(connect).toHaveBeenCalledWith({
+      address: "localhost:7233",
+      tls: true,
+    });
+    await service.onModuleDestroy();
+  });
+
   it("starts, then shuts down the worker and closes its connection", async () => {
     const worker = fakeWorker(events);
     create.mockResolvedValue(asWorker(worker));
