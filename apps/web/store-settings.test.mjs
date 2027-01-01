@@ -117,13 +117,16 @@ test("store navigation, support and email links resolve and reflect account acce
 
   for (const user of ["buyer", "admin", "unknown"]) {
     await signIn(page, origin, user);
+    const access = page.waitForResponse(`${origin}/admin-access`);
     await page.goto(`${origin}/marketplace`);
+    await (await access).finished();
     await page.getByRole("button", { name: "Account" }).click();
     await page.locator('header a[href="/orders"]').waitFor();
     const links = await collect("header a, footer a");
     assert.ok(links.includes(settings.STORE_GITHUB_URL));
     for (const region of ["header", "footer"]) {
       const admin = page.locator(`${region} a[href="/admin"]`);
+      if (user === "admin") await admin.waitFor();
       assert.equal(await admin.count(), user === "admin" ? 1 : 0);
     }
   }
@@ -136,6 +139,48 @@ test("store navigation, support and email links resolve and reflect account acce
     );
     await result.body?.cancel();
   }
+});
+
+test("a stalled Order service doesn't hold the store for signed-in buyers", async (t) => {
+  let checks = 0;
+  const api = await listen(t, (req, res) => {
+    const path = new URL(req.url, "http://localhost").pathname;
+    // Order accepts the connection and never answers.
+    if (path.startsWith("/order/")) {
+      checks++;
+      return;
+    }
+    if (path === "/product/categories") return json(res, []);
+    if (path === "/product")
+      return json(res, { products: range(1, 2), total: 2 });
+    return json(res, {}, 404);
+  });
+  const origin = await startWeb(t, api);
+  const browser = await launchSearchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.route("**/*", (route) =>
+    [origin, api].includes(new URL(route.request().url()).origin)
+      ? route.continue()
+      : route.abort(),
+  );
+  await signIn(page, origin, "buyer");
+  const cookie = (await page.context().cookies(origin))
+    .map(({ name, value }) => `${name}=${value}`)
+    .join("; ");
+  const response = await fetch(`${origin}/marketplace`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(response.status, 200);
+  await response.text();
+  assert.equal(checks, 0, "the page asked Order before it finished");
+
+  const access = page.waitForResponse(`${origin}/admin-access`);
+  await page.goto(`${origin}/marketplace`);
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.locator('header a[href="/orders"]').waitFor();
+  assert.deepEqual(await (await access).json(), { isAdmin: false });
+  assert.equal(checks, 1);
+  assert.equal(await page.locator('a[href="/admin"]').count(), 0);
 });
 
 test("empty public settings hide optional links instead of sending visitors elsewhere", async (t) => {

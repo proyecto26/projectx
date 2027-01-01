@@ -7,6 +7,7 @@ import {
 } from "@react-router/dev/routes";
 
 export default [
+  route("admin-access", "./routes/admin-access.ts"),
   route("catalog-page", "./routes/catalog-page.ts"),
   route("catalog-search", "./routes/catalog-search.ts"),
   route("photo-search", "./routes/photo-search.ts"),

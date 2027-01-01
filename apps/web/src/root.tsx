@@ -18,7 +18,6 @@ import {
 } from "react-router";
 import { ToastContainer } from "react-toastify";
 import { AuthenticityTokenProvider } from "remix-utils/csrf/react";
-import { canOpenDashboard } from "@/services/admin-orders.server";
 import type { Route } from "./+types/root";
 import { pageSearch, semanticSearch } from "./config/app.config.server";
 import { getEnv } from "./config/env.server";
@@ -79,7 +78,6 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     {
       user,
       store: storeSettings,
-      isAdmin: await canOpenDashboard(request, accessToken),
       theme,
       csrfToken,
       accessToken,
