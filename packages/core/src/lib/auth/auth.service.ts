@@ -8,7 +8,7 @@ export class AuthService {
   constructor(@Inject(JwtService) private readonly jwtService: JwtService) {}
 
   async createAccessToken(user: UserDto) {
-    this.logger.log(`createAccessToken(${user.email}) - creating token`);
+    this.logger.log(`createAccessToken(${user.id}) - creating token`);
     return await this.jwtService.signAsync({
       sub: user.id,
       email: user.email,
