@@ -15,7 +15,13 @@ describe("AppService", () => {
     const app = await Test.createTestingModule({
       providers: [
         AppService,
-        { provide: ConfigService, useValue: { get: jest.fn(() => "auth") } },
+        {
+          provide: ConfigService,
+          useValue: new ConfigService({
+            temporal: { taskQueue: "auth" },
+            LOGIN_CODE_SECRET: "secret",
+          }),
+        },
         { provide: ClientService, useValue: {} },
         { provide: AuthService, useValue: {} },
       ],
@@ -26,6 +32,13 @@ describe("AppService", () => {
 
   it("should be defined", () => {
     expect(service).toBeDefined();
+  });
+
+  it("identifies a login without its email address", () => {
+    const id = service.getWorkflowIdByEmail("ada@example.test");
+    expect(id).toMatch(/^login-[0-9a-f]{64}$/);
+    expect(service.getWorkflowIdByEmail("ada@example.test")).toBe(id);
+    expect(service.getWorkflowIdByEmail("bob@example.test")).not.toBe(id);
   });
 });
 

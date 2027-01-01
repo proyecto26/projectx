@@ -42,6 +42,7 @@ jest.mock("@temporalio/workflow", () => ({
 
 let timeouts: Array<() => void> = [];
 
+import { log } from "@temporalio/workflow";
 import { processPayment } from "./process-payment.workflow";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -79,6 +80,22 @@ describe("processPayment when cancelling", () => {
     cancel();
     await expect(run).resolves.toMatchObject({ status: Status.CANCELLED });
     expect(cancelPayment).toHaveBeenCalledWith("ref");
+  });
+
+  it("doesn't log who buys or where it ships", async () => {
+    cancelPayment.mockResolvedValue("cancelled");
+    const run = processPayment({
+      user: { id: 7, email: "ada@example.test" },
+      order: { referenceId: "ref", shippingAddress: "1 Main St" },
+    } as never);
+    cancel();
+    await run;
+    const logged = JSON.stringify([
+      ...jest.mocked(log.info).mock.calls,
+      ...jest.mocked(log.warn).mock.calls,
+    ]);
+    expect(logged).toContain("Processing payment");
+    expect(logged).not.toMatch(/ada@example|Main St/);
   });
 
   it("succeeds when the customer had already paid", async () => {

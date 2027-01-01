@@ -69,7 +69,7 @@ export async function processPayment(
   const state: OrderProcessPaymentState = {
     status: OrderProcessPaymentStatus.PENDING,
   };
-  log.info("Processing payment", { data });
+  log.info("Processing payment");
 
   // A failed attempt doesn't end the order: Stripe lets the customer pay the same
   // intent again. It ends when this is set, after cancelling the intent with Stripe

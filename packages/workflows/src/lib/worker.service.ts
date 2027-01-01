@@ -8,7 +8,6 @@ import {
 import { ConfigService } from "@nestjs/config";
 import {
   DefaultLogger,
-  type LogLevel,
   type NativeConnection,
   Runtime,
   Worker,
@@ -16,7 +15,15 @@ import {
 } from "@temporalio/worker";
 import { WORKER_OPTIONS_TOKEN } from "./constants";
 import type { ServiceStatus, StartupOptions } from "./lifecycle";
-import { Deferred, delay, errorMessage, logFatal, resolveRetry } from "./utils";
+import {
+  Deferred,
+  delay,
+  errorMessage,
+  logFatal,
+  logTemporalEntry,
+  resolveRetry,
+  toTemporalLogLevel,
+} from "./utils";
 import type { CreateWorkerOptions } from "./worker";
 import {
   connectWorker,
@@ -122,19 +129,12 @@ export class WorkerService<T extends Record<string, unknown>>
   }
 
   private installRuntime() {
-    const logLevel = this.configService.get("app.logLevel") || "info";
+    const logLevel = toTemporalLogLevel(this.configService.get("app.logLevel"));
     const workerLogger = new Logger("TemporalWorker");
     try {
       Runtime.install({
-        logger: new DefaultLogger(
-          `${logLevel}`.toUpperCase() as LogLevel,
-          (entry) => {
-            workerLogger.debug({
-              message: entry.message,
-              timestamp: entry.timestampNanos,
-              ...entry.meta,
-            });
-          },
+        logger: new DefaultLogger(logLevel, (entry) =>
+          logTemporalEntry(workerLogger, entry),
         ),
       });
     } catch (error) {
