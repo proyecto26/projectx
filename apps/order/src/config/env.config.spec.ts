@@ -50,4 +50,39 @@ describe("order environment", () => {
       "ORDER_SHIPPING_USD",
     );
   });
+
+  it.each([
+    "",
+    " ",
+    "https://shop.example",
+    "https://shop.example/",
+    "http://localhost:3000",
+  ])("accepts '%s' as the order email origin", (origin) => {
+    expect(validate({ ORDER_EMAIL_ORIGIN: origin })).not.toThrow();
+  });
+
+  it.each([
+    "shop.example",
+    "http://shop.example",
+    "https://shop.example/orders",
+    "https://shop.example?from=email",
+    "https://user:secret@shop.example",
+  ])("refuses to start with %s as the order email origin", (origin) => {
+    expect(validate({ ORDER_EMAIL_ORIGIN: origin })).toThrow(
+      /ORDER_EMAIL_ORIGIN.*mustBeTheStorefrontOrigin/s,
+    );
+  });
+
+  it("refuses an order email origin that differs from the store", async () => {
+    process.env.STORE_ORIGIN = "https://shop.example";
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const { orderEmailOrigin } = await import("./order-email-origin");
+        expect(orderEmailOrigin("https://shop.example")).toBeDefined();
+        expect(orderEmailOrigin("https://other.example")).toBeUndefined();
+      });
+    } finally {
+      delete process.env.STORE_ORIGIN;
+    }
+  });
 });
