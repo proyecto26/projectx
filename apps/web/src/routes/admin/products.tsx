@@ -9,6 +9,7 @@ import { z } from "zod";
 import { storeMeta } from "@/config/store";
 import { csrf } from "@/cookies/session.server";
 import { ProductEditor, ProductList } from "@/pages/admin/Products";
+import { productsUrl } from "@/pages/admin/productsUrl";
 import { adminProducts } from "@/services/admin-products.server";
 import type { Route } from "./+types/products";
 
@@ -33,6 +34,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
     return {
       mode: "editor" as const,
       product: edit === "new" ? null : await api.load(edit),
+      filters: { search, status, page },
     };
   const list = await api.list({
     page,
@@ -84,7 +86,9 @@ export async function action({ request, url }: Route.ActionArgs) {
       edit === "new" ? undefined : edit,
       parsed.data,
     );
-    return redirect(`/admin/products?saved=${saved.id}`, { status: 303 });
+    return redirect(productsUrl(params.data, { saved: saved.id }), {
+      status: 303,
+    });
   } catch (error) {
     if (error instanceof Response && error.status === 400)
       return data(
@@ -114,6 +118,7 @@ export default function Products({
     <ProductEditor
       key={loaderData.product?.id ?? "new"}
       product={loaderData.product}
+      filters={loaderData.filters}
       error={actionData?.error}
     />
   ) : (
