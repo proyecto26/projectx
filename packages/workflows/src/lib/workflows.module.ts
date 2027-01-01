@@ -12,9 +12,11 @@ import { WorkerService, type WorkerServiceOptions } from "./worker.service";
 
 interface WorkerModuleAsyncOptions<T> {
   imports?: Array<Type<unknown> | DynamicModule | Promise<DynamicModule>>;
-  useFactory:
-    | ((...args: unknown[]) => Promise<WorkerServiceOptions<T>>)
-    | ((arg: T) => Promise<WorkerServiceOptions<T>> | WorkerServiceOptions<T>);
+  /** Receives the providers of `inject`, in the same order. */
+  useFactory: (
+    // biome-ignore lint/suspicious/noExplicitAny: As in NestJS, so a factory can declare its own types
+    ...args: any[]
+  ) => Promise<WorkerServiceOptions<T>> | WorkerServiceOptions<T>;
   inject?: Array<Type<unknown> | string | symbol>;
 }
 
