@@ -92,9 +92,9 @@ export class WorkersService
   ) {}
 
   async onApplicationBootstrap() {
-    this.connection = await NativeConnection.connect({
-      address: this.config.temporal.address,
-    });
+    this.connection = await NativeConnection.connect(
+      this.config.temporal.connection,
+    );
     await this.start(this.slots.interactive);
     await this.applyWindow();
     this.windowTimer = setInterval(() => {

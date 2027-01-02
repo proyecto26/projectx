@@ -108,6 +108,8 @@ getWorkflowClient() {
 - `TEMPORAL_HOST` - Temporal server address (format: `temporal:7233`)
 - `TEMPORAL_PORT` - Temporal server port (default: 7233)
 - `TEMPORAL_NAMESPACE` - Temporal namespace (default: `default`)
+- `TEMPORAL_TLS` - `true` for a server with TLS (default: `false`)
+- `TEMPORAL_API_KEY` - API key for Temporal Cloud; also turns TLS on
 ### Service-specific:
 - `AUTH_PORT` - Auth service port (default: 8081)
 - `ORDER_PORT` - Order service port (default: 8082)

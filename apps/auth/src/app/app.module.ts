@@ -1,7 +1,11 @@
 import path from "node:path";
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
-import { CoreModule, validateConfiguration } from "@projectx/core";
+import {
+  CoreModule,
+  temporalSecurity,
+  validateConfiguration,
+} from "@projectx/core";
 import { DbModule } from "@projectx/db";
 import { EmailModule } from "@projectx/email";
 import { WorkflowsModule } from "@proyecto26/temporal-workflows";
@@ -31,6 +35,7 @@ import { UserModule } from "./user/user.module";
       useFactory: (activitiesService: ActivitiesService) => ({
         activitiesService,
         workflowsPath: path.join(__dirname, "../workflows"),
+        connectionOptions: temporalSecurity(),
       }),
     }),
     UserModule,

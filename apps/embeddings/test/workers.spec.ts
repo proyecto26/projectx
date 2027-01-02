@@ -45,7 +45,10 @@ async function setup(bulkWindow?: string) {
     .mockResolvedValueOnce(bulk as unknown as Worker);
   const service = new WorkersService(
     {
-      temporal: { address: "localhost:7233", namespace: "default" },
+      temporal: {
+        connection: { address: "localhost:7233", tls: true, apiKey: "key" },
+        namespace: "default",
+      },
       bulkWindow,
     } as EmbedConfig,
     {} as Embedder,
@@ -64,6 +67,11 @@ describe("WorkersService", () => {
   it("reports a dead worker and still drains the other one", async () => {
     const { service, connection, interactive, bulk, died } = await setup();
     expect(service.healthy()).toBe(true);
+    expect(NativeConnection.connect).toHaveBeenCalledWith({
+      address: "localhost:7233",
+      tls: true,
+      apiKey: "key",
+    });
     bulk.fail(new Error("poller died"));
     await service.died;
     expect(died).toHaveBeenCalledOnce();

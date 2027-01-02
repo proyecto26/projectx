@@ -1,3 +1,4 @@
+import { temporalSecurity } from "@projectx/core";
 import {
   type PrismaService,
   SearchRepositoryService,
@@ -21,6 +22,14 @@ import {
   requireUrl,
 } from "./config";
 
+function security(env: NodeJS.ProcessEnv) {
+  try {
+    return temporalSecurity(env);
+  } catch (error) {
+    throw new ConfigurationError((error as Error).message);
+  }
+}
+
 /** What indexing needs. Text search runs without it. */
 export function searchConfig(env: NodeJS.ProcessEnv) {
   const required = (key: string) => requireEnv(env, key);
@@ -41,7 +50,7 @@ export function searchConfig(env: NodeJS.ProcessEnv) {
   return {
     profileId,
     embedImageUrl,
-    address: required("TEMPORAL_HOST"),
+    connection: { address: required("TEMPORAL_HOST"), ...security(env) },
     namespace: env.TEMPORAL_NAMESPACE || "default",
     originHosts,
     storage: {

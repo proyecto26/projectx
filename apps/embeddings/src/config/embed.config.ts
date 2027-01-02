@@ -1,3 +1,5 @@
+import { type TemporalSecurity, temporalSecurity } from "@projectx/core";
+
 export type EmbedRole = "text" | "image";
 
 export type EmbedConfig = {
@@ -8,7 +10,10 @@ export type EmbedConfig = {
   embedder: "transformers" | "fake";
   modelCacheDir: string;
   threads: number;
-  temporal: { address: string; namespace: string };
+  temporal: {
+    connection: { address: string } & TemporalSecurity;
+    namespace: string;
+  };
   /** `HH:MM-HH:MM` in UTC; unset means always open */
   bulkWindow: string | undefined;
   s3: {
@@ -75,7 +80,10 @@ export function loadEmbedConfig(
     modelCacheDir: env.MODEL_CACHE_DIR ?? "",
     threads,
     temporal: {
-      address: env.TEMPORAL_HOST ?? "",
+      connection: {
+        address: env.TEMPORAL_HOST ?? "",
+        ...temporalSecurity(env),
+      },
       namespace: env.TEMPORAL_NAMESPACE || "default",
     },
     bulkWindow: env.BULK_INGESTION_WINDOW || undefined,
