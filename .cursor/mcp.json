@@ -2,27 +2,27 @@
   "mcpServers": {
     "chrome-devtools": {
       "command": "npx",
-      "args": ["chrome-devtools-mcp@latest"]
+      "args": ["chrome-devtools-mcp@1.17.0"]
     },
     "playwright": {
       "command": "npx",
-      "args": ["-y", "@playwright/mcp@latest", "--vision"]
+      "args": ["-y", "@playwright/mcp@0.0.88", "--vision"]
     },
     "postgres": {
       "command": "npx",
       "args": [
         "-y",
-        "@modelcontextprotocol/server-postgres",
+        "@modelcontextprotocol/server-postgres@0.6.2",
         "postgresql://postgres:postgres@localhost:5432/postgres"
       ]
     },
     "stripe": {
       "command": "npx",
-      "args": ["-y", "@stripe/mcp@latest", "--tools=all"]
+      "args": ["-y", "@stripe/mcp@0.3.4", "--tools=all"]
     },
     "context7": {
       "command": "npx",
-      "args": ["-y", "@upstash/context7-mcp@latest"]
+      "args": ["-y", "@upstash/context7-mcp@4.9.22"]
     },
     "temporal-docs": {
       "transport": "http",
