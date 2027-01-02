@@ -14,6 +14,8 @@ import { ActivitiesModule } from "./activities/activities.module";
 import { ActivitiesService } from "./activities/activities.service";
 import { AppController } from "./app.controller";
 import { AppService } from "./app.service";
+import { CustomerAdminController } from "./order/customer-admin.controller";
+import { CustomerAdminService } from "./order/customer-admin.service";
 import { OrderModule } from "./order/order.module";
 import { OrderAdminController } from "./order/order-admin.controller";
 
@@ -39,7 +41,7 @@ import { OrderAdminController } from "./order/order-admin.controller";
     PaymentModule,
     OrderModule,
   ],
-  controllers: [AppController, OrderAdminController],
-  providers: [AppService],
+  controllers: [CustomerAdminController, AppController, OrderAdminController],
+  providers: [AppService, CustomerAdminService],
 })
 export class AppModule {}
