@@ -586,7 +586,7 @@ Import them from `@proyecto26/temporal-workflow-client/react`.
 | `requestedId` | The id it was requested with, if the backend decided another |
 | `start(input)` | Starts and follows. It never starts a second workflow for the same session |
 | `resume()` | Follows a workflow already running |
-| `cancel()` | Requests the cancellation and keeps following until it ends |
+| `cancel()` | Requests the cancellation and keeps following until it ends, or until it's stopped or removed |
 | `actions.name(input, { signal, actionId }?)` | One function for each declared action. Rejects if the backend refuses it, without changing `status` |
 | `stop()` | Stops listening. The workflow keeps running |
 | `clearError()` | Clears the error |

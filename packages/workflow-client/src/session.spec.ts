@@ -211,6 +211,45 @@ describe("WorkflowSession", () => {
     expect(session.getSnapshot().isCancelling).toBe(false);
   });
 
+  it("stays stopped when stopped while the cancellation is answered", async () => {
+    const { transport, offsets } = fakeTransport(async function* ({ signal }) {
+      yield { type: "state", state: { status: "Pending" } };
+      await hang(signal);
+    });
+    let answer: () => void = () => undefined;
+    transport.cancel.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(undefined);
+        }),
+    );
+    const session = new WorkflowSession({ id: "a", transport });
+    await session.start({});
+
+    const cancelling = session.cancel();
+    await vi.waitFor(() => expect(transport.cancel).toHaveBeenCalled());
+    session.stop();
+    answer();
+    await cancelling;
+    expect(session.getSnapshot().status).toBe("idle");
+    expect(offsets).toHaveLength(1);
+
+    // It can be followed again when someone asks for it
+    session.resume();
+    expect(session.getSnapshot().status).toBe("running");
+    session.stop();
+  });
+
+  it("follows a workflow nobody was following after cancelling it", async () => {
+    const { transport, offsets } = fakeTransport(async function* () {
+      yield { type: "finish", state: { status: "Failed" }, status: "FAILED" };
+    });
+    const session = new WorkflowSession({ id: "a", transport });
+    await session.cancel();
+    await settled(session, "finished");
+    expect(offsets).toHaveLength(1);
+  });
+
   it("gives the error back when a cancellation fails", async () => {
     // biome-ignore lint/correctness/useYield: A stream that fails or waits without events
     const { transport } = fakeTransport(async function* ({ signal }) {
@@ -366,6 +405,31 @@ describe("WorkflowRegistry", () => {
 });
 
 describe("WorkflowRegistry cleanup and ids", () => {
+  it("doesn't bring back a workflow removed during its cancellation", async () => {
+    const { transport } = fakeTransport(async function* ({ signal }) {
+      yield { type: "state", state: { status: "Pending" } };
+      await hang(signal);
+    });
+    let answer: () => void = () => undefined;
+    transport.cancel.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(undefined);
+        }),
+    );
+    const registry = new WorkflowRegistry({ transport });
+    const session = registry.session("a");
+    await session.start({});
+
+    const cancelling = session.cancel();
+    await vi.waitFor(() => expect(transport.cancel).toHaveBeenCalled());
+    registry.remove("a");
+    answer();
+    await cancelling;
+    expect(registry.has("a")).toBe(false);
+    expect(registry.list()).toEqual([]);
+  });
+
   const memoryStorage = (): WorkflowStorage & { value?: string } => ({
     getItem() {
       return this.value ?? null;
