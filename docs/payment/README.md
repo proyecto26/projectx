@@ -155,11 +155,13 @@ If you need a public endpoint, set `NGROK_AUTHTOKEN` locally and run `docker com
 
 Set `ORDER_EMAIL_ORIGIN` on the Order service to the public HTTPS origin of your storefront, without a path. If you set [`STORE_ORIGIN`](../architecture/README.md#storefront), both origins must match. Setting the storefront origin alone keeps order email disabled. For local development, `http://localhost:3000` also works. Configure the [transactional sender](../architecture/README.md#transactional-email-rollout) and restart Order. Order refuses to start with an invalid or mismatched origin. Leave the origin empty to disable order email independently of login codes.
 
-Open the local [confirmation](http://localhost:3000/email/order_success), [failed payment](http://localhost:3000/email/order_failed) and [cancellation](http://localhost:3000/email/order_cancelled) previews to check the layout with sample data. Previews never send mail. See the [browser captures and delivery checks](../qa/order-email/README.md).
+Open the local [confirmation](http://localhost:3000/email/order_success), [failed payment](http://localhost:3000/email/order_failed), [cancellation](http://localhost:3000/email/order_cancelled) and [refund](http://localhost:3000/email/order_refunded) previews to check the layout with sample data. Previews never send mail. See the [browser captures and delivery checks](../qa/order-email/README.md).
 
 After settlement, a separate Temporal workflow reads the buyer, purchased quantities, recorded prices and totals from the order. The receipt links to the signed-in buyer’s order summary. A retryable decline leaves the order pending and sends nothing. The final failed or cancelled notice explains that the customer was not charged. Refunds do not trigger a cancellation notice.
 
-Delivery uses one workflow ID and one provider key per order reference. The activity retries transient errors up to six times within ten minutes. A permanent rejection or exhausted retries leave the payment and order unchanged. Check the `deliverOrderEmail` workflow in Temporal to diagnose delivery.
+When a full refund completes, the buyer gets an email with the amount, whether the refund came from **Admin → Orders** or the Stripe dashboard. A pending, partial or failed refund sends nothing. If you turned on **Email customers for refunds** in Stripe, buyers may get two emails.
+
+Delivery uses one workflow ID and one provider key per order reference. The activity retries transient errors up to six times within ten minutes. A permanent rejection or exhausted retries leave the payment and order unchanged. A refund uses its own ID and key, so repeated Stripe events send one email. Check the `deliverOrderEmail` and `deliverRefundEmail` workflows in Temporal to diagnose delivery.
 
 ## Monitoring and Debugging
 

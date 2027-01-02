@@ -17,22 +17,29 @@ const intent = {
 
 function setup(type: string) {
   const onEvent = jest.fn();
+  const findRecent = jest.fn();
+  const start = jest.fn();
+  const refund = { object: "refund", payment_intent: "pi_1" };
   const signal = jest.fn().mockResolvedValue(undefined);
   const stripe = {
-    constructWebhookEvent: jest.fn(() => ({ id: "evt_1", type })),
+    constructWebhookEvent: jest.fn(() => ({
+      id: "evt_1",
+      type,
+      data: { object: refund },
+    })),
     handleWebhookEvent: jest.fn(() => intent),
     describePaymentFailure: jest.fn(),
   };
   const service = new AppService(
     { get: () => "orders" } as unknown as ConfigService,
     {
-      client: { workflow: { getHandle: () => ({ signal }) } },
+      client: { workflow: { start, getHandle: () => ({ signal }) } },
     } as unknown as ClientService,
     stripe as unknown as StripeService,
     {} as unknown as OrderRepositoryService,
-    { onEvent } as unknown as RefundService,
+    { onEvent, findRecent } as unknown as RefundService,
   );
-  return { service, signal, stripe, onEvent };
+  return { service, signal, stripe, onEvent, findRecent, start };
 }
 
 describe("AppService.handleWebhook", () => {
@@ -44,7 +51,9 @@ describe("AppService.handleWebhook", () => {
   ])("routes signed %s events outside the closed workflow", async (type) => {
     const { service, stripe, signal, onEvent } = setup(type);
     await service.handleWebhook("{}", "sig");
-    expect(onEvent).toHaveBeenCalledWith({ id: "evt_1", type });
+    expect(onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "evt_1", type }),
+    );
     expect(signal).not.toHaveBeenCalled();
     expect(stripe.handleWebhookEvent).not.toHaveBeenCalled();
     stripe.constructWebhookEvent.mockImplementation(() => {
@@ -54,6 +63,18 @@ describe("AppService.handleWebhook", () => {
       "Webhook Error",
     );
     expect(onEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the refund email, and asks Stripe to retry if it can't", async () => {
+    const { service, findRecent, start } = setup("refund.updated");
+    findRecent.mockResolvedValue({ referenceId: "ref", refundId: "re_1" });
+    await service.handleWebhook("{}", "sig");
+    expect(findRecent).toHaveBeenCalledWith({ transactionId: "pi_1" });
+    expect(start).toHaveBeenCalledTimes(1);
+    start.mockRejectedValueOnce(new Error("Temporal unavailable"));
+    await expect(service.handleWebhook("{}", "sig")).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 
   it("sends a declined attempt to the workflow, classified", async () => {

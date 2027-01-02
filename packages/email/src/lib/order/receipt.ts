@@ -15,7 +15,7 @@ export type OrderReceipt = OrderEmailData & {
   total: number;
 };
 
-const usd = new Intl.NumberFormat("en-US", {
+export const usd = new Intl.NumberFormat("en-US", {
   currency: "USD",
   style: "currency",
 });

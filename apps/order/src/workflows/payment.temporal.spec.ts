@@ -9,7 +9,10 @@ import {
   paymentWebHookEventSignal,
 } from "@projectx/core/workflows";
 import { WorkflowFailedError } from "@temporalio/client";
-import { ApplicationFailure } from "@temporalio/common";
+import {
+  ApplicationFailure,
+  WorkflowExecutionAlreadyStartedError,
+} from "@temporalio/common";
 import { TestWorkflowEnvironment } from "@temporalio/testing";
 import {
   bundleWorkflowCode,
@@ -19,7 +22,9 @@ import {
   Worker,
 } from "@temporalio/worker";
 
+import { refundEmailOptions } from "../order-email-options";
 import { createOrder } from "./order.workflow";
+import { deliverRefundEmail } from "./order-email.workflow";
 
 // Runs both workflows on a real Temporal test server, with time skipping and the
 // activities replaced, so the order of signals, timers and replay are real
@@ -40,6 +45,9 @@ const makeActivities = () => ({
   resolveFailedSetup: jest.fn(async () => ({ orderId: 1, status: "Failed" })),
   sendOrderEmail: jest
     .fn<Promise<void>, [string]>()
+    .mockResolvedValue(undefined),
+  sendRefundEmail: jest
+    .fn<Promise<void>, [string, string]>()
     .mockResolvedValue(undefined),
   cancelPayment: jest.fn(async () => "cancelled"),
   reportPaymentFailed: jest.fn(async () => undefined),
@@ -186,6 +194,29 @@ const emailFor = (workflowId: string) =>
   env.client.workflow.getHandle(`order-email-${referenceOf(workflowId)}`);
 
 describe("payments on a Temporal server", () => {
+  it("sends one email per refund, however many events arrive", async () => {
+    activities.sendRefundEmail.mockRejectedValueOnce(
+      new Error("Provider away"),
+    );
+    await withWorker(async () => {
+      const start = (refundId: string) =>
+        env.client.workflow.start(deliverRefundEmail, {
+          ...refundEmailOptions("ref", refundId),
+          taskQueue,
+        });
+      await (await start("re_1")).result();
+      await expect(start("re_1")).rejects.toBeInstanceOf(
+        WorkflowExecutionAlreadyStartedError,
+      );
+      await (await start("re_2")).result();
+      expect(activities.sendRefundEmail.mock.calls).toEqual([
+        ["ref", "re_1"],
+        ["ref", "re_1"],
+        ["ref", "re_2"],
+      ]);
+    });
+  }, 60_000);
+
   it("keeps the charge confirmed when receipt delivery fails", async () => {
     activities.sendOrderEmail
       .mockRejectedValueOnce(new Error("Temporary delivery failure"))

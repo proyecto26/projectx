@@ -73,6 +73,27 @@ const event = (object: object = refund, type = "refund.updated") =>
   ({ type, data: { object } }) as StripeRefundEvent;
 
 describe("Full refunds", () => {
+  it("only finds refunds of the last day", async () => {
+    jest.useFakeTimers({ now: new Date("2027-01-02T12:00:00Z") });
+    try {
+      const found = { referenceId: "ref", refundId: "re_test" };
+      const findFirst = jest.fn().mockResolvedValue({ order: found });
+      const service = new RefundService(
+        { payment: { findFirst } } as unknown as PrismaService,
+        {} as StripeService,
+      );
+      expect(await service.findRecent({ orderId: 8 })).toEqual(found);
+      expect(findFirst.mock.calls[0][0].where).toEqual({
+        orderId: 8,
+        provider: "Stripe",
+        status: "Refunded",
+        updatedAt: { gte: new Date("2027-01-01T12:00:00Z") },
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("records a late failure for the settled refund without reopening the order", async () => {
     const { service, stripe, payment, order, update } = fixture();
     await service.request(8);

@@ -150,6 +150,20 @@ describe("OrderAdminController", () => {
     });
   });
 
+  it("completes a refund even if its email can't start", async () => {
+    const refunds = module.get(RefundService);
+    jest.spyOn(refunds, "request").mockResolvedValue({ status: "Refunded" });
+    jest
+      .spyOn(app, "notifyRefundedOrder")
+      .mockRejectedValue(new Error("Unavailable"));
+    await expect(controller.refundOrder(2)).resolves.toEqual({
+      status: "Refunded",
+    });
+    await controller.checkRefund(2);
+    expect(app.notifyRefundedOrder).toHaveBeenCalledTimes(2);
+    expect(app.notifyRefundedOrder).toHaveBeenCalledWith({ orderId: 2 });
+  });
+
   it("closes a paymentless order even if its workflow already ended", async () => {
     jest.spyOn(service, "getPendingOrder").mockResolvedValue({
       status: "Pending",

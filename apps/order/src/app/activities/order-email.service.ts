@@ -47,14 +47,8 @@ export class OrderEmailService {
   ) {}
 
   async send(referenceId: string) {
-    const configured = this.config.get<string>("ORDER_EMAIL_ORIGIN")?.trim();
-    if (!configured) return;
-    const origin = orderEmailOrigin(configured);
-    if (!origin)
-      throw ApplicationFailure.nonRetryable(
-        "Set ORDER_EMAIL_ORIGIN to the storefront origin",
-        "InvalidOrderEmailOrigin",
-      );
+    const origin = this.origin();
+    if (!origin) return;
     const order = await this.prisma.order.findUniqueOrThrow({
       where: { referenceId },
       select: {
@@ -90,17 +84,73 @@ export class OrderEmailService {
       tax: Number(order.taxAmount),
       total: Number(order.totalPrice),
     });
+    await this.deliver(
+      order.user.email,
+      `${message.title} · #${orderId}`,
+      html,
+      message.template,
+      `order/${referenceId}`,
+    );
+  }
+
+  /** Tells the buyer about a full refund, unless the bank returned it since. */
+  async sendRefund(referenceId: string, refundId: string) {
+    const origin = this.origin();
+    if (!origin) return;
+    const order = await this.prisma.order.findUniqueOrThrow({
+      where: { referenceId },
+      select: {
+        id: true,
+        refundId: true,
+        user: { select: { email: true } },
+        payment: { select: { status: true, amount: true } },
+      },
+    });
+    if (
+      order.refundId !== refundId ||
+      order.payment?.status !== PaymentStatus.Refunded
+    )
+      return;
+    const html = getEmailTemplate(EmailTemplates.OrderRefunded, {
+      orderId: order.id,
+      orderUrl: `${origin}/order/${order.id}/summary`,
+      amount: Number(order.payment.amount),
+    });
+    await this.deliver(
+      order.user.email,
+      `Order refunded · #${order.id}`,
+      html,
+      EmailTemplates.OrderRefunded,
+      `refund/${refundId}`,
+    );
+  }
+
+  private origin() {
+    const configured = this.config.get<string>("ORDER_EMAIL_ORIGIN")?.trim();
+    if (!configured) return;
+    const origin = orderEmailOrigin(configured);
+    if (!origin)
+      throw ApplicationFailure.nonRetryable(
+        "Set ORDER_EMAIL_ORIGIN to the storefront origin",
+        "InvalidOrderEmailOrigin",
+      );
+    return origin;
+  }
+
+  private async deliver(
+    to: string,
+    subject: string,
+    html: string | null,
+    template: EmailTemplates,
+    idempotencyKey: string,
+  ) {
     if (!html)
       throw ApplicationFailure.nonRetryable("Order email template missing");
     try {
       await this.email.sendEmail(
-        {
-          to: order.user.email,
-          subject: `${message.title} · #${orderId}`,
-          html,
-        },
-        message.template,
-        `order/${referenceId}`,
+        { to, subject, html },
+        template,
+        idempotencyKey,
       );
     } catch (error) {
       if (

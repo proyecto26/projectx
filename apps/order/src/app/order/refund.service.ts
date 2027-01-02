@@ -24,6 +24,23 @@ export class RefundService {
     private readonly stripe: StripeService,
   ) {}
 
+  /**
+   * The refunded order, if that happened in the last day. Stripe can send
+   * events about a refund for days, and the buyer was told by then.
+   */
+  async findRecent(where: { orderId: number } | { transactionId: string }) {
+    const payment = await this.db.payment.findFirst({
+      where: {
+        ...where,
+        provider: "Stripe",
+        status: "Refunded",
+        updatedAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+      },
+      select: { order: { select: { referenceId: true, refundId: true } } },
+    });
+    return payment?.order;
+  }
+
   async request(id: number, mode: "start" | "resume" = "start") {
     // Shipment and refund compete for the same row. Commit the reservation
     // before contacting Stripe, including when its response might be lost.

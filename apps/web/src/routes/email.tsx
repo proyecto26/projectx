@@ -36,6 +36,8 @@ function preview(template: string, url: string) {
     case EmailTemplates.OrderCancelled:
     case EmailTemplates.OrderFailed:
       return getEmailTemplate(template, order);
+    case EmailTemplates.OrderRefunded:
+      return getEmailTemplate(template, { ...order, amount: 86.5 });
     case EmailTemplates.OrderSuccess:
       return getEmailTemplate(template, {
         ...order,

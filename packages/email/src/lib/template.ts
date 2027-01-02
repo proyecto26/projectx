@@ -6,6 +6,7 @@ export enum EmailTemplates {
   OrderSuccess = "order_success",
   OrderFailed = "order_failed",
   OrderCancelled = "order_cancelled",
+  OrderRefunded = "order_refunded",
 }
 
 export function getEmailTemplate<T extends EmailTemplates>(
