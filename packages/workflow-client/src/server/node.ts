@@ -8,6 +8,11 @@ export async function pipeWorkflowResponse(
   response: Response,
   res: ServerResponse,
 ): Promise<void> {
+  // The client left before getting here, so its "close" event won't come again
+  if (res.destroyed) {
+    void response.body?.cancel().catch(() => undefined);
+    return;
+  }
   res.statusCode = response.status;
   response.headers.forEach((value, key) => {
     res.setHeader(key, value);
@@ -27,7 +32,7 @@ export async function pipeWorkflowResponse(
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (!res.write(value)) {
+      if (!res.write(value) && !res.destroyed) {
         await new Promise<void>((resolve) => {
           const proceed = () => {
             res.off("drain", proceed);
