@@ -11,3 +11,10 @@ const delivery = proxyActivities<ActivitiesService>({
 export async function deliverOrderEmail(referenceId: string) {
   await delivery.sendOrderEmail(referenceId);
 }
+
+export async function deliverRefundEmail(
+  referenceId: string,
+  refundId: string,
+) {
+  await delivery.sendRefundEmail(referenceId, refundId);
+}

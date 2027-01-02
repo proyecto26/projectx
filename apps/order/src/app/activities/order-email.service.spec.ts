@@ -16,7 +16,8 @@ function delivery(
   const findUniqueOrThrow = jest.fn().mockResolvedValue({
     id: 27,
     status,
-    payment: payment ? { status: payment } : null,
+    refundId: "re_1",
+    payment: payment ? { status: payment, amount: "52.50" } : null,
     user: { email: "buyer@example.test" },
     items: [
       {
@@ -42,6 +43,7 @@ function delivery(
   );
   return {
     send: () => service.send("order-reference"),
+    refund: (id = "re_1") => service.sendRefund("order-reference", id),
     sendEmail,
     findUniqueOrThrow,
   };
@@ -103,9 +105,39 @@ describe("order delivery", () => {
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
+  it("tells the buyer about a full refund", async () => {
+    const { refund, sendEmail } = delivery("Cancelled", "Refunded");
+    await refund();
+    const [mail, template, key] = sendEmail.mock.calls[0];
+    expect(template).toBe(EmailTemplates.OrderRefunded);
+    expect(key).toBe("refund/re_1");
+    expect(mail.to).toBe("buyer@example.test");
+    expect(mail.subject).toBe("Order refunded · #27");
+    for (const value of [
+      "refunded $52.50",
+      "5 to 10 business days",
+      "https://shop.example/order/27/summary",
+    ])
+      expect(mail.html).toContain(value);
+  });
+
+  it("skips a refund that the bank returned or another one replaced", async () => {
+    const failed = delivery("Cancelled", "RefundFailed");
+    await failed.refund();
+    expect(failed.sendEmail).not.toHaveBeenCalled();
+    const replaced = delivery("Cancelled", "Refunded");
+    await replaced.refund("re_old");
+    expect(replaced.sendEmail).not.toHaveBeenCalled();
+  });
+
   it("does not query customer data until delivery is enabled", async () => {
-    const { send, findUniqueOrThrow } = delivery("Confirmed", "Completed", "");
+    const { send, refund, findUniqueOrThrow } = delivery(
+      "Confirmed",
+      "Completed",
+      "",
+    );
     await send();
+    await refund();
     expect(findUniqueOrThrow).not.toHaveBeenCalled();
   });
 

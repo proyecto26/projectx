@@ -43,9 +43,12 @@ import { RefundService } from "./order/refund.service";
 
 // Temporal entry points for the order lifecycle
 
-import { orderEmailOptions } from "../order-email-options";
+import { orderEmailOptions, refundEmailOptions } from "../order-email-options";
 import { createOrder } from "../workflows/order.workflow";
-import { deliverOrderEmail } from "../workflows/order-email.workflow";
+import {
+  deliverOrderEmail,
+  deliverRefundEmail,
+} from "../workflows/order-email.workflow";
 
 const orderServerActions = defineServerActions(orderActions, {
   cancel: signalAction(cancelWorkflowSignal),
@@ -280,6 +283,23 @@ export class AppService {
     }
   }
 
+  /** Starts the email about a full refund. Repeating it sends nothing new. */
+  async notifyRefundedOrder(
+    where: { orderId: number } | { transactionId: string },
+  ) {
+    if (!this.configService.get<string>("ORDER_EMAIL_ORIGIN")?.trim()) return;
+    const order = await this.refunds.findRecent(where);
+    if (!order?.refundId) return;
+    try {
+      await this.getWorkflowClient().start(deliverRefundEmail, {
+        ...refundEmailOptions(order.referenceId, order.refundId),
+        taskQueue: this.taskQueue,
+      });
+    } catch (error) {
+      if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
+    }
+  }
+
   async cancelOrder(user: Pick<AuthUser, "id">, referenceId: string) {
     this.logger.log(`cancelOrder(${referenceId}) - cancelling order`);
     const handle = await this.getOwnedWorkflowHandle(user, referenceId);
@@ -314,6 +334,10 @@ export class AppService {
         event.type === "charge.refunded"
       ) {
         await this.refunds.onEvent(event);
+        const intent = event.data.object.payment_intent;
+        const transactionId = typeof intent === "string" ? intent : intent?.id;
+        // If it can't start, Stripe sends the event again
+        if (transactionId) await this.notifyRefundedOrder({ transactionId });
         return { received: true };
       }
 

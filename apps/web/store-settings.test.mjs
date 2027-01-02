@@ -103,6 +103,7 @@ test("store navigation, support and email links resolve and reflect account acce
     "order_success",
     "order_cancelled",
     "order_failed",
+    "order_refunded",
   ]) {
     await page.goto(`${origin}/email/${template}`);
     assert.ok(

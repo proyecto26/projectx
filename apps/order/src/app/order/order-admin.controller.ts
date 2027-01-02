@@ -6,6 +6,7 @@ import {
   Head,
   Header,
   HttpCode,
+  Logger,
   Param,
   ParseIntPipe,
   Patch,
@@ -40,6 +41,8 @@ import { RefundService } from "./refund.service";
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class OrderAdminController {
+  private readonly logger = new Logger(OrderAdminController.name);
+
   constructor(
     private readonly orderService: OrderService,
     private readonly appService: AppService,
@@ -125,14 +128,14 @@ export class OrderAdminController {
   @HttpCode(200)
   @ApiOperation({ summary: "Refund an entire paid order before shipment" })
   async refundOrder(@Param("id", ParseIntPipe) id: number) {
-    return this.refunds.request(id);
+    return this.refund(id);
   }
 
   @Post(":id/refund/check")
   @HttpCode(200)
   @ApiOperation({ summary: "Reconcile a previously requested refund" })
   async checkRefund(@Param("id", ParseIntPipe) id: number) {
-    return this.refunds.request(id, "resume");
+    return this.refund(id, "resume");
   }
 
   @Post(":id/cancel")
@@ -172,5 +175,14 @@ export class OrderAdminController {
     // The payment workflow resolves races with Stripe before persisting a final state.
     await this.appService.cancelOrder({ id: order.userId }, order.referenceId);
     return { message: "Cancellation requested" };
+  }
+
+  private async refund(id: number, mode?: "resume") {
+    const result = await this.refunds.request(id, mode);
+    // The refund is done. Stripe's events start the email if this can't.
+    await this.appService
+      .notifyRefundedOrder({ orderId: id })
+      .catch(() => this.logger.warn("Refund email was not started"));
+    return result;
   }
 }

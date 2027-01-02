@@ -17,6 +17,10 @@ export class ActivitiesService {
     await this.delivery.send(referenceId);
   }
 
+  async sendRefundEmail(referenceId: string, refundId: string) {
+    await this.delivery.sendRefund(referenceId, refundId);
+  }
+
   async createOrder(data: OrderWorkflowData) {
     try {
       // Use the first schedule time, not the start of this particular retry.

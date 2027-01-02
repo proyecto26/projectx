@@ -6,32 +6,75 @@ import type { OrderRepositoryService } from "@projectx/db";
 import type { StripeService } from "@projectx/payment";
 import type { ClientService } from "@proyecto26/temporal-workflows";
 import { WorkflowNotFoundError } from "@temporalio/client";
+import { WorkflowExecutionAlreadyStartedError } from "@temporalio/common";
 import { AppService } from "./app.service";
 import type { RefundService } from "./order/refund.service";
 
-function setup() {
+function setup(origin = "https://shop.example") {
   const start = jest.fn();
+  const findRecent = jest
+    .fn()
+    .mockResolvedValue({ referenceId: "ref", refundId: "re_1" });
   const signal = jest.fn().mockResolvedValue(undefined);
   const describe = jest
     .fn()
     .mockResolvedValue({ searchAttributes: { UserId: [1] } });
   const service = new AppService(
-    new ConfigService({ temporal: { taskQueue: "orders" } }),
+    new ConfigService({
+      temporal: { taskQueue: "orders" },
+      ORDER_EMAIL_ORIGIN: origin,
+    }),
     {
       client: { workflow: { start, getHandle: () => ({ describe, signal }) } },
     } as unknown as ClientService,
     createMock<StripeService>(),
     createMock<OrderRepositoryService>(),
-    createMock<RefundService>(),
+    createMock<RefundService>({ findRecent }),
   );
   return {
     start,
+    findRecent,
+    notifyRefund: () => service.notifyRefundedOrder({ orderId: 27 }),
     notify: () => service.notifyCancelledOrder("ref"),
     cancel: () => service.cancelOrder({ id: 1 }, "ref"),
     describe,
     signal,
   };
 }
+
+describe("AppService.notifyRefundedOrder", () => {
+  it("starts one email per refund", async () => {
+    const { start, notifyRefund } = setup();
+    await notifyRefund();
+    expect(start).toHaveBeenCalledWith(expect.any(Function), {
+      args: ["ref", "re_1"],
+      taskQueue: "orders",
+      workflowId: "refund-email-re_1",
+      workflowIdReusePolicy: "REJECT_DUPLICATE",
+    });
+    start.mockRejectedValueOnce(
+      new WorkflowExecutionAlreadyStartedError("started", "id", "type"),
+    );
+    await expect(notifyRefund()).resolves.toBeUndefined();
+  });
+
+  it("lets the caller try again when Temporal is away", async () => {
+    const { start, notifyRefund } = setup();
+    start.mockRejectedValueOnce(new Error("Unavailable"));
+    await expect(notifyRefund()).rejects.toThrow("Unavailable");
+  });
+
+  it("starts nothing without a recent refund or with order emails off", async () => {
+    const { start, findRecent, notifyRefund } = setup();
+    findRecent.mockResolvedValueOnce(undefined);
+    await notifyRefund();
+    expect(start).not.toHaveBeenCalled();
+    const off = setup(" ");
+    await off.notifyRefund();
+    expect(off.findRecent).not.toHaveBeenCalled();
+    expect(off.start).not.toHaveBeenCalled();
+  });
+});
 
 describe("AppService.cancelOrder", () => {
   it("keeps an admin cancellation final if notification scheduling fails", async () => {
