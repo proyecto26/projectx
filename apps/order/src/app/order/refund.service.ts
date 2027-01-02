@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -16,6 +17,24 @@ import {
 const cents = (amount: unknown) => Math.round(Number(amount) * 100);
 const intentId = (value: StripeRefund["payment_intent"]) =>
   typeof value === "string" ? value : value?.id;
+const isActive = ({ status }: StripeRefund) =>
+  status !== "failed" && status !== "canceled";
+
+/** Adds up what Stripe returned, in one refund or in several parts. */
+function summarize(refunds: StripeRefund[], intent: string, amount: number) {
+  const active = refunds.filter(
+    (refund) =>
+      isActive(refund) &&
+      refund.currency === "usd" &&
+      intentId(refund.payment_intent) === intent,
+  );
+  const returned = active.reduce((total, refund) => total + refund.amount, 0);
+  return {
+    returned,
+    covered: returned === amount,
+    pending: active.some((refund) => refund.status !== "succeeded"),
+  };
+}
 
 @Injectable()
 export class RefundService {
@@ -59,50 +78,63 @@ export class RefundService {
         amount: cents(payment.amount),
         refundRequestId,
         refundId: current.refundId,
-        retry: !!current.refundRequestId,
       };
     });
     if (!order) return { status: "Refunded" };
 
     const { intent, amount, refundRequestId, refundId } = order;
-    let refund: StripeRefund;
+    let refunds: StripeRefund[];
+    let created: StripeRefund | undefined;
     try {
-      // Read back a pending refund or recover a lost response even after
-      // Stripe's idempotency window has elapsed.
-      const existing = refundId
-        ? await this.stripe.getRefund(refundId)
-        : order.retry
-          ? await this.stripe.findFullRefund(intent, amount)
-          : undefined;
-      refund =
-        existing ??
-        (await this.stripe.refundPaymentIntent(
+      // Stripe may have returned the money already, from its dashboard or after
+      // a lost response. Create a refund only when this payment has none.
+      refunds = await this.stripe.listRefunds(intent);
+      if (
+        !refundId &&
+        !refunds.some(
+          (refund) =>
+            isActive(refund) ||
+            refund.metadata?.refundRequestId === refundRequestId,
+        )
+      ) {
+        created = await this.stripe.refundPaymentIntent(
           intent,
           amount,
           refundRequestId,
-        ));
+        );
+        refunds = [created, ...refunds];
+      }
     } catch (error) {
       if (error instanceof RefundRejectedError) {
-        await this.db.order.updateMany({
-          where: { id, refundRequestId, refundId: null, status: "Confirmed" },
-          data: { refundRequestId: null },
-        });
+        await this.release(id, refundRequestId);
         throw new BadRequestException("Stripe rejected the refund");
       }
       throw new ServiceUnavailableException("Refund status unavailable");
     }
     if (
-      intentId(refund.payment_intent) !== intent ||
-      refund.amount !== amount ||
-      refund.currency !== "usd"
+      created &&
+      (intentId(created.payment_intent) !== intent ||
+        created.amount !== amount ||
+        created.currency !== "usd")
     )
       throw new ServiceUnavailableException(
         "Refund details do not match the payment",
       );
-    const status = await this.apply(id, refund, refundRequestId);
+    const status = await this.apply(id, intent, refunds, created?.id);
+    if (status === "Partial") {
+      await this.release(id, refundRequestId);
+      throw new ConflictException("Stripe returned part of the payment");
+    }
     if (status === "Failed")
       throw new BadRequestException("Stripe rejected the refund");
     return { status };
+  }
+
+  private async release(id: number, refundRequestId: string) {
+    await this.db.order.updateMany({
+      where: { id, refundRequestId, refundId: null, status: "Confirmed" },
+      data: { refundRequestId: null },
+    });
   }
 
   async onEvent(event: StripeRefundEvent) {
@@ -119,17 +151,21 @@ export class RefundService {
     });
     if (matches.length > 1) throw new Error("Ambiguous payment");
     const payment = matches[0];
-    if (!payment || cents(payment.amount) !== object.amount) return;
-    // Events can be delivered out of order. A charge also reports partial
-    // refunds and has no authoritative refund status.
-    const refund =
-      object.object === "charge"
-        ? await this.stripe.findFullRefund(intent, object.amount)
-        : await this.stripe.getRefund(object.id);
-    if (refund) await this.apply(payment.orderId, refund);
+    if (!payment) return;
+    if (object.object === "charge" && cents(payment.amount) !== object.amount)
+      return;
+    // Events can be delivered out of order, and one refund can be a part of the
+    // payment. Read every refund to know how much was returned.
+    const refunds = await this.stripe.listRefunds(intent);
+    await this.apply(payment.orderId, intent, refunds);
   }
 
-  private async apply(id: number, refund: StripeRefund, attempt?: string) {
+  private async apply(
+    id: number,
+    intent: string,
+    refunds: StripeRefund[],
+    createdId?: string,
+  ) {
     return this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "order" WHERE id = ${id} FOR UPDATE`;
       const order = await tx.order.findUniqueOrThrow({
@@ -140,16 +176,22 @@ export class RefundService {
       if (
         !payment ||
         payment.provider !== "Stripe" ||
-        payment.transactionId !== intentId(refund.payment_intent) ||
-        refund.currency !== "usd" ||
-        cents(payment.amount) !== refund.amount ||
+        payment.transactionId !== intent ||
         !payment.amount.equals(order.totalPrice)
       )
         throw new Error("Refund does not match payment");
+      const { returned, covered, pending } = summarize(
+        refunds,
+        intent,
+        cents(payment.amount),
+      );
+      // The order keeps the newest refund that held or cancelled it. A list
+      // without that refund is older and can't say that a part failed.
+      const known = refunds.some((refund) => refund.id === order.refundId);
       if (order.status === "Cancelled" && payment.status === "Refunded") {
         // The bank can return a previously successful refund. Keep its ID
         // and the cancellation so retries cannot ship or initiate a new payout.
-        if (refund.status === "failed" && order.refundId === refund.id) {
+        if (!covered && known) {
           await tx.order.update({
             where: { id },
             data: { payment: { update: { status: "RefundFailed" } } },
@@ -159,31 +201,38 @@ export class RefundService {
         return "Refunded";
       }
       // Ask Stripe to redeliver if the payment workflow is still settling.
-      if (order.status === "Pending") throw new Error("Payment not settled");
+      if ((covered || pending) && order.status === "Pending")
+        throw new Error("Payment not settled");
       if (order.status !== "Confirmed" || payment.status !== "Completed")
         return "Failed";
-      if (refund.status === "failed" || refund.status === "canceled") {
-        if (
-          order.refundId === refund.id ||
-          (order.refundRequestId &&
-            order.refundRequestId ===
-              (attempt ?? refund.metadata?.refundRequestId))
-        )
+      const refundId = refunds.find(isActive)?.id;
+      // Hold the shipment until Stripe settles every part, even if they don't
+      // add up to the payment yet.
+      if (pending) {
+        await tx.order.update({ where: { id }, data: { refundId } });
+        return "Pending";
+      }
+      if (!covered) {
+        const failed = refunds.some(
+          (refund) =>
+            !isActive(refund) &&
+            (refund.id === createdId ||
+              (order.refundRequestId &&
+                order.refundRequestId === refund.metadata?.refundRequestId)),
+        );
+        if (known || failed)
           await tx.order.update({
             where: { id },
             data: { refundRequestId: null, refundId: null },
           });
-        return "Failed";
-      }
-      if (refund.status !== "succeeded") {
-        await tx.order.update({ where: { id }, data: { refundId: refund.id } });
-        return "Pending";
+        else if (order.refundId) return "Pending";
+        return returned ? "Partial" : "Failed";
       }
       await tx.order.update({
         where: { id },
         data: {
           status: "Cancelled",
-          refundId: refund.id,
+          refundId,
           refundRequestId: null,
           payment: { update: { status: "Refunded" } },
         },

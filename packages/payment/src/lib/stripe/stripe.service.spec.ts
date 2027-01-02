@@ -1,3 +1,4 @@
+import Stripe from "stripe";
 import { describe, expect, it, vi } from "vitest";
 
 import { StripeService } from "./stripe.service";
@@ -113,4 +114,30 @@ it("sends the full captured amount and the same idempotency key on retry", async
     { idempotencyKey: "refund:request", timeout: 4000, maxNetworkRetries: 0 },
   ]);
   expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+});
+
+it("reads every page of a payment's refunds", async () => {
+  const pages = [
+    { data: [{ id: "re_3" }, { id: "re_2" }], has_more: true },
+    { data: [{ id: "re_1" }], has_more: false },
+  ];
+  const fetch = vi.fn(async (_url: string | URL | Request) =>
+    Response.json({ object: "list", url: "/v1/refunds", ...pages.shift() }),
+  );
+  const service = Object.create(StripeService.prototype) as StripeService;
+  Object.assign(service, {
+    stripe: new Stripe("sk_test", {
+      httpClient: Stripe.createFetchHttpClient(fetch),
+    }),
+  });
+  const refunds = await service.listRefunds("pi_test");
+  expect(refunds.map(({ id }) => id)).toEqual(["re_3", "re_2", "re_1"]);
+  const queries = fetch.mock.calls.map(
+    ([url]) => new URL(String(url)).searchParams,
+  );
+  expect(queries.map((query) => query.get("payment_intent"))).toEqual([
+    "pi_test",
+    "pi_test",
+  ]);
+  expect(queries[1].get("starting_after")).toBe("re_2");
 });

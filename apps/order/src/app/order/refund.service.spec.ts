@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type { PrismaService } from "@projectx/db";
@@ -18,6 +19,8 @@ const refund = {
   amount: 3245,
   status: "succeeded",
 };
+const first = { ...refund, id: "re_first", amount: 2000 };
+const last = { ...refund, id: "re_last", amount: 1245 };
 
 function fixture() {
   const payment = {
@@ -59,8 +62,7 @@ function fixture() {
   };
   const stripe = {
     refundPaymentIntent: jest.fn().mockResolvedValue(refund),
-    getRefund: jest.fn().mockResolvedValue(refund),
-    findFullRefund: jest.fn(),
+    listRefunds: jest.fn().mockResolvedValue([]),
   };
   const service = new RefundService(
     db as unknown as PrismaService,
@@ -71,6 +73,16 @@ function fixture() {
 
 const event = (object: object = refund, type = "refund.updated") =>
   ({ type, data: { object } }) as StripeRefundEvent;
+const charge = () =>
+  event(
+    {
+      ...refund,
+      object: "charge",
+      refunded: true,
+      payment_intent: { id: "pi_test" },
+    },
+    "charge.refunded",
+  );
 
 describe("Full refunds", () => {
   it("records a late failure for the settled refund without reopening the order", async () => {
@@ -79,16 +91,16 @@ describe("Full refunds", () => {
     expect(payment.status).toBe("Refunded");
     const failed = { ...refund, status: "failed" };
     const unrelated = { ...failed, id: "re_other" };
-    stripe.getRefund.mockResolvedValueOnce(unrelated);
+    stripe.listRefunds.mockResolvedValueOnce([unrelated, refund]);
     await service.onEvent(event(unrelated, "refund.failed"));
     expect(payment.status).toBe("Refunded");
 
-    stripe.getRefund.mockResolvedValue(failed);
+    stripe.listRefunds.mockResolvedValue([failed]);
     await service.onEvent(event(failed, "refund.failed"));
     expect(payment.status).toBe("RefundFailed");
     const writes = update.mock.calls.length;
     await service.onEvent(event(failed, "refund.failed"));
-    stripe.getRefund.mockResolvedValue(refund);
+    stripe.listRefunds.mockResolvedValue([refund]);
     await service.onEvent(event());
     expect(update).toHaveBeenCalledTimes(writes);
     expect(payment.status).toBe("RefundFailed");
@@ -178,7 +190,7 @@ describe("Full refunds", () => {
     await expect(service.request(8)).rejects.toThrow(
       ServiceUnavailableException,
     );
-    stripe.findFullRefund.mockResolvedValueOnce(refund);
+    stripe.listRefunds.mockResolvedValueOnce([refund]);
     await expect(service.request(8)).resolves.toEqual({ status: "Refunded" });
     expect(stripe.refundPaymentIntent).toHaveBeenCalledTimes(1);
   });
@@ -190,7 +202,9 @@ describe("Full refunds", () => {
     await expect(service.request(8)).resolves.toEqual({ status: "Pending" });
     expect(order).toMatchObject({ status: "Confirmed", refundId: refund.id });
     expect(payment.status).toBe("Completed");
+    stripe.listRefunds.mockResolvedValueOnce([refund]);
     await service.onEvent(event());
+    stripe.listRefunds.mockResolvedValueOnce([pending]);
     await service.onEvent(event(pending, "refund.created"));
     expect(order.status).toBe("Cancelled");
     expect(payment.status).toBe("Refunded");
@@ -203,7 +217,7 @@ describe("Full refunds", () => {
       status: "pending",
     });
     await service.request(8);
-    stripe.getRefund.mockResolvedValueOnce({ ...refund, status: "failed" });
+    stripe.listRefunds.mockResolvedValueOnce([{ ...refund, status: "failed" }]);
     await service.onEvent(event(refund, "refund.failed"));
     expect(order).toMatchObject({
       status: "Confirmed",
@@ -215,18 +229,8 @@ describe("Full refunds", () => {
 
   it("reconciles the same dashboard refund via charge and refund events without metadata", async () => {
     const { service, stripe, order, update } = fixture();
-    stripe.findFullRefund.mockResolvedValueOnce(refund);
-    await service.onEvent(
-      event(
-        {
-          ...refund,
-          object: "charge",
-          refunded: true,
-          payment_intent: { id: "pi_test" },
-        },
-        "charge.refunded",
-      ),
-    );
+    stripe.listRefunds.mockResolvedValue([refund]);
+    await service.onEvent(charge());
     await service.onEvent(event());
     expect(order.status).toBe("Cancelled");
     expect(update).toHaveBeenCalledTimes(1);
@@ -235,22 +239,24 @@ describe("Full refunds", () => {
 
   it("never turns partial refunds or shipped returns into cancellations", async () => {
     const { service, stripe, order, update } = fixture();
-    await service.onEvent(event({ ...refund, amount: 1000 }));
+    stripe.listRefunds.mockResolvedValue([first]);
+    await service.onEvent(event(first));
     await service.onEvent(
       event(
         { ...refund, object: "charge", refunded: false },
         "charge.refunded",
       ),
     );
-    expect(stripe.getRefund).not.toHaveBeenCalled();
-    expect(stripe.findFullRefund).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
     order.status = "Shipped";
+    stripe.listRefunds.mockResolvedValue([refund]);
     await service.onEvent(event());
     expect(update).not.toHaveBeenCalled();
   });
 
   it("requests redelivery while the original payment is settling", async () => {
-    const { service, order } = fixture();
+    const { service, stripe, order } = fixture();
+    stripe.listRefunds.mockResolvedValue([refund]);
     order.status = "Pending";
     await expect(service.onEvent(event())).rejects.toThrow(
       "Payment not settled",
@@ -258,5 +264,155 @@ describe("Full refunds", () => {
     order.status = "Confirmed";
     await service.onEvent(event());
     expect(order.status).toBe("Cancelled");
+  });
+
+  it("cancels an order that Stripe returned in several parts", async () => {
+    const { service, stripe, order, payment, update } = fixture();
+    stripe.listRefunds.mockResolvedValueOnce([first]);
+    await service.onEvent(event(first));
+    expect(update).not.toHaveBeenCalled();
+
+    stripe.listRefunds.mockResolvedValue([last, first]);
+    await service.onEvent(charge());
+    await service.onEvent(event(last));
+    await service.onEvent(charge());
+    expect(order).toMatchObject({ status: "Cancelled", refundId: last.id });
+    expect(payment.status).toBe("Refunded");
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "start",
+    "resume",
+  ] as const)("settles the parts on a %s request without a new payout", async (mode) => {
+    const { service, stripe, order } = fixture();
+    // An older version left the request in progress for these orders.
+    if (mode === "resume") order.refundRequestId = "request";
+    stripe.listRefunds.mockResolvedValue([last, first]);
+    await expect(service.request(8, mode)).resolves.toEqual({
+      status: "Refunded",
+    });
+    expect(order).toMatchObject({ status: "Cancelled", refundRequestId: null });
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("holds the shipment until every part succeeds", async () => {
+    const { service, stripe, order, payment } = fixture();
+    const pending = { ...first, status: "pending" };
+    stripe.listRefunds.mockResolvedValue([last, pending]);
+    await service.onEvent(charge());
+    expect(order).toMatchObject({ status: "Confirmed", refundId: last.id });
+    await expect(service.request(8, "resume")).resolves.toEqual({
+      status: "Pending",
+    });
+    expect(payment.status).toBe("Completed");
+
+    stripe.listRefunds.mockResolvedValue([last, first]);
+    await service.onEvent(event(first));
+    expect(order.status).toBe("Cancelled");
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("releases the shipment when a pending part fails", async () => {
+    const { service, stripe, order, payment } = fixture();
+    stripe.listRefunds.mockResolvedValue([
+      last,
+      { ...first, status: "pending" },
+    ]);
+    await service.onEvent(charge());
+    const failed = { ...first, status: "failed" };
+    stripe.listRefunds.mockResolvedValue([last, failed]);
+    await service.onEvent(event(failed, "refund.failed"));
+    expect(order).toMatchObject({ status: "Confirmed", refundId: null });
+    expect(payment.status).toBe("Completed");
+  });
+
+  it.each([
+    "succeeded",
+    "failed",
+  ])("holds the shipment for a pending part of the payment until it %s", async (status) => {
+    const { service, stripe, order, payment } = fixture();
+    const pending = { ...last, status: "pending" };
+    stripe.listRefunds.mockResolvedValue([pending]);
+    await service.onEvent(event(pending, "refund.created"));
+    expect(order).toMatchObject({ status: "Confirmed", refundId: last.id });
+    await expect(service.request(8, "resume")).resolves.toEqual({
+      status: "Pending",
+    });
+    expect(order.refundId).toBe(last.id);
+
+    const settled = { ...last, status };
+    stripe.listRefunds.mockResolvedValue([settled]);
+    await service.onEvent(event(settled));
+    await service.onEvent(event(settled));
+    expect(order).toMatchObject({
+      status: "Confirmed",
+      refundId: null,
+      refundRequestId: null,
+    });
+    expect(payment.status).toBe("Completed");
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("holds the shipment when the administrator finds a pending part", async () => {
+    const { service, stripe, order } = fixture();
+    stripe.listRefunds.mockResolvedValue([{ ...last, status: "pending" }]);
+    await expect(service.request(8)).resolves.toEqual({ status: "Pending" });
+    expect(order.refundId).toBe(last.id);
+    stripe.listRefunds.mockResolvedValue([last]);
+    await expect(service.request(8, "resume")).rejects.toThrow(
+      ConflictException,
+    );
+    expect(order).toMatchObject({ refundId: null, refundRequestId: null });
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("records a part that fails later and ignores older lists", async () => {
+    const { service, stripe, order, payment } = fixture();
+    stripe.listRefunds.mockResolvedValue([last, first]);
+    await service.onEvent(charge());
+    // This list was read before the last part existed.
+    const earlier = { ...refund, id: "re_earlier", status: "failed" };
+    stripe.listRefunds.mockResolvedValueOnce([first, earlier]);
+    await service.onEvent(event(earlier, "refund.failed"));
+    expect(payment.status).toBe("Refunded");
+
+    const failed = { ...first, status: "failed" };
+    stripe.listRefunds.mockResolvedValue([last, failed]);
+    await service.onEvent(event(failed, "refund.failed"));
+    expect(payment.status).toBe("RefundFailed");
+    expect(order.status).toBe("Cancelled");
+    await expect(service.request(8)).rejects.toThrow(BadRequestException);
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("doesn't pay again when Stripe returned only a part", async () => {
+    const { service, stripe, order, payment } = fixture();
+    stripe.listRefunds.mockResolvedValue([first]);
+    await expect(service.request(8)).rejects.toThrow(ConflictException);
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
+    expect(order).toMatchObject({ status: "Confirmed", refundRequestId: null });
+    expect(payment.status).toBe("Completed");
+  });
+
+  it("releases an attempt that failed after its response was lost", async () => {
+    const { service, stripe, order } = fixture();
+    stripe.refundPaymentIntent.mockRejectedValueOnce(new Error("timeout"));
+    await expect(service.request(8)).rejects.toThrow(
+      ServiceUnavailableException,
+    );
+    stripe.listRefunds.mockResolvedValue([
+      {
+        ...refund,
+        status: "failed",
+        metadata: { refundRequestId: order.refundRequestId },
+      },
+    ]);
+    await expect(service.request(8, "resume")).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(order.refundRequestId).toBeNull();
+    expect(stripe.refundPaymentIntent).toHaveBeenCalledTimes(1);
   });
 });

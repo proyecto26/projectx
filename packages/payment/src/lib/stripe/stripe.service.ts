@@ -255,25 +255,13 @@ export class StripeService {
     }
   }
 
-  async getRefund(id: string): Promise<Stripe.Refund> {
-    return this.stripe.refunds.retrieve(
-      id,
-      {},
-      { timeout: 4000, maxNetworkRetries: 0 },
-    );
-  }
-
-  async findFullRefund(intent: string, amount: number) {
-    const { data } = await this.stripe.refunds.list(
-      { payment_intent: intent, limit: 100 },
-      { timeout: 4000, maxNetworkRetries: 0 },
-    );
-    return data.find(
-      (r) =>
-        r.amount === amount &&
-        r.currency === "usd" &&
-        r.status !== "failed" &&
-        r.status !== "canceled",
-    );
+  /** Lists every refund of a payment, the newest first. */
+  async listRefunds(intent: string): Promise<Stripe.Refund[]> {
+    return this.stripe.refunds
+      .list(
+        { payment_intent: intent, limit: 100 },
+        { timeout: 4000, maxNetworkRetries: 0 },
+      )
+      .autoPagingToArray({ limit: 10_000 });
   }
 }
