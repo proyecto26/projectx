@@ -1,4 +1,5 @@
 import type { Logger } from "@nestjs/common";
+import type { LogEntry, LogLevel } from "@temporalio/worker";
 
 /**
  * Waits for `ms` milliseconds. Resolves early, without an error, as soon as
@@ -30,6 +31,42 @@ export function logFatal(logger: Logger, message: string, error: unknown) {
   } else {
     logger.error(message, stack);
   }
+}
+
+// NestJS and pino have levels that Temporal doesn't know
+const LOG_LEVELS: Readonly<Record<string, LogLevel>> = {
+  trace: "TRACE",
+  verbose: "TRACE",
+  debug: "DEBUG",
+  log: "INFO",
+  info: "INFO",
+  warn: "WARN",
+  error: "ERROR",
+  fatal: "ERROR",
+};
+
+/** The Temporal level of an `app.logLevel`, `INFO` for one it doesn't know. */
+export const toTemporalLogLevel = (level: unknown): LogLevel =>
+  LOG_LEVELS[`${level}`.toLowerCase()] ?? "INFO";
+
+const LOG_METHODS = {
+  TRACE: "verbose",
+  DEBUG: "debug",
+  INFO: "log",
+  WARN: "warn",
+  ERROR: "error",
+} as const satisfies Record<LogLevel, keyof Logger>;
+
+/** Writes an entry of the Temporal SDK with the level it has. */
+export function logTemporalEntry(logger: Logger, entry: LogEntry) {
+  const { error } = entry.meta ?? {};
+  logger[LOG_METHODS[entry.level]]({
+    message: entry.message,
+    timestamp: entry.timestampNanos,
+    ...entry.meta,
+    // An Error has no enumerable properties, so as JSON it would be empty
+    ...(error instanceof Error ? { error: error.stack } : {}),
+  });
 }
 
 /**

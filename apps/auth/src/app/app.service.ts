@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { HttpException, HttpStatus, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
@@ -25,6 +26,7 @@ import { loginUserWorkflow } from "../workflows";
 @Injectable()
 export class AppService {
   private readonly taskQueue: string;
+  private readonly loginSecret: string;
 
   constructor(
     private readonly configService: ConfigService,
@@ -36,10 +38,14 @@ export class AppService {
       throw new Error("Task queue not found");
     }
     this.taskQueue = taskQueue;
+    this.loginSecret =
+      this.configService.getOrThrow<string>("LOGIN_CODE_SECRET");
   }
 
+  /** Temporal writes workflow IDs in its logs, so the email can't be part of it. */
   getWorkflowIdByEmail(email: string) {
-    return `login-${email}`;
+    const digest = createHmac("sha256", this.loginSecret).update(email);
+    return `login-${digest.digest("hex")}`;
   }
 
   getWorkflowClient() {

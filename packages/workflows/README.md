@@ -136,7 +136,7 @@ expect(code).not.toContain("@nestjs");
 | `exitOnStartupFailure` | `true` | Call `process.exit(1)` after logging when the worker or the client can't start, or when the running worker stops with an error |
 | `startupRetry` | Worker: `{ attempts: 5, delayMs: 10000 }`, client: `{ attempts: 10, delayMs: 5000 }` | How many times to try to start, and how long to wait in between |
 
-Either `workflowsPath` or `workflowBundle` is required. The defaults are read with `ConfigService`, and `ClientService` reads `temporal.host` and `temporal.namespace` the same way. The worker's log level comes from `app.logLevel`. `exitOnStartupFailure` and `startupRetry` apply to both the worker and `ClientService`.
+Either `workflowsPath` or `workflowBundle` is required. The defaults are read with `ConfigService`, and `ClientService` reads `temporal.host` and `temporal.namespace` the same way. The worker's log level comes from `app.logLevel`, and its entries keep their level in the NestJS logger. They include the workflow ID, so leave personal data out of your IDs. `exitOnStartupFailure` and `startupRetry` apply to both the worker and `ClientService`.
 
 ### Startup and shutdown
 
