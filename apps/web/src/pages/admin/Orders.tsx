@@ -258,7 +258,10 @@ export function AdminOrdersPage({
     return `?${target}`;
   }
   return (
-    <div aria-busy={busy} className="mx-auto max-w-6xl space-y-6">
+    <div
+      aria-busy={busy}
+      className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8"
+    >
       <div className="flex items-center justify-between gap-3">
         <h1 className="font-bold text-3xl tracking-tight">Orders</h1>
         <Link className="btn btn-outline min-h-11" to="/admin">
