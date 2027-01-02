@@ -22,7 +22,7 @@ export class ActivitiesService {
    * @returns Result of the activity execution
    */
   async {{workflowName}}Activity(data: Record<string, unknown>) {
-    this.logger.log(`Executing {{workflowName}} activity with data: ${JSON.stringify(data)}`);
+    this.logger.log("Executing {{workflowName}} activity");
 
     // TODO: Implement your activity logic here
     // Activities can:
@@ -44,7 +44,7 @@ export class ActivitiesService {
    * Send notification email activity.
    */
   async sendNotificationEmail(to: string, subject: string, content: string) {
-    this.logger.log(`Sending notification email to: ${to}`);
+    this.logger.log("Sending notification email");
 
     // TODO: Implement email sending using emailService
     // await this.emailService.send({ to, subject, content });
