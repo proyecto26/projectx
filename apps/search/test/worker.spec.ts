@@ -1,6 +1,7 @@
 import type { PrismaService } from "@projectx/db";
 import type { S3StagingStore } from "@projectx/embeddings/ingestion";
 import { describe, expect, it, vi } from "vitest";
+import { ConfigurationError } from "../src/config";
 import { searchActivities, searchConfig } from "../src/worker";
 
 const env = {
@@ -42,6 +43,16 @@ describe("search worker configuration", () => {
   ])("needs the address of the image embedding service, not %j", (url) => {
     expect(() => searchConfig({ ...env, EMBED_IMAGE_URL: url })).toThrow(
       "EMBED_IMAGE_URL",
+    );
+  });
+  it("connects to Temporal in plain text unless told otherwise", () => {
+    expect(searchConfig(env).connection).toEqual({ address: "localhost:7233" });
+    expect(
+      searchConfig({ ...env, TEMPORAL_API_KEY: "key" }).connection,
+    ).toEqual({ address: "localhost:7233", tls: true, apiKey: "key" });
+    // Turns indexing off instead of stopping text search
+    expect(() => searchConfig({ ...env, TEMPORAL_TLS: "yes" })).toThrow(
+      ConfigurationError,
     );
   });
   it("rejects partial storage credentials", () => {

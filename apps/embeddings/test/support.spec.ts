@@ -61,4 +61,22 @@ describe("loadEmbedConfig", () => {
     const text = loadEmbedConfig({ EMBED_ROLE: "text", EMBEDDER: "fake" });
     expect(text).toMatchObject({ role: "text", port: 8085, threads: 2 });
   });
+
+  it("connects to Temporal in plain text unless told otherwise", () => {
+    const connection = (env: NodeJS.ProcessEnv = {}) =>
+      loadEmbedConfig({
+        EMBED_ROLE: "image",
+        EMBEDDER: "fake",
+        TEMPORAL_HOST: "localhost:7233",
+        S3_BUCKET: "assets",
+        S3_REGION: "us-east-1",
+        ...env,
+      }).temporal.connection;
+    expect(connection()).toEqual({ address: "localhost:7233" });
+    expect(connection({ TEMPORAL_API_KEY: "key" })).toEqual({
+      address: "localhost:7233",
+      tls: true,
+      apiKey: "key",
+    });
+  });
 });

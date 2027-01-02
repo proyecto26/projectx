@@ -43,6 +43,20 @@ Run `pnpm prisma:generate` to regenerate the Prisma client after a schema change
 
 Start search separately with `pnpm dev:search`. For semantic search, provision the [embedding models](../ai/search/EMBEDDINGS_SERVICE.md) and run `pnpm dev:embed-text` and `pnpm dev:embed-image` in separate terminals.
 
+## Connect to Temporal Cloud
+
+Auth, Order, Search, the image embedding service and the services you generate connect to Temporal in plain text by default. For Temporal Cloud, or any server with TLS, set these in `.env`:
+
+```dotenv
+TEMPORAL_HOST=us-east-1.aws.api.temporal.io:7233
+TEMPORAL_NAMESPACE=my-namespace.a1b2c
+TEMPORAL_API_KEY=your-api-key
+```
+
+An API key turns TLS on. For a server with TLS and no key, set `TEMPORAL_TLS=true`. The certificate must come from a public authority. For client certificates, set [`connectionOptions`](../../packages/workflows/README.md#temporal-cloud-and-tls) in the service.
+
+Create the namespace and its search attributes `OrderId` (Int), `UserId` (Int) and `Email` (Text) before you start the services. Compose only creates them in its own server.
+
 ## Checks and debugging
 
 Run `pnpm lint` to check the workspace, `pnpm lint:fix` to apply Biome fixes and `pnpm test` for the test suites.

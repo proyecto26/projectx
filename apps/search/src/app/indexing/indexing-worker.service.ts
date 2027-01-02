@@ -185,9 +185,7 @@ export class IndexingWorkerService
     await checkEmbeddingWorker(config.embedImageUrl, profileId, signal);
     signal.throwIfAborted();
     this.status = { status: "retrying", reason: "temporal_unavailable" };
-    const connection = await NativeConnection.connect({
-      address: config.address,
-    });
+    const connection = await NativeConnection.connect(config.connection);
     try {
       signal.throwIfAborted();
       // Worker.create leaks its workflow threads when it can't reach the

@@ -223,6 +223,8 @@ const workflows = await client.list({
 - `TEMPORAL_HOST` - Temporal server address (e.g., `temporal:7233`)
 - `TEMPORAL_PORT` - Temporal server port (default: `7233`)
 - `TEMPORAL_NAMESPACE` - Temporal namespace (default: `default`)
+- `TEMPORAL_TLS` - `true` for a server with TLS (default: `false`)
+- `TEMPORAL_API_KEY` - API key for Temporal Cloud; also turns TLS on
 - `TEMPORAL_TASK_QUEUE` - Task queue name for this service
 ### Connection String Format
 ```
