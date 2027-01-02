@@ -66,6 +66,15 @@ describe("OrderAdminController", () => {
   describe("getStats", () => {
     it("should return admin dashboard statistics", async () => {
       const mockStats = {
+        dailySales: [],
+        orderCounts: {
+          Pending: 0,
+          Confirmed: 0,
+          Shipped: 0,
+          Delivered: 40,
+          Cancelled: 0,
+          Failed: 0,
+        },
         totalRevenue: 10000,
         averageOrderValue: 50,
         pendingOrders: 10,

@@ -4,6 +4,8 @@
  */
 
 export interface AdminStatsDto {
+  dailySales: { day: string; revenue: number; paidOrders: number }[];
+  orderCounts: Record<AdminOrderListItemDto["status"], number>;
   totalRevenue: number;
   averageOrderValue: number;
   pendingOrders: number;

@@ -52,6 +52,48 @@ describe("OrderService", () => {
     );
   });
 
+  it("keeps all-time stats separate and fills missing UTC sales days", async () => {
+    jest.useFakeTimers().setSystemTime(new Date("2027-01-02T00:01:00Z"));
+    try {
+      const prisma = moduleRef.get(PrismaService);
+      prisma.$queryRaw = jest.fn().mockResolvedValue([
+        { summary: 0, day: "2027-01-01", revenue: 24, paid: 1 },
+        {
+          summary: 1,
+          day: null,
+          revenue: 80,
+          average: 40,
+          total: 4,
+          pending: 1,
+          confirmed: 1,
+          shipped: 0,
+          delivered: 2,
+          cancelled: 0,
+          failed: 0,
+          customers: 3,
+          deliveryHours: 12,
+        },
+      ]);
+      const stats = await service.getAdminStats();
+      expect(stats).toMatchObject({
+        totalRevenue: 80,
+        averageOrderValue: 40,
+        totalCustomers: 3,
+        pendingPercentage: 25,
+        conversionRate: 50,
+        orderCounts: { Delivered: 2 },
+      });
+      expect(stats.dailySales).toHaveLength(30);
+      expect(stats.dailySales[0]?.day).toBe("2026-12-04");
+      expect(stats.dailySales.slice(-2)).toEqual([
+        { day: "2027-01-01", revenue: 24, paidOrders: 1 },
+        { day: "2027-01-02", revenue: 0, paidOrders: 0 },
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("should be defined", () => {
     expect(service).toBeDefined();
   });
