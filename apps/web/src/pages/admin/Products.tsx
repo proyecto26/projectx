@@ -1,4 +1,15 @@
 import type { ProductDto } from "@projectx/models";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  ImageOff,
+  Pencil,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
+import { useState } from "react";
 import { Form, Link, useNavigation } from "react-router";
 import { useAuthenticityToken } from "remix-utils/csrf/react";
 import type { Route } from "../../routes/admin/+types/products";
@@ -20,6 +31,111 @@ function Options() {
 
 type ListProps = Extract<Route.ComponentProps["loaderData"], { mode: "list" }>;
 
+const primary =
+  "btn min-h-11 rounded-xl border-0 bg-teal-700 text-white shadow-none hover:bg-teal-800";
+const columns =
+  "items-center gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_8rem_9rem_6rem]";
+function Thumbnail({ src }: { src?: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-base-200 text-base-content/60">
+      {src && !failed ? (
+        <img
+          ref={(image) => {
+            if (image?.complete && !image.naturalWidth) setFailed(true);
+          }}
+          loading="lazy"
+          alt=""
+          src={src}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="size-full object-cover"
+        />
+      ) : (
+        <ImageOff aria-hidden size={18} />
+      )}
+    </div>
+  );
+}
+
+function ProductActions({
+  product,
+  filters,
+}: {
+  product: ProductDto;
+  filters: ProductFilters;
+}) {
+  const [status, setStatus] = useState<string>(product.status);
+  const csrf = useAuthenticityToken();
+  const busy = useNavigation().state !== "idle";
+  const color =
+    status === "Available"
+      ? "bg-teal-100 text-teal-900"
+      : status === "Unavailable"
+        ? "bg-amber-100 text-amber-900"
+        : "bg-slate-200 text-slate-800";
+  return (
+    <Form method="post" className="contents">
+      <input type="hidden" name="csrf" value={csrf} />
+      <input type="hidden" name="productId" value={product.id} />
+      <select
+        name="status"
+        value={status}
+        aria-label={`Status for ${product.name}`}
+        disabled={busy}
+        onChange={(e) => setStatus(e.target.value)}
+        className={`select min-h-11 max-w-36 rounded-xl border-0 font-semibold text-xs shadow-none ${color}`}
+      >
+        <Options />
+      </select>
+      <div className="flex justify-end gap-2">
+        {status !== product.status ? (
+          <>
+            <button
+              type="button"
+              aria-label="Cancel status change"
+              title="Cancel"
+              disabled={busy}
+              className="btn btn-ghost size-11 rounded-xl border-base-300 px-0"
+              onClick={() => setStatus(product.status)}
+            >
+              <X aria-hidden size={17} />
+            </button>
+            <button
+              type="submit"
+              aria-label={`Save status for ${product.name}`}
+              title="Save status"
+              disabled={busy}
+              className={`${primary} size-11 px-0`}
+            >
+              <Check aria-hidden size={17} />
+            </button>
+          </>
+        ) : (
+          <>
+            <Link
+              className="btn btn-ghost size-11 rounded-xl border-base-300 px-0"
+              aria-label={`Duplicate ${product.name}`}
+              title="Duplicate product"
+              to={productsUrl(filters, { edit: "new", copy: product.id })}
+            >
+              <Copy aria-hidden size={17} />
+            </Link>
+            <Link
+              className="btn btn-ghost size-11 rounded-xl border-base-300 px-0"
+              aria-label={`Edit ${product.name}`}
+              title="Edit product"
+              to={productsUrl(filters, { edit: product.id })}
+            >
+              <Pencil aria-hidden size={17} />
+            </Link>
+          </>
+        )}
+      </div>
+    </Form>
+  );
+}
+
 export function ProductList({
   search,
   status,
@@ -28,14 +144,12 @@ export function ProductList({
   total,
   limit,
   saved,
-}: ListProps) {
+  error,
+}: ListProps & { error?: string }) {
   const filters = { search, status, page };
   const url = (next: number) => productsUrl({ ...filters, page: next });
   return (
-    <section className="mx-auto max-w-6xl space-y-5">
-      <Link className="link inline-flex min-h-11 items-center" to="/admin">
-        Dashboard
-      </Link>
+    <section className="mx-auto max-w-7xl space-y-5 p-4 sm:p-6 lg:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-bold text-3xl tracking-tight">Products</h1>
@@ -43,14 +157,16 @@ export function ProductList({
             {total} {total === 1 ? "product" : "products"}
           </p>
         </div>
-        <Link
-          className="btn btn-primary min-h-11 rounded-xl"
-          to={productsUrl(filters, { edit: "new" })}
-        >
-          Add product
+        <Link className={primary} to={productsUrl(filters, { edit: "new" })}>
+          <Plus aria-hidden size={18} /> Add product
         </Link>
       </div>
-      {saved && (
+      {error && (
+        <p className="alert alert-error" role="alert">
+          {error}
+        </p>
+      )}
+      {saved && !error && (
         <output className="alert alert-success">
           Product saved.{" "}
           <Link className="link" to={productsUrl(filters, { edit: saved })}>
@@ -58,74 +174,91 @@ export function ProductList({
           </Link>
         </output>
       )}
-      <Form
-        key={JSON.stringify([search, status])}
-        method="get"
-        className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_auto]"
-      >
-        <label className="grid gap-1 font-medium">
-          Filter catalog
-          <input
-            className="input min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
-            type="search"
-            name="search"
-            maxLength={100}
-            defaultValue={search}
-            placeholder="Name, SKU or category"
-          />
-        </label>
-        <label className="grid gap-1 font-medium">
-          Status
-          <select
-            className="select min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
-            name="status"
-            defaultValue={status}
-          >
-            <option value="">All statuses</option>
-            <Options />
-          </select>
-        </label>
-        <div className="flex gap-2">
-          <button type="submit" className="btn min-h-11 flex-1">
-            Apply
-          </button>
-          <Link
-            to="/admin/products"
-            className="btn btn-ghost min-h-11 rounded-xl"
-          >
-            Reset
-          </Link>
-        </div>
-      </Form>
-      <ul className="divide-y divide-base-300 rounded-box border border-base-300">
-        {products.map((p) => (
-          <li
-            key={p.id}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 p-4 md:grid-cols-[minmax(0,1fr)_8rem_9rem_auto]"
-          >
-            <div className="col-span-full min-w-0 md:col-span-1">
-              <h2 className="wrap-anywhere font-semibold">{p.name}</h2>
-              <p className="wrap-anywhere text-base-content/70 text-sm">
-                {p.category} · {p.sku}
-              </p>
-            </div>
-            <p className="font-medium tabular-nums">
-              {money.format(p.estimatedPrice)}
-            </p>
-            <span className="badge badge-outline">{p.status}</span>
-            <Link
-              className="btn col-span-full min-h-11 md:col-span-1"
-              aria-label={`Edit ${p.name}`}
-              to={productsUrl(filters, { edit: p.id })}
+      <div className="overflow-hidden rounded-xl border border-base-300 bg-base-100">
+        <Form
+          key={JSON.stringify([search, status])}
+          method="get"
+          className="grid grid-cols-2 items-end gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_11rem_auto]"
+        >
+          <label className="col-span-full grid min-w-0 gap-1 font-medium text-sm sm:col-span-1">
+            Filter catalog
+            <span className="input min-h-11 w-full rounded-xl border border-base-content/40 shadow-none">
+              <Search aria-hidden size={17} />
+              <input
+                className="min-w-0 grow"
+                type="search"
+                name="search"
+                maxLength={100}
+                defaultValue={search}
+                placeholder="Name, SKU or category"
+              />
+            </span>
+          </label>
+          <label className="grid min-w-0 gap-1 font-medium text-sm">
+            Status
+            <select
+              className="select min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
+              name="status"
+              defaultValue={status}
             >
-              Edit
+              <option value="">All statuses</option>
+              <Options />
+            </select>
+          </label>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="submit"
+              className="btn min-h-11 flex-1 rounded-xl px-2"
+            >
+              Apply
+            </button>
+            <Link
+              to="/admin/products"
+              className="btn btn-ghost min-h-11 rounded-xl px-2"
+            >
+              Reset
             </Link>
-          </li>
-        ))}
-      </ul>
-      {!products.length && (
-        <p className="py-5 text-center">No products found.</p>
-      )}
+          </div>
+        </Form>
+        <div
+          aria-hidden
+          className={`${columns} hidden bg-base-200 px-4 py-3 font-semibold text-base-content/75 text-xs uppercase tracking-wide lg:grid`}
+        >
+          <span>Product</span>
+          <span>Category</span>
+          <span>Price</span>
+          <span>Status</span>
+          <span className="text-center">Actions</span>
+        </div>
+        <ul className="divide-y divide-base-300 border-base-300 border-t">
+          {products.map((p) => (
+            <li
+              key={p.id}
+              className={`${columns} grid grid-cols-[minmax(0,1fr)_auto] p-4 text-sm hover:bg-base-200/40`}
+            >
+              <div className="col-span-full flex min-w-0 items-center gap-3 lg:col-span-1">
+                <Thumbnail key={p.imageUrl} src={p.imageUrl} />
+                <div className="min-w-0">
+                  <h2 className="wrap-anywhere font-semibold text-base">
+                    {p.name}
+                  </h2>
+                  <p className="wrap-anywhere text-base-content/70 text-xs">
+                    {p.sku}
+                  </p>
+                </div>
+              </div>
+              <p className="wrap-anywhere text-base-content/80">{p.category}</p>
+              <p className="font-semibold tabular-nums">
+                {money.format(p.estimatedPrice)}
+              </p>
+              <ProductActions key={p.status} product={p} filters={filters} />
+            </li>
+          ))}
+        </ul>
+        {!products.length && (
+          <p className="p-8 text-center">No products found.</p>
+        )}
+      </div>
       {(page > 1 || page * limit < total) && (
         <nav
           aria-label="Product pages"
@@ -154,127 +287,152 @@ export function ProductList({
 
 export function ProductEditor({
   product,
+  copying,
   filters,
   error,
 }: {
   product: ProductDto | null;
+  copying: boolean;
   filters: ProductFilters;
   error?: string;
 }) {
   const csrf = useAuthenticityToken();
   const busy = useNavigation().state !== "idle";
   return (
-    <section className="mx-auto max-w-2xl space-y-5">
+    <section className="mx-auto max-w-5xl space-y-5 p-4 sm:p-6 lg:p-8">
       <Link
-        className="link inline-flex min-h-11 items-center"
+        className="inline-flex min-h-11 items-center gap-2 font-medium hover:underline"
         to={productsUrl(filters)}
       >
-        All products
+        <ArrowLeft aria-hidden size={17} /> All products
       </Link>
       <h1 className="font-bold text-3xl tracking-tight">
-        {product ? "Edit product" : "Add product"}
+        {copying
+          ? "Duplicate product"
+          : product
+            ? "Edit product"
+            : "Add product"}
       </h1>
-      {product && (
-        <p className="wrap-anywhere text-base-content/70 text-sm">
-          SKU {product.sku}
+      {copying ? (
+        <p className="wrap-anywhere text-base-content/75">
+          Review this copy of {product?.name} before saving. It will get its own
+          SKU.
         </p>
+      ) : (
+        product && (
+          <p className="wrap-anywhere text-base-content/70 text-sm">
+            SKU {product.sku}
+          </p>
+        )
       )}
-      <Form method="post" className="grid gap-4" aria-busy={busy}>
+      <Form
+        method="post"
+        className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
+        aria-busy={busy}
+      >
         <input type="hidden" name="csrf" value={csrf} />
-        <label className="grid gap-1 font-medium">
-          Name
-          <input
-            name="name"
-            className="input min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
-            required
-            maxLength={100}
-            defaultValue={product?.name}
-          />
-        </label>
-        <label className="grid gap-1 font-medium">
-          Description
-          <textarea
-            name="description"
-            className="textarea min-h-24 w-full rounded-xl border border-base-content/50 shadow-none"
-            maxLength={5000}
-            defaultValue={product?.description ?? ""}
-          />
-        </label>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="grid gap-1 font-medium">
-            Price (USD)
+        <div className="grid min-w-0 gap-4 rounded-xl border border-base-300 bg-base-100 p-4 sm:p-5">
+          <h2 className="font-semibold text-lg">Product details</h2>
+          <label className="grid min-w-0 gap-1 font-medium text-sm">
+            Name
             <input
-              type="number"
-              inputMode="decimal"
-              className="input min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
-              name="estimatedPrice"
-              required
-              min="0.01"
-              max="99999999.99"
-              step="0.01"
-              defaultValue={product?.estimatedPrice}
-            />
-          </label>
-          <label className="grid gap-1 font-medium">
-            Category
-            <input
-              name="category"
+              name="name"
               className="input min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
               required
               maxLength={100}
-              defaultValue={product?.category ?? ""}
+              defaultValue={
+                copying
+                  ? `Copy of ${product?.name}`.slice(0, 100)
+                  : product?.name
+              }
             />
           </label>
+          <label className="grid min-w-0 gap-1 font-medium text-sm">
+            Description
+            <textarea
+              name="description"
+              className="textarea min-h-40 w-full rounded-xl border border-base-content/50 shadow-none"
+              maxLength={5000}
+              defaultValue={product?.description ?? ""}
+            />
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="grid min-w-0 gap-1 font-medium text-sm">
+              Price (USD)
+              <input
+                type="number"
+                inputMode="decimal"
+                className="input min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
+                name="estimatedPrice"
+                required
+                min="0.01"
+                max="99999999.99"
+                step="0.01"
+                defaultValue={product?.estimatedPrice}
+              />
+            </label>
+            <label className="grid min-w-0 gap-1 font-medium text-sm">
+              Category
+              <input
+                name="category"
+                className="input min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
+                required
+                maxLength={100}
+                defaultValue={product?.category ?? ""}
+              />
+            </label>
+          </div>
         </div>
-        <label className="grid gap-1 font-medium">
-          Image URL
-          <input
-            name="imageUrl"
-            className="input min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
-            type="url"
-            maxLength={2048}
-            placeholder="https://"
-            aria-describedby="image-help"
-            defaultValue={product?.imageUrl ?? ""}
-          />
-        </label>
-        <p className="text-base-content/75 text-sm" id="image-help">
-          Optional. Use an HTTPS image from the public store bucket, Hugging
-          Face, GitHub or Unsplash.
-        </p>
-        <label className="grid gap-1 font-medium">
-          Status
-          <select
-            className="select min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
-            name="status"
-            defaultValue={product?.status ?? "Unavailable"}
-          >
-            <Options />
-          </select>
-        </label>
-        <p className="text-base-content/75 text-sm">
-          Only available products appear in the store. Changes apply to future
-          orders.
-        </p>
-        {error && (
-          <p className="alert alert-error" role="alert">
-            {error}
+        <div className="grid min-w-0 gap-4 rounded-xl border border-base-300 bg-base-100 p-4 sm:p-5">
+          <h2 className="font-semibold text-lg">Storefront</h2>
+          <label className="grid min-w-0 gap-1 font-medium text-sm">
+            Image URL
+            <input
+              name="imageUrl"
+              className="input min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
+              type="url"
+              maxLength={2048}
+              placeholder="https://"
+              aria-describedby="image-help"
+              defaultValue={product?.imageUrl ?? ""}
+            />
+          </label>
+          <p className="text-base-content/75 text-sm" id="image-help">
+            Optional. Use an HTTPS image from the public store bucket, Hugging
+            Face, GitHub or Unsplash.
           </p>
-        )}
-        <div className="flex flex-wrap justify-end gap-3 border-base-300 border-t pt-4">
-          <Link
-            className="btn btn-ghost min-h-11 rounded-xl"
-            to={productsUrl(filters)}
-          >
-            Cancel
-          </Link>
-          <button
-            className="btn btn-primary min-h-11 rounded-xl"
-            type="submit"
-            disabled={busy}
-          >
-            {busy ? "Saving…" : "Save product"}
-          </button>
+          <label className="grid min-w-0 gap-1 font-medium text-sm">
+            Status
+            <select
+              className="select min-h-11 w-full rounded-xl border border-base-content/50 shadow-none"
+              name="status"
+              defaultValue={
+                copying ? "Unavailable" : (product?.status ?? "Unavailable")
+              }
+            >
+              <Options />
+            </select>
+          </label>
+          <p className="text-base-content/75 text-sm">
+            Only available products appear in the store. Changes apply to future
+            orders.
+          </p>
+          {error && (
+            <p className="alert alert-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-3 border-base-300 border-t pt-4">
+            <Link
+              className="btn btn-ghost min-h-11 rounded-xl px-2"
+              to={productsUrl(filters)}
+            >
+              Cancel
+            </Link>
+            <button className={primary} type="submit" disabled={busy}>
+              {busy ? "Saving…" : "Save product"}
+            </button>
+          </div>
         </div>
       </Form>
     </section>

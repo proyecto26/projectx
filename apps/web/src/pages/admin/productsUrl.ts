@@ -3,7 +3,7 @@ export type ProductFilters = { search: string; status: string; page: number };
 /** The catalog list or its editor, with the filters someone came from. */
 export function productsUrl(
   { search, status, page }: ProductFilters,
-  extra: { edit?: number | "new"; saved?: number } = {},
+  extra: { edit?: number | "new"; saved?: number; copy?: number } = {},
 ) {
   const params = new URLSearchParams();
   if (search) params.set("search", search);

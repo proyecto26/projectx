@@ -17,23 +17,32 @@ export const meta = storeMeta("Manage products");
 
 const status = z.enum(["Available", "Unavailable", "Discontinued"]);
 const id = z.coerce.number().int().positive().max(2147483647);
-const querySchema = z.object({
-  search: z.string().trim().max(100).default(""),
-  status: z.union([status, z.literal("")]).default(""),
-  page: id.max(1000000).default(1),
-  edit: z.union([z.literal("new"), id]).optional(),
-  saved: id.optional(),
-});
+const querySchema = z
+  .object({
+    search: z.string().trim().max(100).default(""),
+    status: z.union([status, z.literal("")]).default(""),
+    page: id.max(1000000).default(1),
+    edit: z.union([z.literal("new"), id]).optional(),
+    saved: id.optional(),
+    copy: id.optional(),
+  })
+  .refine(({ copy, edit }) => !copy || edit === "new");
 
 export async function loader({ request, url }: Route.LoaderArgs) {
   const api = await adminProducts(request);
   const result = querySchema.safeParse(Object.fromEntries(url.searchParams));
   if (!result.success) throw new Response(null, { status: 400 });
-  const { edit, page, search, status, saved } = result.data;
+  const { edit, copy, page, search, status, saved } = result.data;
   if (edit)
     return {
       mode: "editor" as const,
-      product: edit === "new" ? null : await api.load(edit),
+      product:
+        edit === "new"
+          ? copy
+            ? await api.load(copy)
+            : null
+          : await api.load(edit),
+      copying: Boolean(copy),
       filters: { search, status, page },
     };
   const list = await api.list({
@@ -69,8 +78,32 @@ export async function action({ request, url }: Route.ActionArgs) {
     );
   }
   const params = querySchema.safeParse(Object.fromEntries(url.searchParams));
-  if (!params.success || !params.data.edit)
-    throw new Response(null, { status: 400 });
+  if (!params.success) throw new Response(null, { status: 400 });
+  if (!params.data.edit) {
+    const update = z
+      .object({ productId: id, status })
+      .safeParse(Object.fromEntries(form));
+    if (!update.success) throw new Response(null, { status: 400 });
+    try {
+      const saved = await api.changeStatus(
+        update.data.productId,
+        update.data.status,
+      );
+      return redirect(productsUrl(params.data, { saved: saved.id }), {
+        status: 303,
+      });
+    } catch (error) {
+      if (error instanceof Response && [400, 502].includes(error.status))
+        return data(
+          {
+            error:
+              "We could not confirm the status change. Reload the catalog before retrying.",
+          },
+          { status: error.status },
+        );
+      throw error;
+    }
+  }
   const parsed = fields.safeParse(Object.fromEntries(form));
   if (!parsed.success)
     return data(
@@ -116,13 +149,18 @@ export default function Products({
 }: Route.ComponentProps) {
   return loaderData.mode === "editor" ? (
     <ProductEditor
-      key={loaderData.product?.id ?? "new"}
+      key={
+        loaderData.copying
+          ? `copy-${loaderData.product?.id}`
+          : (loaderData.product?.id ?? "new")
+      }
+      copying={loaderData.copying}
       product={loaderData.product}
       filters={loaderData.filters}
       error={actionData?.error}
     />
   ) : (
-    <ProductList {...loaderData} />
+    <ProductList {...loaderData} error={actionData?.error} />
   );
 }
 export function ErrorBoundary() {
