@@ -353,69 +353,84 @@ export class OrderService {
   async getAdminStats(): Promise<AdminStatsDto> {
     this.logger.log("getAdminStats()");
 
-    // Get aggregate statistics in parallel
-    const [orderStats, customerCount, deliveredOrders, totalOrders] =
-      await Promise.all([
-        this.prisma.order.aggregate({
-          _sum: { totalPrice: true },
-          _avg: { totalPrice: true },
-          where: { payment: { status: PaymentStatus.Completed } },
-        }),
-        this.prisma.order.findMany({
-          select: { userId: true },
-          distinct: ["userId"],
-        }),
-        this.prisma.order.findMany({
-          where: {
-            status: OrderStatus.Delivered,
-          },
-          select: {
-            createdAt: true,
-            updatedAt: true,
-          },
-        }),
-        this.prisma.order.count(),
-      ]);
-
-    // Count orders by status
-    const [pendingCount, completedCount] = await Promise.all([
-      this.prisma.order.count({
-        where: { status: OrderStatus.Pending },
-      }),
-      this.prisma.order.count({
-        where: { status: OrderStatus.Delivered },
-      }),
-    ]);
-
-    const totalRevenue = Number(orderStats._sum.totalPrice || 0);
-    const averageOrderValue = Number(orderStats._avg.totalPrice || 0);
-    const totalCustomers = customerCount.length;
-    const conversionRate =
-      totalOrders > 0 ? (completedCount / totalOrders) * 100 : 0;
-    const pendingPercentage =
-      totalOrders > 0 ? (pendingCount / totalOrders) * 100 : 0;
-
-    // Calculate average delivery time
-    let avgDeliveryTime: number | undefined;
-    if (deliveredOrders.length > 0) {
-      const totalDeliveryTime = deliveredOrders.reduce((acc, order) => {
-        const deliveryTimeMs =
-          order.updatedAt.getTime() - order.createdAt.getTime();
-        return acc + deliveryTimeMs;
-      }, 0);
-      avgDeliveryTime =
-        totalDeliveryTime / deliveredOrders.length / (1000 * 60 * 60); // Convert to hours
-    }
-
+    // Bucket by order creation (stored in UTC), using current payment state.
+    // A failed refund leaves the original payment collected. Limit data sent
+    // to Node to one summary and at most 30 daily rows, even for large stores.
+    type SalesRow = {
+      day: string | null;
+      summary: number;
+      revenue: number;
+      average: number;
+      customers: number;
+      deliveryHours: number | null;
+      paid: number;
+      total: number;
+      pending: number;
+      confirmed: number;
+      shipped: number;
+      delivered: number;
+      cancelled: number;
+      failed: number;
+    };
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const dayMs = 86400000;
+    const first = new Date(today.getTime() - 29 * dayMs);
+    const rows = await this.prisma.$queryRaw<SalesRow[]>`
+      WITH sales AS (
+        SELECT CASE WHEN o.created_at >= ${first.toISOString().slice(0, 10)}::date
+                     AND o.created_at < ${today.toISOString().slice(0, 10)}::date + 1
+                    THEN o.created_at::date END AS day,
+               o.user_id, o.status, o.total_price, o.updated_at - o.created_at AS elapsed,
+               p.status IN ('Completed', 'RefundFailed') AS paid
+        FROM "order" o LEFT JOIN payment p ON p.order_id = o.id
+      )
+      SELECT to_char(day, 'YYYY-MM-DD') AS day, grouping(day) AS summary,
+        coalesce(sum(total_price) FILTER (WHERE paid), 0)::float8 AS revenue,
+        coalesce(avg(total_price) FILTER (WHERE paid), 0)::float8 AS average,
+        count(DISTINCT user_id)::int AS customers,
+        extract(epoch FROM avg(elapsed) FILTER (WHERE status = 'Delivered'))::float8 / 3600 AS "deliveryHours",
+        count(*) FILTER (WHERE paid)::int AS paid,
+        count(*)::int AS total,
+        count(*) FILTER (WHERE status = 'Pending')::int AS pending,
+        count(*) FILTER (WHERE status = 'Confirmed')::int AS confirmed,
+        count(*) FILTER (WHERE status = 'Shipped')::int AS shipped,
+        count(*) FILTER (WHERE status = 'Delivered')::int AS delivered,
+        count(*) FILTER (WHERE status = 'Cancelled')::int AS cancelled,
+        count(*) FILTER (WHERE status = 'Failed')::int AS failed
+      FROM sales GROUP BY GROUPING SETS ((), (day))
+      HAVING grouping(day) = 1 OR day IS NOT NULL
+    `;
+    const summary = rows.find((row) => row.summary === 1);
+    if (!summary) throw new Error("Missing order summary");
+    const byDay = new Map(rows.map((row) => [row.day, row]));
+    const dailySales = Array.from({ length: 30 }, (_, index) => {
+      const day = new Date(first.getTime() + index * dayMs)
+        .toISOString()
+        .slice(0, 10);
+      const row = byDay.get(day);
+      return { day, revenue: row?.revenue ?? 0, paidOrders: row?.paid ?? 0 };
+    });
+    const { pending, confirmed, shipped, delivered, cancelled, failed, total } =
+      summary;
     return {
-      totalRevenue,
-      averageOrderValue,
-      pendingOrders: pendingCount,
-      pendingPercentage,
-      completedOrders: completedCount,
-      totalCustomers,
-      conversionRate,
-      avgDeliveryTime,
+      totalRevenue: summary.revenue,
+      averageOrderValue: summary.average,
+      pendingOrders: pending,
+      pendingPercentage: total ? (pending / total) * 100 : 0,
+      completedOrders: delivered,
+      totalCustomers: summary.customers,
+      conversionRate: total ? (delivered / total) * 100 : 0,
+      avgDeliveryTime: summary.deliveryHours ?? undefined,
+      dailySales,
+      orderCounts: {
+        Pending: pending,
+        Confirmed: confirmed,
+        Shipped: shipped,
+        Delivered: delivered,
+        Cancelled: cancelled,
+        Failed: failed,
+      },
     };
   }
 
