@@ -33,6 +33,8 @@ export async function adminProducts(request: Request) {
         )
       ).data,
     load: async (id: number) => (await api.get<ProductDto>(String(id))).data,
+    changeStatus: async (id: number, status: string) =>
+      (await api.patch<ProductDto>(`${id}/status`, { status })).data,
     save: async (
       id: number | undefined,
       entry: Pick<

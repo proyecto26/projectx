@@ -9,6 +9,7 @@ import { startWeb } from "./start-web.mjs";
 test("manage products from the dashboard", async (t) => {
   const user = { id: 1, email: "editor@example.test" };
   let current;
+  let duplicate;
   const api = await listen(t, async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname === "/auth/user") return json(res, user);
@@ -16,18 +17,39 @@ test("manage products from the dashboard", async (t) => {
     if (!url.pathname.startsWith(base)) return json(res, []);
     if (req.headers.authorization !== "Bearer editor")
       return json(res, {}, 403);
+    if (req.method === "PATCH" && url.pathname === `${base}/7/status`) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      assert.deepEqual(body, { status: "Unavailable" });
+      current = { ...current, ...body };
+      return json(res, current);
+    }
     if (req.method === "POST" || req.method === "PUT") {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      if (req.method === "POST" && current) {
+        assert.equal(body.id, undefined);
+        assert.equal(body.sku, undefined);
+        duplicate = { ...body, id: 8, sku: "PX-8" };
+        return json(res, duplicate);
+      }
       current = {
-        ...JSON.parse(Buffer.concat(chunks).toString()),
+        ...body,
         id: 7,
         sku: "PX-7",
       };
       return json(res, current);
     }
     if (url.pathname === `${base}/7`) return json(res, current);
-    const products = current ? [current] : [];
+    if (url.pathname === `${base}/8`) return json(res, duplicate);
+    const products = [current, duplicate].filter(
+      (p) =>
+        p &&
+        (!url.searchParams.get("status") ||
+          p.status === url.searchParams.get("status")),
+    );
     return json(res, { total: products.length, limit: 20, products });
   });
   const root = await startWeb(t, api, { STORE_NAME: "Oak & Elm" });
@@ -38,6 +60,7 @@ test("manage products from the dashboard", async (t) => {
   for (const width of [390, 768, 1440])
     await t.test(`create and update at ${width}`, async (t) => {
       current = undefined;
+      duplicate = undefined;
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       t.after(() => page.close());
       page.setDefaultTimeout(6000);
@@ -93,6 +116,36 @@ test("manage products from the dashboard", async (t) => {
         ),
         false,
       );
+      await page
+        .getByRole("link", { name: "Duplicate Ceramic planter" })
+        .click();
+      const name = page.getByLabel("Name", { exact: true });
+      await expect(name).toHaveValue("Copy of Ceramic planter");
+      await expect(page.getByLabel("Price (USD)")).toHaveValue("16.5");
+      await expect(
+        page.getByRole("combobox", { name: "Status", exact: true }),
+      ).toHaveValue("Unavailable");
+      await name.fill("Ceramic bowl");
+      await save.click();
+      await page.waitForURL(`${filtered}&saved=8`);
+      assert.equal(duplicate.name, "Ceramic bowl");
+      assert.equal(current.name, "Ceramic planter");
+      assert.equal(current.status, "Available");
+      await page.goto(`${root}/admin/products`);
+      const visibility = page.getByRole("combobox", {
+        name: "Status for Ceramic planter",
+      });
+      await visibility.selectOption("Discontinued");
+      await page.getByRole("button", { name: "Cancel status change" }).click();
+      await expect(visibility).toHaveValue("Available");
+      await visibility.selectOption("Unavailable");
+      await page
+        .getByRole("button", { name: "Save status for Ceramic planter" })
+        .click();
+      await page.waitForURL(`${root}/admin/products?saved=7`);
+      await page.reload();
+      await expect(visibility).toHaveValue("Unavailable");
+      assert.equal(current.estimatedPrice, 16.5);
       await role("buyer");
       await page.goto(`${root}/admin/products`);
       await expect(
